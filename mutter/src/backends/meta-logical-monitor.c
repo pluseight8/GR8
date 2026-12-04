@@ -315,46 +315,6 @@ meta_logical_monitor_class_init (MetaLogicalMonitorClass *klass)
   object_class->finalize = meta_logical_monitor_finalize;
 }
 
-gboolean
-meta_logical_monitor_has_neighbor (MetaLogicalMonitor   *logical_monitor,
-                                   MetaLogicalMonitor   *neighbor,
-                                   MetaDisplayDirection  neighbor_direction)
-{
-  switch (neighbor_direction)
-    {
-    case META_DISPLAY_RIGHT:
-      if (neighbor->rect.x == (logical_monitor->rect.x +
-                               logical_monitor->rect.width) &&
-          mtk_rectangle_vert_overlap (&neighbor->rect,
-                                      &logical_monitor->rect))
-        return TRUE;
-      break;
-    case META_DISPLAY_LEFT:
-      if (logical_monitor->rect.x == (neighbor->rect.x +
-                                      neighbor->rect.width) &&
-          mtk_rectangle_vert_overlap (&neighbor->rect,
-                                      &logical_monitor->rect))
-        return TRUE;
-      break;
-    case META_DISPLAY_UP:
-      if (logical_monitor->rect.y == (neighbor->rect.y +
-                                      neighbor->rect.height) &&
-          mtk_rectangle_horiz_overlap (&neighbor->rect,
-                                       &logical_monitor->rect))
-        return TRUE;
-      break;
-    case META_DISPLAY_DOWN:
-      if (neighbor->rect.y == (logical_monitor->rect.y +
-                               logical_monitor->rect.height) &&
-          mtk_rectangle_horiz_overlap (&neighbor->rect,
-                                       &logical_monitor->rect))
-        return TRUE;
-      break;
-    }
-
-  return FALSE;
-}
-
 void
 meta_logical_monitor_id_free (MetaLogicalMonitorId *id)
 {

@@ -50,6 +50,40 @@ fn select_highest_scale(rect: Rectangle, monitors: &[MonitorGeometry]) -> Option
     best
 }
 
+#[derive(Clone, Copy)]
+enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+fn select_neighbor(
+    origin: Rectangle,
+    monitors: &[MonitorGeometry],
+    direction: Direction,
+) -> Option<usize> {
+    monitors.iter().position(|monitor| {
+        let candidate = monitor.bounds;
+        // A corner touch alone is insufficient. A shared edge also needs
+        // overlap on the perpendicular axis.
+        match direction {
+            Direction::Up => {
+                candidate.bottom() == i64::from(origin.y) && origin.overlaps_horizontally(candidate)
+            }
+            Direction::Down => {
+                origin.bottom() == i64::from(candidate.y) && origin.overlaps_horizontally(candidate)
+            }
+            Direction::Left => {
+                candidate.right() == i64::from(origin.x) && origin.overlaps_vertically(candidate)
+            }
+            Direction::Right => {
+                origin.right() == i64::from(candidate.x) && origin.overlaps_vertically(candidate)
+            }
+        }
+    })
+}
+
 fn intersection_extents(a: Rectangle, b: Rectangle) -> Option<(i64, i64)> {
     let width = a.right().min(b.right()) - i64::from(a.x.max(b.x));
     let height = a.bottom().min(b.bottom()) - i64::from(a.y.max(b.y));
@@ -66,7 +100,7 @@ unsafe extern "C" fn gr8_choose_monitor(
     rect: *const Rectangle,
     monitors: *const MonitorGeometry,
     count: usize,
-    prefer_scale: i32,
+    query: i32,
 ) -> usize {
     if count == 0 {
         return count;
@@ -74,10 +108,14 @@ unsafe extern "C" fn gr8_choose_monitor(
     // SAFETY: The caller provides both initialized inputs. Copy the rectangle
     // and borrow the live monitor snapshot only for the duration of this call.
     let (rect, monitors) = unsafe { (*rect, core::slice::from_raw_parts(monitors, count)) };
-    if prefer_scale == 0 {
-        select_monitor(rect, monitors)
-    } else {
-        select_highest_scale(rect, monitors)
+    match query {
+        0 => select_monitor(rect, monitors),
+        1 => select_highest_scale(rect, monitors),
+        2 => select_neighbor(rect, monitors, Direction::Up),
+        3 => select_neighbor(rect, monitors, Direction::Down),
+        4 => select_neighbor(rect, monitors, Direction::Left),
+        5 => select_neighbor(rect, monitors, Direction::Right),
+        _ => None,
     }
     .unwrap_or(count)
 }

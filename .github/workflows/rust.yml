@@ -26,7 +26,9 @@ jobs:
           # Only these inherited files contain transitional C or test fixture changes.
           git diff --name-only --diff-filter=ACMRT "$MUTTER_REFERENCE^{tree}" HEAD:mutter \
             -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala' \
-            | diff -u <(printf '%s\n' mtk/mtk/mtk-rectangle.c src/backends/meta-monitor-manager.c \
+            | diff -u <(printf '%s\n' mtk/mtk/mtk-rectangle.c \
+                src/backends/meta-logical-monitor-private.h src/backends/meta-logical-monitor.c \
+                src/backends/meta-monitor-manager.c \
                 src/compositor/meta-window-drag.c \
                 src/core/boxes-private.h src/core/boxes.c src/core/constraints.c src/core/constraints.h src/core/display.c \
                 src/core/meta-window-config.c src/core/place.c \

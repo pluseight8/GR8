@@ -29,7 +29,7 @@ ownership or new non-Rust implementation code.
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
 | Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
 | Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, region operations and anchored popup geometry | Port the remaining placement lifecycle, frame integrations and window-specific constraints |
-| Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order. Rust sequences window monitor transitions and effects | Port native monitor-selection hooks and directional neighbors. Verify physical hotplug and scale |
+| Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
@@ -349,6 +349,12 @@ has the same constraint and placement routines.
   modal, popup, popup positioning and popup focus stacking scenarios.
   The linked differential helper is private to the Mutter library.
   The native exported-symbol lists and normalized GIR match the reference.
+- Directional neighbor selection now uses the same Rust monitor snapshots as
+  the other lookup paths. It preserves strict overlap along the shared
+  edge and upstream list order when several outputs qualify. In addition
+  to the 64,260 existing cases, 7,480 native comparisons matched Mutter
+  51.1. All 12 public lookups matched in isolated Shell sessions with three
+  virtual outputs, including offset neighbors and a 125% output.
 
 ### Geometry operation identities
 
@@ -412,7 +418,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2875 | 218094 | 1.30% |
+| Mutter core and backends | 2911 | 218063 | 1.32% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -3690,20 +3690,33 @@ typedef struct
   float scale;
 } Gr8MonitorGeometry;
 
+typedef enum
+{
+  GR8_MONITOR_BY_POSITION = 0,
+  GR8_MONITOR_BY_HIGHEST_SCALE = 1,
+  GR8_MONITOR_NEIGHBOR_UP = 2,
+  GR8_MONITOR_NEIGHBOR_DOWN = 3,
+  GR8_MONITOR_NEIGHBOR_LEFT = 4,
+  GR8_MONITOR_NEIGHBOR_RIGHT = 5,
+} Gr8MonitorQuery;
+
 G_STATIC_ASSERT (sizeof (Gr8MonitorGeometry) == 20);
 G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8MonitorGeometry, scale) == 16);
 G_STATIC_ASSERT (G_ALIGNOF (Gr8MonitorGeometry) == 4);
+G_STATIC_ASSERT (GR8_MONITOR_NEIGHBOR_UP + META_DISPLAY_DOWN == GR8_MONITOR_NEIGHBOR_DOWN);
+G_STATIC_ASSERT (GR8_MONITOR_NEIGHBOR_UP + META_DISPLAY_LEFT == GR8_MONITOR_NEIGHBOR_LEFT);
+G_STATIC_ASSERT (GR8_MONITOR_NEIGHBOR_UP + META_DISPLAY_RIGHT == GR8_MONITOR_NEIGHBOR_RIGHT);
 
 __attribute__ ((visibility ("hidden")))
 gsize gr8_choose_monitor (const MtkRectangle       *rect,
                           const Gr8MonitorGeometry *monitors,
                           gsize                     count,
-                          gboolean                  prefer_scale);
+                          int                       query);
 
 static MetaLogicalMonitor *
 choose_logical_monitor (MetaMonitorManager *manager,
                         const MtkRectangle *rect,
-                        gboolean            prefer_scale)
+                        Gr8MonitorQuery     query)
 {
   Gr8MonitorGeometry stack[8];
   g_autofree Gr8MonitorGeometry *allocated = NULL;
@@ -3722,15 +3735,17 @@ choose_logical_monitor (MetaMonitorManager *manager,
 
       geometries[i++] = (Gr8MonitorGeometry) {
         .bounds = monitor->rect,
-        .scale = prefer_scale ? meta_logical_monitor_get_scale (monitor) : 0.0f,
+        .scale = query == GR8_MONITOR_BY_HIGHEST_SCALE
+          ? meta_logical_monitor_get_scale (monitor)
+          : 0.0f,
       };
     }
 
-  selected = gr8_choose_monitor (rect, geometries, count, prefer_scale);
+  selected = gr8_choose_monitor (rect, geometries, count, query);
   if (selected < count)
     return g_list_nth_data (manager->logical_monitors, selected);
 
-  return prefer_scale ? NULL : manager->primary_logical_monitor;
+  return query == GR8_MONITOR_BY_POSITION ? manager->primary_logical_monitor : NULL;
 }
 
 /**
@@ -3749,7 +3764,7 @@ MetaLogicalMonitor *
 meta_monitor_manager_get_logical_monitor_from_rect (MetaMonitorManager *manager,
                                                     MtkRectangle       *rect)
 {
-  return choose_logical_monitor (manager, rect, FALSE);
+  return choose_logical_monitor (manager, rect, GR8_MONITOR_BY_POSITION);
 }
 
 /**
@@ -3766,7 +3781,7 @@ MetaLogicalMonitor *
 meta_monitor_manager_get_highest_scale_monitor_from_rect (MetaMonitorManager *manager,
                                                           MtkRectangle       *rect)
 {
-  return choose_logical_monitor (manager, rect, TRUE);
+  return choose_logical_monitor (manager, rect, GR8_MONITOR_BY_HIGHEST_SCALE);
 }
 
 MetaLogicalMonitor *
@@ -3774,17 +3789,11 @@ meta_monitor_manager_get_logical_monitor_neighbor (MetaMonitorManager  *manager,
                                                    MetaLogicalMonitor  *logical_monitor,
                                                    MetaDisplayDirection direction)
 {
-  GList *l;
+  if (!logical_monitor || (unsigned int) direction > META_DISPLAY_RIGHT)
+    return NULL;
 
-  for (l = manager->logical_monitors; l; l = l->next)
-    {
-      MetaLogicalMonitor *other = l->data;
-
-      if (meta_logical_monitor_has_neighbor (logical_monitor, other, direction))
-        return other;
-    }
-
-  return NULL;
+  return choose_logical_monitor (manager, &logical_monitor->rect,
+                                 GR8_MONITOR_NEIGHBOR_UP + direction);
 }
 
 /**

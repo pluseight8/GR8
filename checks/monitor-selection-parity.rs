@@ -43,19 +43,30 @@ fn build_adapter() -> CString {
     assert!(output.status.success(), "missing pinned Mutter sources");
     let upstream = String::from_utf8(output.stdout).expect("upstream source is UTF-8");
     let mut source = String::from(ADAPTER_HEADER);
+    let output = Command::new("git")
+        .args([
+            "show",
+            &format!("{REFERENCE}:src/backends/meta-logical-monitor.c"),
+        ])
+        .output()
+        .expect("run git show for monitor geometry");
+    assert!(
+        output.status.success(),
+        "missing pinned logical monitor source"
+    );
+    let logical_monitor = String::from_utf8(output.stdout).expect("upstream source is UTF-8");
+    append_function(
+        &mut source,
+        &logical_monitor,
+        "meta_logical_monitor_has_neighbor",
+        "gboolean",
+    );
     for symbol in [
         "meta_monitor_manager_get_logical_monitor_from_rect",
         "meta_monitor_manager_get_highest_scale_monitor_from_rect",
+        "meta_monitor_manager_get_logical_monitor_neighbor",
     ] {
-        let (_, definition) = upstream
-            .split_once(&format!("\n{symbol} ("))
-            .expect("start of upstream function");
-        let (body, _) = definition
-            .split_once("\n}\n")
-            .expect("end of upstream function");
-        source.push_str(&format!(
-            "\nstatic MetaLogicalMonitor *\n{symbol} ({body}\n}}\n"
-        ));
+        append_function(&mut source, &upstream, symbol, "MetaLogicalMonitor *");
     }
     source.push_str(ADAPTER_BODY);
 
@@ -79,6 +90,16 @@ fn build_adapter() -> CString {
         .expect("run native compiler");
     assert!(result.success(), "build monitor reference adapter");
     CString::new(library.as_os_str().as_encoded_bytes()).expect("library path")
+}
+
+fn append_function(source: &mut String, upstream: &str, symbol: &str, ret: &str) {
+    let (_, definition) = upstream
+        .split_once(&format!("\n{symbol} ("))
+        .expect("start of upstream function");
+    let (body, _) = definition
+        .split_once("\n}\n")
+        .expect("end of upstream function");
+    source.push_str(&format!("\nstatic {ret}\n{symbol} ({body}\n}}\n"));
 }
 
 fn main() {
@@ -165,15 +186,65 @@ fn main() {
             }
         }
     }
+    let origin = output(-240, -100, 240, 560, 1.0);
+    let mut neighbor_cases = 0;
+    for layout in &layouts {
+        for monitor in std::iter::once(&origin).chain(layout) {
+            for direction in 0..4 {
+                // SAFETY: The original monitor and layout are live snapshots.
+                let matches =
+                    unsafe { compare(&monitor.rect, layout.as_ptr(), layout.len(), direction + 2) };
+                assert_ne!(matches, 0, "neighbor mismatch for direction {direction}");
+                neighbor_cases += 1;
+            }
+        }
+    }
+
+    for width in [0, 40, 100] {
+        let origin = output(-100, -100, width, 100, 1.0);
+        for offset in -102..=102 {
+            for direction in 0..4 {
+                let (x, y) = match direction {
+                    0 => (-100 + offset, -200),
+                    1 => (-100 + offset, 0),
+                    2 => (-200, -100 + offset),
+                    _ => (-100 + width, -100 + offset),
+                };
+                // Each query includes a one-pixel gap, a competing neighbor,
+                // an aligned edge, and a corner touch as the offset varies.
+                let mut layout = [
+                    output(x + 1, y + 1, 100, 100, 2.0),
+                    output(x, y, 100, 100, 1.25),
+                    output(x, y, 100, 100, 2.0),
+                ];
+                for _ in 0..layout.len() {
+                    // SAFETY: All snapshots stay live while C and Rust compare.
+                    let matches = unsafe {
+                        compare(&origin.rect, layout.as_ptr(), layout.len(), direction + 2)
+                    };
+                    assert_ne!(
+                        matches, 0,
+                        "direction {direction} width {width} offset {offset}"
+                    );
+                    neighbor_cases += 1;
+                    layout.rotate_left(1);
+                }
+            }
+        }
+    }
     // SAFETY: handle is live and no further calls use the loaded code.
     assert_eq!(unsafe { dlclose(handle) }, 0);
     println!("{cases} monitor selections matched Mutter 51.1");
+    println!("{neighbor_cases} directional neighbor selections matched Mutter 51.1");
 }
 
 // The adapter replaces GObjects with snapshots and links the original
 // geometry ABI. The selection functions themselves are taken from Git.
 const ADAPTER_HEADER: &str = r#"
 #include <stddef.h>
+typedef int gboolean;
+enum { FALSE, TRUE };
+typedef enum { META_DISPLAY_UP, META_DISPLAY_DOWN, META_DISPLAY_LEFT, META_DISPLAY_RIGHT } MetaDisplayDirection;
 typedef struct { int x, y, width, height; } MtkRectangle;
 typedef struct { MtkRectangle rect; float scale; } MetaLogicalMonitor;
 typedef struct Node { void *data; struct Node *next, *prev; } GList;
@@ -182,12 +253,14 @@ typedef struct { GList *logical_monitors; MetaLogicalMonitor *primary_logical_mo
 int mtk_rectangle_contains_point(const MtkRectangle *, int, int);
 int mtk_rectangle_intersect(const MtkRectangle *, const MtkRectangle *, MtkRectangle *);
 int mtk_rectangle_area(const MtkRectangle *);
+int mtk_rectangle_vert_overlap(const MtkRectangle *, const MtkRectangle *);
+int mtk_rectangle_horiz_overlap(const MtkRectangle *, const MtkRectangle *);
 static float meta_logical_monitor_get_scale(MetaLogicalMonitor *monitor) { return monitor->scale; }
 size_t gr8_choose_monitor(const MtkRectangle *, const MetaLogicalMonitor *, size_t, int);
 "#;
 
 const ADAPTER_BODY: &str = r#"
-int compare(const MtkRectangle *rect, const MetaLogicalMonitor *layout, size_t count, int by_scale) {
+int compare(const MtkRectangle *rect, const MetaLogicalMonitor *layout, size_t count, int query) {
     MetaLogicalMonitor data[16];
     GList nodes[16] = {0};
     if (count > 16) return 0;
@@ -198,10 +271,15 @@ int compare(const MtkRectangle *rect, const MetaLogicalMonitor *layout, size_t c
     }
     MetaMonitorManager manager = {count ? nodes : NULL, NULL};
     MtkRectangle window = *rect;
-    MetaLogicalMonitor *expected = by_scale
-        ? meta_monitor_manager_get_highest_scale_monitor_from_rect(&manager, &window)
-        : meta_monitor_manager_get_logical_monitor_from_rect(&manager, &window);
+    MetaLogicalMonitor origin = {.rect = *rect};
+    MetaLogicalMonitor *expected;
+    if (query == 0)
+        expected = meta_monitor_manager_get_logical_monitor_from_rect(&manager, &window);
+    else if (query == 1)
+        expected = meta_monitor_manager_get_highest_scale_monitor_from_rect(&manager, &window);
+    else
+        expected = meta_monitor_manager_get_logical_monitor_neighbor(&manager, &origin, query - 2);
     size_t index = expected ? (size_t)(expected - data) : count;
-    return index == gr8_choose_monitor(rect, layout, count, by_scale);
+    return index == gr8_choose_monitor(rect, layout, count, query);
 }
 "#;

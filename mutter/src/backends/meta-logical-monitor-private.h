@@ -75,10 +75,6 @@ MtkMonitorTransform meta_logical_monitor_get_transform (MetaLogicalMonitor *logi
 META_EXPORT_TEST
 MtkRectangle meta_logical_monitor_get_layout (MetaLogicalMonitor *logical_monitor);
 
-gboolean meta_logical_monitor_has_neighbor (MetaLogicalMonitor   *logical_monitor,
-                                            MetaLogicalMonitor   *neighbor,
-                                            MetaDisplayDirection  neighbor_dir);
-
 void meta_logical_monitor_foreach_crtc (MetaLogicalMonitor        *logical_monitor,
                                         MetaLogicalMonitorCrtcFunc func,
                                         gpointer                   user_data);
