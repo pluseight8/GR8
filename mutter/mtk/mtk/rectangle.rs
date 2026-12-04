@@ -270,13 +270,7 @@ unsafe extern "C" fn mtk_rectangle_contains_pointf(
     y: c_float,
 ) -> c_int {
     // SAFETY: The caller supplies an initialized, readable rectangle.
-    let rect = unsafe { rect.read() };
-    c_int::from(
-        x >= rect.x as c_float
-            && x < rect.right() as c_float
-            && y >= rect.y as c_float
-            && y < rect.bottom() as c_float,
-    )
+    c_int::from(unsafe { rect.read() }.contains_point(x, y))
 }
 
 // SAFETY: Sole definition of the original C ABI symbol.

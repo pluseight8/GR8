@@ -2,7 +2,8 @@
 // Port of default focus candidate selection from Mutter 51.1 workspace.c.
 // The original copyright and license notices are retained in workspace.c.
 
-use core::ffi::{c_int, c_void};
+use crate::geometry::Rectangle;
+use core::ffi::{c_int, c_uint, c_void};
 
 #[repr(C)]
 struct ListNode {
@@ -11,16 +12,53 @@ struct ListNode {
     previous: *const ListNode,
 }
 
+#[derive(PartialEq, Eq)]
+enum CandidatePriority {
+    Invalid,
+    Primary,
+    Fallback,
+}
+
+impl From<c_int> for CandidatePriority {
+    fn from(priority: c_int) -> Self {
+        match priority {
+            1 => Self::Primary,
+            2 => Self::Fallback,
+            _ => Self::Invalid,
+        }
+    }
+}
+
 fn select_candidate<T>(candidates: impl IntoIterator<Item = (T, c_int)>) -> Option<T> {
     let mut fallback = None;
     for (candidate, priority) in candidates {
-        match priority {
-            1 => return Some(candidate),
-            2 if fallback.is_none() => fallback = Some(candidate),
+        match CandidatePriority::from(priority) {
+            CandidatePriority::Primary => return Some(candidate),
+            CandidatePriority::Fallback if fallback.is_none() => fallback = Some(candidate),
             _ => {}
         }
     }
     fallback
+}
+
+/// # Safety
+///
+/// The caller must keep the list and its candidates alive until the iterator
+/// is dropped. Classification must preserve the list.
+unsafe fn candidates(
+    mut entry: *const ListNode,
+    mut classify: impl FnMut(*mut c_void) -> c_int,
+) -> impl Iterator<Item = (*mut c_void, c_int)> {
+    core::iter::from_fn(move || {
+        if entry.is_null() {
+            return None;
+        }
+        // SAFETY: C provides a live GLib list. Read both fields before calling
+        // the classifier. Keep no Rust references across the callback.
+        let (candidate, next) = unsafe { ((*entry).data, (*entry).next) };
+        entry = next;
+        Some((candidate, classify(candidate)))
+    })
 }
 
 /// # Safety
@@ -30,22 +68,319 @@ fn select_candidate<T>(candidates: impl IntoIterator<Item = (T, c_int)>) -> Opti
 /// invokes must preserve the list, candidates and context through this call.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_choose_focus(
-    mut entry: *const ListNode,
+    entry: *const ListNode,
     classify: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int,
     context: *mut c_void,
 ) -> *mut c_void {
-    let candidates = core::iter::from_fn(|| {
-        if entry.is_null() {
-            return None;
+    // SAFETY: C owns the list and live window candidates. The synchronous
+    // classifier reads those windows and the call-local context.
+    let entries = unsafe { candidates(entry, |candidate| classify(candidate, context)) };
+    select_candidate(entries).unwrap_or(core::ptr::null_mut())
+}
+
+/// # Safety
+///
+/// The list, windows and context satisfy the same requirements as
+/// `gr8_choose_focus`. Classification can write a frame to the temporary
+/// output during the call, but cannot retain that pointer.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_choose_focus_at_point(
+    entry: *const ListNode,
+    classify: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut Rectangle) -> c_int,
+    context: *mut c_void,
+    x: c_int,
+    y: c_int,
+) -> *mut c_void {
+    // SAFETY: C keeps the copied stack list, the candidate windows and the
+    // context live while the classifier reads them.
+    let entries = unsafe {
+        candidates(entry, |candidate| {
+            let mut frame = Rectangle::default();
+            let priority = classify(candidate, context, &mut frame);
+            if frame.contains_point(x as f32, y as f32) {
+                priority
+            } else {
+                0
+            }
+        })
+    };
+    select_candidate(entries).unwrap_or(core::ptr::null_mut())
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FocusSource {
+    Pointer,
+    Ancestor,
+    Mru,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+enum FocusEffect {
+    DeferPointer,
+    Rejected,
+    Raise,
+    QueueAutoraise,
+    ClearPointer,
+    ClearMru,
+}
+
+#[derive(PartialEq, Eq)]
+enum FocusMode {
+    Click,
+    Sloppy,
+    Mouse,
+}
+
+impl From<c_int> for FocusMode {
+    fn from(mode: c_int) -> Self {
+        match mode {
+            0 => Self::Click,
+            2 => Self::Mouse,
+            _ => Self::Sloppy,
         }
-        // SAFETY: C provides a live GLib list. Read both fields before calling
-        // the classifier. Keep no Rust references across the callback.
-        let (candidate, next) = unsafe { ((*entry).data, (*entry).next) };
-        entry = next;
-        // SAFETY: The callback reads a live window and call-local C context.
-        Some((candidate, unsafe { classify(candidate, context) }))
-    });
-    select_candidate(candidates).unwrap_or(core::ptr::null_mut())
+    }
+}
+
+#[repr(C)]
+struct FocusPreferences {
+    mode: c_int,
+    mouse_mode: c_int,
+    raise_on_click: c_int,
+    auto_raise: c_int,
+    is_autoraise_target: c_int,
+}
+
+impl FocusPreferences {
+    fn focus_mode(&self) -> FocusMode {
+        self.mode.into()
+    }
+}
+
+#[repr(C)]
+struct FocusObservation {
+    invalidated: c_int,
+    is_async: c_int,
+    still_avoided: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WorkspaceFocusOps {
+    preferences: unsafe extern "C" fn(*mut c_void) -> FocusPreferences,
+    select: unsafe extern "C" fn(*mut c_void, FocusSource) -> c_int,
+    focus: unsafe extern "C" fn(*mut c_void, FocusSource) -> FocusObservation,
+    effect: unsafe extern "C" fn(*mut c_void, FocusEffect),
+}
+
+/// # Safety
+///
+/// The immutable callback table and its call-local context must remain live
+/// through this invocation, including nested focus requests. The callbacks
+/// own the temporary GObject references and validate current object state
+/// after focus effects. Rust retains no window or workspace references.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_focus_workspace_default(
+    ops: *const WorkspaceFocusOps,
+    context: *mut c_void,
+    workspace_has_focus: c_int,
+    timestamp: c_uint,
+) {
+    // SAFETY: C provides a live immutable table and owns the callback context.
+    unsafe {
+        let ops = ops.read();
+        if workspace_has_focus == 0 {
+            let preferences = (ops.preferences)(context);
+            if preferences.focus_mode() != FocusMode::Click && preferences.mouse_mode != 0 {
+                if CandidatePriority::from((ops.select)(context, FocusSource::Pointer))
+                    == CandidatePriority::Primary
+                {
+                    if timestamp == 0 {
+                        // EnterNotify will carry a real X server timestamp.
+                        (ops.effect)(context, FocusEffect::DeferPointer);
+                    } else if (ops.focus)(context, FocusSource::Pointer).invalidated != 0 {
+                        return;
+                    }
+
+                    let preferences = (ops.preferences)(context);
+                    if preferences.auto_raise != 0 && preferences.is_autoraise_target == 0 {
+                        (ops.effect)(context, FocusEffect::QueueAutoraise);
+                    }
+                    return;
+                }
+
+                if (ops.preferences)(context).focus_mode() == FocusMode::Mouse {
+                    (ops.effect)(context, FocusEffect::ClearPointer);
+                    return;
+                }
+            }
+        }
+
+        for source in [FocusSource::Ancestor, FocusSource::Mru] {
+            if CandidatePriority::from((ops.select)(context, source)) == CandidatePriority::Invalid
+            {
+                continue;
+            }
+
+            let observation = (ops.focus)(context, source);
+            if observation.invalidated != 0 {
+                return;
+            }
+            // Globally active X11 clients accept focus asynchronously.
+            if observation.is_async != 0 || observation.still_avoided == 0 {
+                let preferences = (ops.preferences)(context);
+                if preferences.focus_mode() == FocusMode::Click && preferences.raise_on_click != 0 {
+                    (ops.effect)(context, FocusEffect::Raise);
+                }
+                return;
+            }
+
+            (ops.effect)(context, FocusEffect::Rejected);
+        }
+
+        (ops.effect)(context, FocusEffect::ClearMru);
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PointerAction {
+    None,
+    Focus,
+    Clear,
+    WaitForRest,
+    Raise,
+}
+
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+struct PointerEnterDecision {
+    mouse_mode: c_int,
+    action: PointerAction,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_focus_pointer_enter(
+    mode: c_int,
+    sticky_focus: c_int,
+    sticky_distance: f32,
+    dock: c_int,
+    changes_on_rest: c_int,
+) -> PointerEnterDecision {
+    let mouse_mode = FocusMode::from(mode) != FocusMode::Click;
+    let action = if dock != 0 {
+        PointerAction::Raise
+    } else if mouse_mode && (sticky_focus == 0 || sticky_distance > 0.0) {
+        if changes_on_rest != 0 {
+            PointerAction::WaitForRest
+        } else {
+            PointerAction::Focus
+        }
+    } else {
+        PointerAction::None
+    };
+
+    PointerEnterDecision {
+        mouse_mode: c_int::from(mouse_mode),
+        action,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_focus_pointer_target(
+    mode: c_int,
+    has_target: c_int,
+    override_redirect: c_int,
+    desktop: c_int,
+    has_focus: c_int,
+) -> PointerAction {
+    if has_target != 0 && override_redirect != 0 {
+        return PointerAction::None;
+    }
+    if has_target != 0 && desktop == 0 {
+        return PointerAction::Focus;
+    }
+    // Mouse mode clears focus on entering the desktop. It must not
+    // infer that the pointer left a toplevel from crossing into an
+    // override-redirect child.
+    if FocusMode::from(mode) == FocusMode::Mouse && has_focus != 0 {
+        return PointerAction::Clear;
+    }
+    PointerAction::None
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PointerPosition {
+    x: c_int,
+    y: c_int,
+}
+
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+struct PointerRestDecision {
+    action: PointerAction,
+    position: PointerPosition,
+}
+
+/// # Safety
+///
+/// The synchronous position and containment callbacks may read the live
+/// call-local context. Its owner must keep it valid through this invocation.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_focus_pointer_rest(
+    mode: c_int,
+    target_unmanaging: c_int,
+    previous: PointerPosition,
+    position: unsafe extern "C" fn(*mut c_void) -> PointerPosition,
+    has_pointer: unsafe extern "C" fn(*mut c_void) -> c_int,
+    context: *mut c_void,
+) -> PointerRestDecision {
+    let mut decision = PointerRestDecision {
+        action: PointerAction::None,
+        position: previous,
+    };
+    if target_unmanaging != 0 || FocusMode::from(mode) == FocusMode::Click {
+        return decision;
+    }
+
+    // SAFETY: C owns the live context throughout both synchronous queries.
+    decision.position = unsafe { position(context) };
+    if decision.position != previous {
+        decision.action = PointerAction::WaitForRest;
+    // SAFETY: As above. Containment is needed only after the pointer stops.
+    } else if unsafe { has_pointer(context) } != 0 {
+        decision.action = PointerAction::Focus;
+    }
+    decision
+}
+
+#[repr(C)]
+enum AutoraiseAction {
+    None,
+    Raise,
+    PointerOutside,
+}
+
+/// # Safety
+///
+/// The caller owns a live window through the synchronous pointer query.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pointer_autoraise(
+    on_top: c_int,
+    has_pointer: unsafe extern "C" fn(*mut c_void) -> c_int,
+    window: *mut c_void,
+) -> AutoraiseAction {
+    if on_top != 0 {
+        return AutoraiseAction::None;
+    }
+    // SAFETY: C owns the live window used by the containment query.
+    if unsafe { has_pointer(window) } != 0 {
+        AutoraiseAction::Raise
+    } else {
+        AutoraiseAction::PointerOutside
+    }
 }
 
 #[cfg(test)]
@@ -63,5 +398,50 @@ mod tests {
         assert_eq!(select_candidate([(0, 0), (1, 2), (2, 2)]), Some(1));
         assert_eq!(select_candidate([(0, 0)]), None);
         assert_eq!(select_candidate::<u32>([]), None);
+    }
+
+    #[test]
+    fn point_selection_uses_stacking_order_desktop_fallback_and_half_open_frames() {
+        let frame = Rectangle {
+            x: -20,
+            y: -10,
+            width: 10,
+            height: 20,
+        };
+        let candidates = [(2, frame), (1, frame), (1, frame), (0, frame)];
+        let mut list = candidates.map(|_| ListNode {
+            data: core::ptr::null_mut(),
+            next: core::ptr::null(),
+            previous: core::ptr::null(),
+        });
+        for (index, node) in list.iter_mut().enumerate() {
+            node.data = core::ptr::from_ref(&candidates[index]).cast_mut().cast();
+        }
+        for index in 0..list.len() - 1 {
+            list[index].next = &list[index + 1];
+        }
+
+        unsafe extern "C" fn classify(
+            candidate: *mut c_void,
+            _context: *mut c_void,
+            frame: *mut Rectangle,
+        ) -> c_int {
+            // SAFETY: The test passes a pointer to a live candidate and output.
+            let (priority, bounds) = unsafe { candidate.cast::<(c_int, Rectangle)>().read() };
+            // SAFETY: The output points to storage for one Rectangle.
+            unsafe { frame.write(bounds) };
+            priority
+        }
+
+        let choose = |entry: &ListNode, x, y| {
+            // SAFETY: The list, candidate array and classifier remain live.
+            unsafe { gr8_choose_focus_at_point(entry, classify, core::ptr::null_mut(), x, y) }
+        };
+        assert_eq!(choose(&list[0], -20, -10), list[1].data);
+        assert_eq!(choose(&list[0], -11, 9), list[1].data);
+        assert!(choose(&list[0], -10, 0).is_null());
+        assert!(choose(&list[0], -15, 10).is_null());
+        list[0].next = &list[3];
+        assert_eq!(choose(&list[0], -15, 0), list[0].data);
     }
 }

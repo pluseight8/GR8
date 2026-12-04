@@ -285,6 +285,13 @@ switching workspaces, raising the window and requesting attention.
 Wayland token lifetime and serial validation and X11 protocol effects
 remain in their backend implementations.
 
+The focus selection probe checks 4,096 generated and 72 directed traces
+against the pinned workspace source. It covers click, mouse and sloppy
+policy, pointer hit testing at fractional and shared edges, ancestor
+and MRU fallback, deferred input focus and changes during the selection
+callbacks. The intentional lifetime guard skips raising a window that
+was unmanaged during its focus callback.
+
 ## Mutter stacking tests with zero active outputs
 
 The upstream stacking runner uses a test backend that can remove and restore

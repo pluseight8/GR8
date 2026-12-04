@@ -48,11 +48,6 @@
 #include "meta/prefs.h"
 
 void meta_workspace_queue_calc_showing   (MetaWorkspace *workspace);
-static void focus_ancestor_or_mru_window (MetaWorkspace *workspace,
-                                          MetaWindow    *not_this_one,
-                                          guint32        timestamp);
-static MetaWindow * get_pointer_window (MetaWorkspace *workspace,
-                                        MetaWindow    *not_this_one);
 
 G_DEFINE_TYPE (MetaWorkspace, meta_workspace, G_TYPE_OBJECT);
 
@@ -1336,8 +1331,8 @@ meta_workspace_get_neighbor (MetaWorkspace      *workspace,
   return meta_workspace_manager_get_workspace_by_index (workspace->manager, i);
 }
 
-static MetaWindow *
-workspace_find_focused_window (MetaWorkspace *workspace)
+static gboolean
+workspace_has_focused_window (MetaWorkspace *workspace)
 {
   GList *l;
 
@@ -1346,88 +1341,10 @@ workspace_find_focused_window (MetaWorkspace *workspace)
       MetaWindow *win = l->data;
 
       if (meta_window_has_focus (win))
-        return win;
+        return TRUE;
     }
 
-  return NULL;
-}
-
-void
-meta_workspace_focus_default_window (MetaWorkspace *workspace,
-                                     MetaWindow    *not_this_one,
-                                     guint32        timestamp)
-{
-  MetaWindow *window = NULL;
-  MetaWindow *current_focus_window = NULL;
-
-  if (timestamp == META_CURRENT_TIME)
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "META_CURRENT_TIME used to choose focus window; "
-                  "focus window may not be correct.");
-    }
-
-  current_focus_window = workspace_find_focused_window (workspace);
-
-  if (current_focus_window)
-    {
-      focus_ancestor_or_mru_window (workspace, not_this_one, timestamp);
-      return;
-    }
-
-  if (meta_prefs_get_focus_mode () == G_DESKTOP_FOCUS_MODE_CLICK ||
-      !workspace->display->mouse_mode)
-    {
-      focus_ancestor_or_mru_window (workspace, not_this_one, timestamp);
-      return;
-    }
-
-  window = get_pointer_window (workspace, not_this_one);
-
-  if (!window ||
-      window->type == META_WINDOW_DOCK ||
-      window->type == META_WINDOW_DESKTOP)
-    {
-      if (meta_prefs_get_focus_mode () == G_DESKTOP_FOCUS_MODE_MOUSE)
-        {
-          meta_topic (META_DEBUG_FOCUS,
-                      "Setting focus to no_focus_window, since no valid "
-                      "window to focus found.");
-          meta_display_unset_input_focus (workspace->display, timestamp);
-        }
-      else /* G_DESKTOP_FOCUS_MODE_SLOPPY */
-        {
-          focus_ancestor_or_mru_window (workspace, not_this_one, timestamp);
-        }
-
-      return;
-    }
-
-  if (timestamp == META_CURRENT_TIME)
-    {
-      /* We would like for this to never happen.  However, if
-       * it does happen then we kludge since using META_CURRENT_TIME
-       * can mean ugly race conditions--and we can avoid these
-       * by allowing EnterNotify events (which come with
-       * timestamps) to handle focus.
-       */
-
-      meta_topic (META_DEBUG_FOCUS,
-                  "Not focusing mouse window %s because EnterNotify events should handle that",
-                  window->desc);
-    }
-  else
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "Focusing mouse window %s", window->desc);
-      meta_window_focus (window, timestamp);
-    }
-
-  if (workspace->display->autoraise_window != window &&
-      meta_prefs_get_auto_raise ())
-    {
-      meta_display_queue_autoraise_callback (workspace->display, window);
-    }
+  return FALSE;
 }
 
 static gboolean
@@ -1506,18 +1423,6 @@ meta_workspace_get_default_focus_candidates (MetaWorkspace *workspace)
   return g_list_concat (fallback_candidates, primary_candidates);
 }
 
-static gboolean
-window_contains_point (MetaWindow *window,
-                       int         root_x,
-                       int         root_y)
-{
-  MtkRectangle rect;
-
-  meta_window_get_frame_rect (window, &rect);
-
-  return mtk_rectangle_contains_point (&rect, root_x, root_y);
-}
-
 typedef struct
 {
   MetaWorkspace *workspace;
@@ -1537,6 +1442,14 @@ gpointer gr8_choose_focus (const GList *list,
                            int        (*classify) (gpointer, gpointer),
                            gpointer    context);
 
+__attribute__ ((visibility ("hidden")))
+gpointer gr8_choose_focus_at_point (const GList *list,
+                                    int        (*classify) (gpointer, gpointer,
+                                                            MtkRectangle *),
+                                    gpointer    context,
+                                    int         x,
+                                    int         y);
+
 static int
 classify_focus_candidate (gpointer window,
                           gpointer data)
@@ -1548,16 +1461,28 @@ classify_focus_candidate (gpointer window,
                                        selection->excluded);
 }
 
+static int
+classify_focus_candidate_at_point (gpointer      window,
+                                   gpointer      data,
+                                   MtkRectangle *frame)
+{
+  int priority = classify_focus_candidate (window, data);
+
+  if (priority != META_FOCUS_CANDIDATE_INVALID)
+    meta_window_get_frame_rect (window, frame);
+
+  return priority;
+}
+
 MetaWindow *
 meta_workspace_get_default_focus_window_at_point (MetaWorkspace *workspace,
                                                   MetaWindow    *not_this_one,
                                                   int            root_x,
                                                   int            root_y)
 {
+  Gr8FocusSelection selection = { .workspace = workspace, .excluded = not_this_one };
   g_autoptr (GList) sorted = NULL;
-  GList *l;
   MetaStack *stack;
-  MetaWindow *fallback_window = NULL;
 
   g_return_val_if_fail (META_IS_WORKSPACE (workspace), NULL);
   g_return_val_if_fail (!not_this_one || META_IS_WINDOW (not_this_one), NULL);
@@ -1571,32 +1496,8 @@ meta_workspace_get_default_focus_window_at_point (MetaWorkspace *workspace,
    */
   sorted = g_list_reverse (meta_stack_list_windows (stack, workspace));
 
-  /* top of this layer is at the front of the list */
-  for (l = sorted; l != NULL; l = l->next)
-    {
-      MetaWindow *window = l->data;
-      MetaFocusCandidatePriority priority;
-
-      g_assert (window);
-
-      priority = get_focus_candidate_priority (window, workspace, not_this_one);
-      if (priority == META_FOCUS_CANDIDATE_INVALID)
-        continue;
-
-      if (!window_contains_point (window, root_x, root_y))
-        continue;
-
-      if (priority == META_FOCUS_CANDIDATE_FALLBACK)
-        {
-          if (!fallback_window)
-            fallback_window = window;
-          continue;
-        }
-
-      return window;
-    }
-
-  return fallback_window;
+  return gr8_choose_focus_at_point (sorted, classify_focus_candidate_at_point,
+                                    &selection, root_x, root_y);
 }
 
 MetaWindow *
@@ -1632,104 +1533,241 @@ get_pointer_window (MetaWorkspace *workspace,
                                                            (int) point.y);
 }
 
-static gboolean
-try_to_set_focus_and_check (MetaWindow *window,
-                            MetaWindow *not_this_one,
-                            uint32_t    timestamp)
+typedef enum
 {
-  meta_window_focus (window, timestamp);
+  GR8_FOCUS_POINTER,
+  GR8_FOCUS_ANCESTOR,
+  GR8_FOCUS_MRU,
+} Gr8FocusSource;
 
-  /* meta_focus_window() will not change focus for clients using the
-   * "globally active input" model of input handling, hence defeating
-   * the assumption that focus should be changed for such windows.
-   * See https://tronche.com/gui/x/icccm/sec-4.html#s-4.1.7
-   */
-  if (meta_window_is_focus_async (window))
-    return TRUE;
+typedef enum
+{
+  GR8_FOCUS_DEFER_POINTER,
+  GR8_FOCUS_REJECTED,
+  GR8_FOCUS_RAISE,
+  GR8_FOCUS_QUEUE_AUTORAISE,
+  GR8_FOCUS_CLEAR_POINTER,
+  GR8_FOCUS_CLEAR_MRU,
+} Gr8FocusEffect;
 
-  /* meta_window_focus() does not guarantee that focus will end up
-   * where we expect, it can fail for various reasons, better check
-   * it did not actually changed or even left focus to the window we
-   * explicitly want to avoid.
-   */
-  if (not_this_one &&
-      meta_display_get_focus_window (window->display) == not_this_one)
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "Failed to focus window %s while avoiding %s",
-                  window->desc, not_this_one->desc);
+typedef struct
+{
+  int mode;
+  gboolean mouse_mode;
+  gboolean raise_on_click;
+  gboolean auto_raise;
+  gboolean is_autoraise_target;
+} Gr8FocusPreferences;
 
-      return FALSE;
-    }
+typedef struct
+{
+  gboolean invalidated;
+  gboolean is_async;
+  gboolean still_avoided;
+} Gr8FocusObservation;
 
-  return TRUE;
+typedef struct
+{
+  Gr8FocusPreferences (*preferences) (gpointer context);
+  int (*select) (gpointer context, Gr8FocusSource source);
+  Gr8FocusObservation (*focus) (gpointer context, Gr8FocusSource source);
+  void (*effect) (gpointer context, Gr8FocusEffect effect);
+} Gr8WorkspaceFocusOps;
+
+typedef struct
+{
+  MetaWorkspace *workspace;
+  MetaWorkspace *active_workspace;
+  MetaWindow *excluded;
+  MetaWindow *candidate;
+  guint32 timestamp;
+} Gr8WorkspaceFocus;
+
+G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_CLICK == 0);
+G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_SLOPPY == 1);
+G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_MOUSE == 2);
+G_STATIC_ASSERT (META_CURRENT_TIME == 0);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_focus_workspace_default (const Gr8WorkspaceFocusOps *ops,
+                                  gpointer                    context,
+                                  gboolean                    workspace_has_focus,
+                                  guint32                     timestamp);
+
+static Gr8FocusPreferences
+workspace_focus_preferences (gpointer data)
+{
+  Gr8WorkspaceFocus *focus = data;
+  MetaDisplay *display = focus->workspace->display;
+
+  return (Gr8FocusPreferences) {
+    .mode = meta_prefs_get_focus_mode (),
+    .mouse_mode = display->mouse_mode,
+    .raise_on_click = meta_prefs_get_raise_on_click (),
+    .auto_raise = meta_prefs_get_auto_raise (),
+    .is_autoraise_target = display->autoraise_window == focus->candidate,
+  };
 }
 
-/* Focus ancestor of not_this_one if there is one */
-static void
-focus_ancestor_or_mru_window (MetaWorkspace *workspace,
-                              MetaWindow    *not_this_one,
-                              guint32        timestamp)
+static int
+workspace_focus_select (gpointer       data,
+                        Gr8FocusSource source)
 {
-  MetaWindow *window = NULL;
+  Gr8WorkspaceFocus *focus = data;
+  MetaWorkspace *workspace = focus->workspace;
+  MetaWindow *excluded = focus->excluded;
+  MetaWindow *candidate = NULL;
 
-  if (not_this_one)
-    meta_topic (META_DEBUG_FOCUS,
-                "Focusing MRU window excluding %s", not_this_one->desc);
-  else
-    meta_topic (META_DEBUG_FOCUS,
-                "Focusing MRU window");
-
-  /* First, check to see if we need to focus an ancestor of a window */
-  if (not_this_one)
+  switch (source)
     {
-      MetaWindow *ancestor;
-      MetaWorkspaceFocusableAncestorData data;
-
-      data = (MetaWorkspaceFocusableAncestorData) {
-        .workspace = workspace,
-      };
-      meta_window_foreach_ancestor (not_this_one, find_focusable_ancestor, &data);
-      ancestor = data.out_window;
-
-      if (ancestor)
+    case GR8_FOCUS_POINTER:
+      candidate = get_pointer_window (workspace, excluded);
+      break;
+    case GR8_FOCUS_ANCESTOR:
+      if (excluded)
         {
+          MetaWorkspaceFocusableAncestorData ancestor = { .workspace = workspace };
+
           meta_topic (META_DEBUG_FOCUS,
-                      "Focusing %s, ancestor of %s",
-                      ancestor->desc, not_this_one->desc);
-
-          if (try_to_set_focus_and_check (ancestor, not_this_one, timestamp))
-            {
-              /* Also raise the window if in click-to-focus */
-              if (meta_prefs_get_focus_mode () == G_DESKTOP_FOCUS_MODE_CLICK &&
-                  meta_prefs_get_raise_on_click ())
-                meta_window_raise (ancestor);
-
-              return;
-            }
+                      "Focusing MRU window excluding %s", excluded->desc);
+          meta_window_foreach_ancestor (excluded, find_focusable_ancestor, &ancestor);
+          candidate = ancestor.out_window;
         }
+      else
+        {
+          meta_topic (META_DEBUG_FOCUS, "Focusing MRU window");
+        }
+      break;
+    case GR8_FOCUS_MRU:
+      candidate = meta_workspace_get_default_focus_window (workspace, excluded);
+      break;
     }
 
-  window = meta_workspace_get_default_focus_window (workspace, not_this_one);
+  g_set_object (&focus->candidate, candidate);
 
-  if (window)
+  if (!candidate || candidate->type == META_WINDOW_DOCK)
+    return META_FOCUS_CANDIDATE_INVALID;
+
+  return candidate->type == META_WINDOW_DESKTOP
+         ? META_FOCUS_CANDIDATE_FALLBACK
+         : META_FOCUS_CANDIDATE_PRIMARY;
+}
+
+static Gr8FocusObservation
+workspace_focus_request (gpointer       data,
+                         Gr8FocusSource source)
+{
+  Gr8WorkspaceFocus *focus = data;
+  MetaWindow *window = focus->candidate;
+  MetaWorkspaceManager *manager = focus->workspace->manager;
+  MetaDisplay *display = focus->workspace->display;
+
+  switch (source)
+    {
+    case GR8_FOCUS_POINTER:
+      meta_topic (META_DEBUG_FOCUS, "Focusing mouse window %s", window->desc);
+      break;
+    case GR8_FOCUS_ANCESTOR:
+      meta_topic (META_DEBUG_FOCUS, "Focusing %s, ancestor of %s",
+                  window->desc, focus->excluded->desc);
+      break;
+    case GR8_FOCUS_MRU:
+      meta_topic (META_DEBUG_FOCUS, "Focusing workspace MRU window %s", window->desc);
+      break;
+    }
+
+  meta_window_focus (window, focus->timestamp);
+
+  /* The strong reference guarantees storage, but not a managed window or
+   * an active workspace after synchronous effects and signal handlers.
+   */
+  if (window->unmanaging ||
+      meta_workspace_manager_get_active_workspace (manager) != focus->active_workspace)
+    return (Gr8FocusObservation) { .invalidated = TRUE };
+
+  if (source == GR8_FOCUS_POINTER)
+    return (Gr8FocusObservation) { 0 };
+
+  return (Gr8FocusObservation) {
+    .is_async = meta_window_is_focus_async (window),
+    .still_avoided = focus->excluded &&
+                     meta_display_get_focus_window (display) == focus->excluded,
+  };
+}
+
+static void
+workspace_focus_effect (gpointer       data,
+                        Gr8FocusEffect effect)
+{
+  Gr8WorkspaceFocus *focus = data;
+  MetaDisplay *display = focus->workspace->display;
+
+  switch (effect)
+    {
+    case GR8_FOCUS_DEFER_POINTER:
+      meta_topic (META_DEBUG_FOCUS,
+                  "Not focusing mouse window %s because EnterNotify events should handle that",
+                  focus->candidate->desc);
+      break;
+    case GR8_FOCUS_REJECTED:
+      meta_topic (META_DEBUG_FOCUS, "Failed to focus window %s while avoiding %s",
+                  focus->candidate->desc, focus->excluded->desc);
+      break;
+    case GR8_FOCUS_RAISE:
+      meta_window_raise (focus->candidate);
+      break;
+    case GR8_FOCUS_QUEUE_AUTORAISE:
+      meta_display_queue_autoraise_callback (display, focus->candidate);
+      break;
+    case GR8_FOCUS_CLEAR_POINTER:
+      meta_topic (META_DEBUG_FOCUS,
+                  "Setting focus to no_focus_window, since no valid "
+                  "window to focus found.");
+      meta_display_unset_input_focus (display, focus->timestamp);
+      break;
+    case GR8_FOCUS_CLEAR_MRU:
+      meta_topic (META_DEBUG_FOCUS,
+                  "No MRU window to focus found; focusing no_focus_window.");
+      meta_display_unset_input_focus (display, focus->timestamp);
+      break;
+    }
+}
+
+void
+meta_workspace_focus_default_window (MetaWorkspace *workspace,
+                                     MetaWindow    *not_this_one,
+                                     guint32        timestamp)
+{
+  static const Gr8WorkspaceFocusOps ops = {
+    .preferences = workspace_focus_preferences,
+    .select = workspace_focus_select,
+    .focus = workspace_focus_request,
+    .effect = workspace_focus_effect,
+  };
+  Gr8WorkspaceFocus focus = {
+    .workspace = g_object_ref (workspace),
+    .active_workspace = meta_workspace_manager_get_active_workspace (workspace->manager),
+    .excluded = not_this_one ? g_object_ref (not_this_one) : NULL,
+    .timestamp = timestamp,
+  };
+
+  if (focus.active_workspace)
+    g_object_ref (focus.active_workspace);
+
+  if (timestamp == META_CURRENT_TIME)
     {
       meta_topic (META_DEBUG_FOCUS,
-                  "Focusing workspace MRU window %s", window->desc);
-      if (try_to_set_focus_and_check (window, not_this_one, timestamp))
-        {
-          /* Also raise the window if in click-to-focus */
-          if (meta_prefs_get_focus_mode () == G_DESKTOP_FOCUS_MODE_CLICK &&
-              meta_prefs_get_raise_on_click ())
-            meta_window_raise (window);
-
-          return;
-        }
+                  "META_CURRENT_TIME used to choose focus window; "
+                  "focus window may not be correct.");
     }
 
-  meta_topic (META_DEBUG_FOCUS,
-             "No MRU window to focus found; focusing no_focus_window.");
-  meta_display_unset_input_focus (workspace->display, timestamp);
+  gr8_focus_workspace_default (&ops, &focus,
+                               workspace_has_focused_window (workspace), timestamp);
+
+  g_clear_object (&focus.candidate);
+  g_clear_object (&focus.excluded);
+  g_clear_object (&focus.active_workspace);
+  g_clear_object (&focus.workspace);
 }
 
 /**

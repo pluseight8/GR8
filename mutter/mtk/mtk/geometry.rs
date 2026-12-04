@@ -44,6 +44,13 @@ impl Rectangle {
             && inner.bottom() <= self.bottom()
     }
 
+    pub(crate) fn contains_point(self, x: f32, y: f32) -> bool {
+        x >= self.x as f32
+            && x < self.right() as f32
+            && y >= self.y as f32
+            && y < self.bottom() as f32
+    }
+
     pub(crate) fn union(self, other: Self) -> Self {
         let x = self.x.min(other.x);
         let y = self.y.min(other.y);
