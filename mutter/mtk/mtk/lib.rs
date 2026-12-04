@@ -20,3 +20,7 @@ mod constraints;
 #[cfg(test)]
 #[path = "../../src/core/placement.rs"]
 mod placement;
+
+#[cfg(test)]
+#[path = "../../src/core/window-state.rs"]
+mod window_state;

@@ -537,6 +537,193 @@ async fn wait_for_focus(
     );
 }
 
+#[derive(Debug, PartialEq)]
+struct WindowStateSample {
+    display: DisplaySample,
+    maximized: bool,
+    fullscreen: bool,
+    tiled: bool,
+    active: bool,
+}
+
+fn window_state_sample(window: &gtk::ApplicationWindow) -> Option<WindowStateSample> {
+    let display = display_sample(window)?;
+    let toplevel = window.surface()?.downcast::<gtk::gdk::Toplevel>().ok()?;
+    let state = toplevel.state();
+    Some(WindowStateSample {
+        display,
+        maximized: state.contains(gtk::gdk::ToplevelState::MAXIMIZED),
+        fullscreen: state.contains(gtk::gdk::ToplevelState::FULLSCREEN),
+        tiled: state.contains(gtk::gdk::ToplevelState::TILED),
+        active: window.is_active(),
+    })
+}
+
+async fn sample_window_state(
+    window: &gtk::ApplicationWindow,
+    checkpoint: &str,
+    ready: impl Fn(&WindowStateSample) -> bool,
+) -> WindowStateSample {
+    let mut previous = None;
+    for _ in 0..50 {
+        tick(100).await;
+        if let Some(sample) = window_state_sample(window)
+            && ready(&sample)
+        {
+            if previous.as_ref() == Some(&sample) {
+                println!("window-state {checkpoint} {sample:?}");
+                return sample;
+            }
+            previous = Some(sample);
+        } else {
+            previous = None;
+        }
+    }
+    panic!("{checkpoint}: observed {:?}", window_state_sample(window));
+}
+
+async fn sample_window_bounds(keyboard: &VirtualKeyboard, checkpoint: &str) -> Rect {
+    let image = capture(keyboard, checkpoint).await;
+    let rect = bounds(&image, GREEN).expect("state subject is visible");
+    println!("window-bounds {checkpoint} {rect:?}");
+    rect
+}
+
+async fn check_window_state(app: &gtk::Application) {
+    let keyboard = VirtualKeyboard::start();
+    if keyboard.overview() {
+        keyboard.chord(&[125]).await;
+        tick(900).await;
+        assert!(!keyboard.overview(), "failed to leave startup overview");
+    }
+
+    let fallback = surface(app, "State focus fallback", (320, 220), RED);
+    let window = surface(app, "State subject", (360, 240), GREEN);
+    fallback.present();
+    tick(500).await;
+    window.present();
+    tick(500).await;
+    // A mapped application can be denied initial focus in a headless
+    // session. Select it with the normal window cycling shortcut.
+    for _ in 0..3 {
+        if window.is_active() {
+            break;
+        }
+        keyboard.chord(&[56, 1]).await;
+        tick(400).await;
+    }
+    wait_for_focus(&[&fallback, &window], Some(&window)).await;
+    let normal = sample_window_state(&window, "normal", |s| {
+        s.display.connector == "Meta-0"
+            && s.display.scale == 1.0
+            && s.display.window == (360, 240)
+            && s.active
+    })
+    .await;
+    assert!(!normal.maximized && !normal.fullscreen && !normal.tiled);
+    let initial_bounds = sample_window_bounds(&keyboard, "state-normal").await;
+
+    window.maximize();
+    let maximized = sample_window_state(&window, "maximized", |s| s.maximized && s.active).await;
+    assert_eq!(maximized.display.connector, normal.display.connector);
+    assert_eq!(maximized.display.window.0, maximized.display.output.2);
+    assert!(maximized.display.window.1 > normal.display.window.1);
+
+    let monitors = gtk::prelude::WidgetExt::display(&window).monitors();
+    let portrait = (0..monitors.n_items())
+        .filter_map(|index| monitors.item(index).and_downcast::<gtk::gdk::Monitor>())
+        .find(|monitor| monitor.connector().as_deref() == Some("Meta-1"))
+        .expect("find the portrait output");
+    window.fullscreen_on_monitor(&portrait);
+    let fullscreen = sample_window_state(&window, "fullscreen-on-portrait", |s| {
+        s.fullscreen && s.display.connector == "Meta-1" && s.display.scale == 1.25 && s.active
+    })
+    .await;
+    assert_eq!(fullscreen.display.window, (800, 1280));
+
+    // Both outputs follow workspace switches in this test session.
+    keyboard.chord(&[29, 56, 106]).await;
+    wait_for_focus(&[&fallback, &window], None).await;
+    sample_window_state(&window, "fullscreen-workspace-away", |s| {
+        s.fullscreen && !s.active
+    })
+    .await;
+    keyboard.chord(&[29, 56, 105]).await;
+    wait_for_focus(&[&fallback, &window], Some(&window)).await;
+    sample_window_state(&window, "fullscreen-workspace-return", |s| {
+        s.fullscreen && s.active
+    })
+    .await;
+
+    window.unfullscreen();
+    sample_window_state(&window, "restored-maximized", |s| {
+        !s.fullscreen && s.maximized && s.active && s.display == maximized.display
+    })
+    .await;
+    window.unmaximize();
+    sample_window_state(&window, "restored-normal", |s| {
+        !s.fullscreen && !s.maximized && !s.tiled && s.active && s.display == normal.display
+    })
+    .await;
+    let restored_bounds = sample_window_bounds(&keyboard, "state-restored").await;
+    assert_eq!(restored_bounds, initial_bounds);
+
+    keyboard.chord(&[125, 105]).await;
+    let tiled = sample_window_state(&window, "tiled-left", |s| s.tiled && s.active).await;
+    assert!(!tiled.maximized && !tiled.fullscreen);
+    assert_eq!(tiled.display.window.0, (tiled.display.output.2 + 1) / 2);
+
+    window.minimize();
+    wait_for_focus(&[&fallback, &window], Some(&fallback)).await;
+    let image = capture(&keyboard, "state-minimized").await;
+    assert!(bounds(&image, GREEN).is_none());
+    sample_window_state(&window, "minimized-focus-fallback", |s| !s.active).await;
+
+    window.unminimize();
+    window.present();
+    wait_for_focus(&[&fallback, &window], Some(&window)).await;
+    sample_window_state(&window, "restored-tiled-focus", |s| {
+        s.tiled && s.active && s.display == tiled.display
+    })
+    .await;
+
+    // Super+Down invokes Shell's normal unmaximize/untile action.
+    keyboard.chord(&[125, 108]).await;
+    sample_window_state(&window, "untiled-normal", |s| {
+        !s.tiled && !s.maximized && !s.fullscreen && s.active && s.display == normal.display
+    })
+    .await;
+    assert_eq!(
+        sample_window_bounds(&keyboard, "state-untiled").await,
+        initial_bounds
+    );
+
+    // Move the active window to the next workspace, then visit the original
+    // workspace without it. This distinguishes a move from a plain switch.
+    keyboard.chord(&[29, 42, 56, 106]).await;
+    tick(900).await;
+    keyboard.chord(&[29, 56, 105]).await;
+    wait_for_focus(&[&fallback, &window], Some(&fallback)).await;
+    let image = capture(&keyboard, "state-original-workspace").await;
+    assert!(bounds(&image, GREEN).is_none());
+    assert!(bounds(&image, RED).is_some());
+    println!("window-state original-workspace fallback-active");
+
+    keyboard.chord(&[29, 56, 106]).await;
+    wait_for_focus(&[&fallback, &window], Some(&window)).await;
+    sample_window_state(&window, "moved-workspace", |s| {
+        s.active && s.display == normal.display
+    })
+    .await;
+    assert_eq!(
+        sample_window_bounds(&keyboard, "state-moved-workspace").await,
+        initial_bounds
+    );
+    window.close();
+    fallback.close();
+    keyboard.session("Stop", None);
+}
+
 fn main() -> glib::ExitCode {
     assert_eq!(env::var("XDG_RUNTIME_DIR").as_deref(), Ok("/run/test"));
     assert_eq!(env::var("GSETTINGS_BACKEND").as_deref(), Ok("memory"));
@@ -559,7 +746,9 @@ fn main() -> glib::ExitCode {
         glib::MainContext::default().spawn_local(async move {
             let probe_app = app.clone();
             let probe = glib::MainContext::default().spawn_local(async move {
-                if env::var("GR8_DISPLAY_LAYOUT_TEST").as_deref() == Ok("1") {
+                if env::var("GR8_WINDOW_STATE_TEST").as_deref() == Ok("1") {
+                    check_window_state(&probe_app).await;
+                } else if env::var("GR8_DISPLAY_LAYOUT_TEST").as_deref() == Ok("1") {
                     check_display_layout(&probe_app).await;
                 } else if env::var("GR8_FOCUS_TEST").as_deref() == Ok("1") {
                     check_focus(&probe_app).await;

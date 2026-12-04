@@ -31,7 +31,7 @@ ownership or new non-Rust implementation code.
 | Window constraints | Size limits, resize increments, aspect ratio and visibility margins run in Rust | Port region clipping, gravity, anchored placement and the constraint dispatcher |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
-| Window state | Inherited | Cover tile, maximize, minimize, fullscreen and restore transitions before porting property updates |
+| Window state | Rust decides maximize dispatch, restore target selection, per-axis restore geometry and tile fractions/geometry | Port canonical mode updates, minimization and the remaining transition orchestration |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
@@ -88,6 +88,31 @@ and Mesa software rendering. They leave physical hotplug, output color and
 timing, Wayland focus under a physical pointer, XWayland at mixed scales and
 the complete upstream test suite as separate verification work.
 
+## Evidence for window state transitions
+
+The window configuration, constraint and workspace routines used by this
+port were compared with the maintained `gnome-51` revision
+`5d5d68da8a6146d6c7d419567ef7cfa2baf4e210`. Its window changes add guards
+for move and resize on an unmanaging window and fix independent updates of
+the X11 class and instance. The migrated calculations match the pinned
+51.1 version.
+
+- The native probe matched 79,321 original C calculations, including partial
+  maximization, the 80% restore limit, empty geometry and odd-width tiles.
+- The comparison build evaluated both paths in live sessions before the
+  original calculations were removed. Thirteen checked transitions in
+  Wayland and 26 in XWayland agreed with C.
+- The cleaned build matched 17 [Wayland](DISPLAY-CHECKS.md) and 30
+  [XWayland](XWAYLAND-CHECKS.md) checkpoints. Both move an existing window
+  between workspaces and verify focus recovery. The mixed-scale cases use
+  a 100% landscape output and an offset, rotated 125% output.
+
+The Rust transition functions consume temporary inputs and return decisions.
+C still owns the window configuration, protocol state and geometry
+application, including XWayland frame conversion and focus notifications.
+The tests cover minimize/unminimize and fullscreen effects while those
+effect bodies still run in C.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party
@@ -110,7 +135,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 807 | 218255 | 0.37% |
+| Mutter core and backends | 957 | 218232 | 0.44% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

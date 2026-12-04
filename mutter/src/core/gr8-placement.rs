@@ -9,3 +9,5 @@ mod geometry;
 #[path = "monitor-selection.rs"]
 mod monitor_selection;
 mod placement;
+#[path = "window-state.rs"]
+mod window_state;

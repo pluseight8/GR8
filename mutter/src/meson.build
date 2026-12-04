@@ -1119,6 +1119,7 @@ gr8_placement = custom_target('gr8-placement',
     'core/focus-selection.rs',
     'core/monitor-selection.rs',
     'core/placement.rs',
+    'core/window-state.rs',
   ),
   command: [rustc, '--crate-name=gr8_placement', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
 )

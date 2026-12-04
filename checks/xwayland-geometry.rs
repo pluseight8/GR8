@@ -1,5 +1,5 @@
 //! Measure actual client geometry through Mutter's private XWayland server.
-use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::ptr;
@@ -11,6 +11,27 @@ type Window = c_ulong;
 #[repr(C)]
 struct Display {
     _opaque: [u8; 0],
+}
+
+// XClientMessageEvent and the storage for XEvent follow Xlib.h. The client
+// message uses the l member of the data union for format 32.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ClientMessage {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut Display,
+    window: Window,
+    message_type: c_ulong,
+    format: c_int,
+    data: [c_long; 5],
+}
+
+#[repr(C)]
+union Event {
+    client_message: ClientMessage,
+    pad: [c_long; 24],
 }
 
 // XSizeHints and its aspect pairs follow X11/Xutil.h.
@@ -55,6 +76,15 @@ unsafe extern "C" {
     fn XStoreName(display: *mut Display, window: Window, name: *const c_char) -> c_int;
     fn XSetWMNormalHints(display: *mut Display, window: Window, hints: *mut SizeHints);
     fn XMapWindow(display: *mut Display, window: Window) -> c_int;
+    fn XDefaultScreen(display: *mut Display) -> c_int;
+    fn XIconifyWindow(display: *mut Display, window: Window, screen: c_int) -> c_int;
+    fn XSendEvent(
+        display: *mut Display,
+        target: Window,
+        propagate: c_int,
+        mask: c_long,
+        event: *mut Event,
+    ) -> c_int;
     fn XResizeWindow(display: *mut Display, window: Window, width: c_uint, height: c_uint)
     -> c_int;
     fn XMoveWindow(display: *mut Display, window: Window, x: c_int, y: c_int) -> c_int;
@@ -100,6 +130,77 @@ unsafe extern "C" {
 }
 
 struct Connection(*mut Display);
+
+impl Connection {
+    fn atom(&self, name: &CStr) -> c_ulong {
+        // SAFETY: Xlib reads a NUL-terminated name on a live connection.
+        unsafe { XInternAtom(self.0, name.as_ptr(), 0) }
+    }
+
+    fn property32(&self, window: Window, atom: c_ulong, expected_type: c_ulong) -> Vec<c_ulong> {
+        let mut actual_type = 0;
+        let mut format = 0;
+        let mut count = 0;
+        let mut remaining = 0;
+        let mut data = ptr::null_mut();
+        // SAFETY: The connection and window remain live. Xlib writes into the
+        // storages and returns format-32 values in unsigned long slots.
+        unsafe {
+            let status = XGetWindowProperty(
+                self.0,
+                window,
+                atom,
+                0,
+                64,
+                0,
+                expected_type,
+                &mut actual_type,
+                &mut format,
+                &mut count,
+                &mut remaining,
+                &mut data,
+            );
+            let values = if status == 0
+                && actual_type == expected_type
+                && format == 32
+                && !data.is_null()
+                && count <= 64
+                && remaining == 0
+            {
+                std::slice::from_raw_parts(data.cast::<c_ulong>(), count as usize).to_vec()
+            } else {
+                Vec::new()
+            };
+            if !data.is_null() {
+                XFree(data.cast());
+            }
+            values
+        }
+    }
+
+    fn send(&self, root: Window, window: Window, message_type: &CStr, data: [c_long; 5]) {
+        let mut event = Event { pad: [0; 24] };
+        event.client_message = ClientMessage {
+            kind: 33, // ClientMessage
+            serial: 0,
+            send_event: 1,
+            display: self.0,
+            window,
+            message_type: self.atom(message_type),
+            format: 32,
+            data,
+        };
+        // SAFETY: XSendEvent only reads an initialized format-32 client
+        // message. The destination is the live root of the private server.
+        unsafe {
+            assert_ne!(
+                XSendEvent(self.0, root, 0, (1 << 19) | (1 << 20), &mut event),
+                0
+            );
+            XSync(self.0, 0);
+        }
+    }
+}
 
 impl Drop for Connection {
     fn drop(&mut self) {
@@ -151,41 +252,66 @@ impl<'a> Client<'a> {
     }
 
     fn is_managed(&self) -> bool {
-        let mut actual_type = 0;
-        let mut format = 0;
-        let mut count = 0;
-        let mut remaining = 0;
-        let mut data = ptr::null_mut();
-        // SAFETY: The window and connection are live, and Xlib writes into the
-        // supplied storages. A successful format-32 property uses c_long slots
-        // and XFree releases the owned buffer exactly once.
+        self.wm_state() == Some(1)
+    }
+
+    fn wm_state(&self) -> Option<c_ulong> {
+        let atom = self.connection.atom(c"WM_STATE");
+        let values = self.connection.property32(self.id, atom, atom);
+        (values.len() == 2).then(|| values[0])
+    }
+
+    fn active(&self) -> bool {
+        let atom = self.connection.atom(c"_NET_ACTIVE_WINDOW");
+        self.connection.property32(self.root, atom, 33) == [self.id] // XA_WINDOW
+    }
+
+    fn activate(&self) {
+        // The probe acts like a pager for an explicit user activation.
+        self.connection
+            .send(self.root, self.id, c"_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+    }
+
+    fn set_state(&self, add: bool, first: &CStr, second: Option<&CStr>) {
+        let first = self.connection.atom(first) as c_long;
+        let second = second.map_or(0, |name| self.connection.atom(name) as c_long);
+        self.connection.send(
+            self.root,
+            self.id,
+            c"_NET_WM_STATE",
+            [c_long::from(add), first, second, 2, 0],
+        );
+    }
+
+    fn has_state(&self, name: &CStr) -> bool {
+        let atom = self.connection.atom(c"_NET_WM_STATE");
+        let state = self.connection.atom(name);
+        self.connection
+            .property32(self.id, atom, 4)
+            .contains(&state) // XA_ATOM
+    }
+
+    fn minimize(&self) {
+        // SAFETY: Both the client and the default screen belong to the live
+        // connection. XIconifyWindow sends the standard ICCCM request.
         unsafe {
-            let display = self.connection.0;
-            let wm_state = XInternAtom(display, c"WM_STATE".as_ptr(), 0);
-            let status = XGetWindowProperty(
-                display,
-                self.id,
-                wm_state,
-                0,
-                2,
-                0,
-                wm_state,
-                &mut actual_type,
-                &mut format,
-                &mut count,
-                &mut remaining,
-                &mut data,
+            assert_ne!(
+                XIconifyWindow(
+                    self.connection.0,
+                    self.id,
+                    XDefaultScreen(self.connection.0)
+                ),
+                0
             );
-            let normal = status == 0
-                && actual_type == wm_state
-                && format == 32
-                && count == 2
-                && !data.is_null()
-                && *data.cast::<c_long>() == 1;
-            if !data.is_null() {
-                XFree(data.cast());
-            }
-            normal
+            XSync(self.connection.0, 0);
+        }
+    }
+
+    fn deiconify(&self) {
+        // SAFETY: The window is owned and remains live across iconification.
+        unsafe {
+            XMapWindow(self.connection.0, self.id);
+            XSync(self.connection.0, 0);
         }
     }
 
@@ -272,6 +398,321 @@ impl<'a> Client<'a> {
     }
 }
 
+// SAFETY: These GIO, GObject and GLib signatures match their C headers.
+#[link(name = "gio-2.0")]
+#[link(name = "gobject-2.0")]
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_bus_get_sync(bus_type: c_int, cancellable: *mut c_void, error: *mut c_void)
+    -> *mut c_void;
+    fn g_dbus_connection_call_sync(
+        connection: *mut c_void,
+        bus_name: *const c_char,
+        path: *const c_char,
+        interface: *const c_char,
+        method: *const c_char,
+        parameters: *mut c_void,
+        reply_type: *const c_void,
+        flags: c_int,
+        timeout_ms: c_int,
+        cancellable: *mut c_void,
+        error: *mut c_void,
+    ) -> *mut c_void;
+    fn g_variant_new(format: *const c_char, ...) -> *mut c_void;
+    fn g_variant_get_child_value(value: *mut c_void, index: usize) -> *mut c_void;
+    fn g_variant_get_string(value: *mut c_void, len: *mut usize) -> *const c_char;
+    fn g_variant_get_variant(value: *mut c_void) -> *mut c_void;
+    fn g_variant_get_boolean(value: *mut c_void) -> c_int;
+    fn g_variant_unref(value: *mut c_void);
+    fn g_object_unref(object: *mut c_void);
+}
+
+const DESKTOP: &CStr = c"org.gnome.Mutter.RemoteDesktop";
+const SESSION: &CStr = c"org.gnome.Mutter.RemoteDesktop.Session";
+
+struct VirtualKeyboard {
+    bus: *mut c_void,
+    path: CString,
+}
+
+impl Drop for VirtualKeyboard {
+    fn drop(&mut self) {
+        // SAFETY: g_bus_get_sync returned one owned reference.
+        unsafe { g_object_unref(self.bus) };
+    }
+}
+
+impl VirtualKeyboard {
+    fn start() -> Self {
+        // SAFETY: Select G_BUS_TYPE_SESSION and let GIO use the private
+        // address configured by the test runner.
+        let bus = unsafe { g_bus_get_sync(2, ptr::null_mut(), ptr::null_mut()) };
+        assert!(!bus.is_null());
+        let reply = Self::call(
+            bus,
+            DESKTOP,
+            c"/org/gnome/Mutter/RemoteDesktop",
+            DESKTOP,
+            c"CreateSession",
+            ptr::null_mut(),
+        );
+        // SAFETY: CreateSession returns one object path. Copy it before
+        // releasing the reply and child references.
+        let path = unsafe {
+            let value = g_variant_get_child_value(reply, 0);
+            let path = CStr::from_ptr(g_variant_get_string(value, ptr::null_mut())).to_owned();
+            g_variant_unref(value);
+            g_variant_unref(reply);
+            path
+        };
+        let result = Self { bus, path };
+        result.session(c"Start", ptr::null_mut());
+        result
+    }
+
+    fn call(
+        bus: *mut c_void,
+        dest: &CStr,
+        path: &CStr,
+        interface: &CStr,
+        method: &CStr,
+        params: *mut c_void,
+    ) -> *mut c_void {
+        // SAFETY: bus is a live connection. All names are valid C strings.
+        // GIO consumes a floating GVariant passed as the parameters.
+        let reply = unsafe {
+            g_dbus_connection_call_sync(
+                bus,
+                dest.as_ptr(),
+                path.as_ptr(),
+                interface.as_ptr(),
+                method.as_ptr(),
+                params,
+                ptr::null(),
+                0,
+                3_000,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        };
+        assert!(!reply.is_null(), "private D-Bus call {method:?} failed");
+        reply
+    }
+
+    fn session(&self, method: &CStr, params: *mut c_void) {
+        let reply = Self::call(self.bus, DESKTOP, &self.path, SESSION, method, params);
+        // SAFETY: The successful call returned a full GVariant reference.
+        unsafe { g_variant_unref(reply) };
+    }
+
+    fn overview(&self) -> bool {
+        // SAFETY: The input tuple contains two NUL-terminated constant
+        // strings. The documented property type is boolean within a variant.
+        unsafe {
+            let params = g_variant_new(
+                c"(ss)".as_ptr(),
+                c"org.gnome.Shell".as_ptr(),
+                c"OverviewActive".as_ptr(),
+            );
+            let reply = Self::call(
+                self.bus,
+                c"org.gnome.Shell",
+                c"/org/gnome/Shell",
+                c"org.freedesktop.DBus.Properties",
+                c"Get",
+                params,
+            );
+            let wrapper = g_variant_get_child_value(reply, 0);
+            let value = g_variant_get_variant(wrapper);
+            let active = g_variant_get_boolean(value) != 0;
+            g_variant_unref(value);
+            g_variant_unref(wrapper);
+            g_variant_unref(reply);
+            active
+        }
+    }
+
+    fn chord(&self, keys: &[u32]) {
+        for (down, &key) in keys
+            .iter()
+            .map(|key| (true, key))
+            .chain(keys.iter().rev().map(|key| (false, key)))
+        {
+            // SAFETY: NotifyKeyboardKeycode accepts (uint32, gboolean).
+            // Variadic booleans are passed as promoted C int.
+            let params = unsafe { g_variant_new(c"(ub)".as_ptr(), key, c_int::from(down)) };
+            self.session(c"NotifyKeyboardKeycode", params);
+            thread::sleep(Duration::from_millis(70));
+        }
+    }
+}
+
+fn until(name: &str, check: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !check() {
+        assert!(Instant::now() < deadline, "timed out waiting for {name}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+const MAX_H: &CStr = c"_NET_WM_STATE_MAXIMIZED_HORZ";
+const MAX_V: &CStr = c"_NET_WM_STATE_MAXIMIZED_VERT";
+const FULLSCREEN: &CStr = c"_NET_WM_STATE_FULLSCREEN";
+const HIDDEN: &CStr = c"_NET_WM_STATE_HIDDEN";
+
+fn state_observation(name: &str, client: &Client<'_>) {
+    println!(
+        "state {name} {:?} wm={} active={} max_h={} max_v={} fullscreen={} hidden={}",
+        client.bounds(),
+        client.wm_state().expect("managed client WM_STATE"),
+        client.active(),
+        client.has_state(MAX_H),
+        client.has_state(MAX_V),
+        client.has_state(FULLSCREEN),
+        client.has_state(HIDDEN)
+    );
+}
+
+fn check_states(connection: &Connection, mixed_scale: bool) {
+    let keyboard = VirtualKeyboard::start();
+    if keyboard.overview() {
+        keyboard.chord(&[125]); // KEY_LEFTMETA
+        until("overview closes", || !keyboard.overview());
+    }
+    let desktop = |window: Window| {
+        let atom = connection.atom(c"_NET_WM_DESKTOP");
+        connection.property32(window, atom, 6).first().copied() // XA_CARDINAL
+    };
+    let active_desktop = |root: Window| {
+        let atom = connection.atom(c"_NET_CURRENT_DESKTOP");
+        connection.property32(root, atom, 6).first().copied()
+    };
+    let background = Client::open(connection, SizeHints::default(), 280, 190);
+    background.wait_for("background", |b| b.width == 280);
+    let subject = Client::open(connection, SizeHints::default(), 440, 300);
+    let original = subject.wait_for("normal", |b| b.width == 440 && b.height == 300 && b.y > 0);
+    subject.activate();
+    until("subject focused", || subject.active());
+    assert!(
+        !subject.has_state(MAX_H) && !subject.has_state(MAX_V) && !subject.has_state(FULLSCREEN)
+    );
+    state_observation("normal", &subject);
+
+    subject.set_state(true, MAX_H, Some(MAX_V));
+    let maximized = subject.wait_for("maximize", |b| {
+        b.width > original.width && b.height > original.height
+    });
+    until("maximize flags", || {
+        subject.has_state(MAX_H) && subject.has_state(MAX_V)
+    });
+    state_observation("maximized", &subject);
+
+    subject.set_state(true, FULLSCREEN, None);
+    subject.wait_for("fullscreen over maximized", |b| {
+        b.y < maximized.y && b.height > maximized.height
+    });
+    until("fullscreen flag", || subject.has_state(FULLSCREEN));
+    state_observation("fullscreen-from-maximized", &subject);
+
+    subject.set_state(false, FULLSCREEN, None);
+    subject.wait_for("restore maximized", |b| b == maximized);
+    until("leave fullscreen flag", || !subject.has_state(FULLSCREEN));
+    assert!(subject.has_state(MAX_H) && subject.has_state(MAX_V));
+    state_observation("maximized-after-fullscreen", &subject);
+
+    subject.set_state(false, MAX_H, Some(MAX_V));
+    subject.wait_for("restore normal", |b| b == original);
+    until("restore normal flags", || {
+        !subject.has_state(MAX_H) && !subject.has_state(MAX_V)
+    });
+    state_observation("restored", &subject);
+
+    keyboard.chord(&[125, 105]); // Super+Left, standard GNOME tiling
+    let tiled = subject.wait_for("left tile", |b| {
+        b.width > original.width && b.width < maximized.width && b.height >= maximized.height - 2
+    });
+    state_observation("tiled", &subject);
+
+    subject.minimize();
+    until("minimized and background focused", || {
+        subject.wm_state() == Some(3) && subject.has_state(HIDDEN) && background.active()
+    });
+    state_observation("minimized-from-tile", &subject);
+    println!("state minimize-focus-background {}", background.active());
+
+    subject.deiconify();
+    subject.activate();
+    subject.wait_for("restore tile", |b| b == tiled);
+    until("restore tile focus", || {
+        subject.active() && !subject.has_state(HIDDEN)
+    });
+    state_observation("tile-after-minimize", &subject);
+
+    keyboard.chord(&[125, 105]); // Toggle the same tile off
+    subject.wait_for("untile", |b| b == original);
+    state_observation("restored-after-tile", &subject);
+
+    // XWayland may not have set _NET_CURRENT_DESKTOP before the first
+    // workspace change. Both managed windows advertise their own desktop.
+    let starting_desktop = desktop(subject.id).expect("subject desktop");
+    assert_eq!(desktop(background.id), Some(starting_desktop));
+    subject.set_state(true, MAX_H, Some(MAX_V));
+    subject.wait_for("maximize before changing workspace", |b| b == maximized);
+    connection.send(
+        subject.root,
+        subject.id,
+        c"_NET_WM_DESKTOP",
+        [starting_desktop as c_long + 1, 2, 0, 0, 0],
+    );
+    until("moved to next desktop and focus falls back", || {
+        desktop(subject.id) == Some(starting_desktop + 1) && background.active()
+    });
+    println!("state moved-workspace-from-focus {}", background.active());
+    keyboard.chord(&[29, 56, 106]); // Ctrl+Alt+Right
+    until("next desktop focus", || {
+        active_desktop(subject.root) == Some(starting_desktop + 1) && subject.active()
+    });
+    subject.wait_for("maximize survives workspace move", |b| b == maximized);
+    state_observation("maximized-on-next-workspace", &subject);
+    subject.set_state(false, MAX_H, Some(MAX_V));
+    subject.wait_for("restore on next workspace", |b| b == original);
+    state_observation("restored-on-next-workspace", &subject);
+
+    if mixed_scale {
+        // The layout has a 1440-wide primary at scale one and an 800 × 1280
+        // portrait output at (1440, 200) in logical coordinates. XWayland
+        // can expose a different integer coordinate space to X11 clients.
+        let x11_scale = maximized.width / 1440;
+        assert!(x11_scale > 0);
+        assert_eq!(maximized.width, 1440 * x11_scale);
+        let portrait = Bounds {
+            x: (1440 * x11_scale) as i32,
+            y: (200 * x11_scale) as i32,
+            width: 800 * x11_scale,
+            height: 1280 * x11_scale,
+        };
+        keyboard.chord(&[125, 42, 106]); // Super+Shift+Right, standard move to monitor
+        let moved = subject.wait_for("move to mixed-scale output", |b| b.x >= portrait.x);
+        state_observation("normal-on-fractional-output", &subject);
+        subject.set_state(true, FULLSCREEN, None);
+        subject.wait_for("fullscreen on fractional output", |b| b == portrait);
+        until("fullscreen on fractional output flag", || {
+            subject.has_state(FULLSCREEN)
+        });
+        state_observation("fullscreen-on-fractional-output", &subject);
+        subject.set_state(false, FULLSCREEN, None);
+        subject.wait_for("restore on fractional output", |b| b == moved);
+        state_observation("restored-on-fractional-output", &subject);
+        keyboard.chord(&[125, 42, 105]); // Super+Shift+Left
+        subject.wait_for("return to primary output", |b| {
+            b.x < portrait.x && b.width == original.width && b.height == original.height
+        });
+        state_observation("normal-back-on-primary", &subject);
+    }
+
+    keyboard.session(c"Stop", ptr::null_mut());
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -314,6 +755,11 @@ fn main() {
         warmup.wait_for("warmup map", size(200, 160));
         warmup.resize(240, 180);
         warmup.wait_for("warmup resize", size(240, 180));
+    }
+    if let Ok(mode) = std::env::var("GR8_XWAYLAND_STATE_TEST") {
+        assert!(matches!(mode.as_str(), "single" | "mixed"));
+        check_states(&connection, mode == "mixed");
+        return;
     }
     {
         let hints = SizeHints {

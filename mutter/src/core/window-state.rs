@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Port of window state decisions from Mutter 51.1. Upstream copyright
+// notices are retained in window.c and meta-window-config.c.
+
+use crate::geometry::Rectangle;
+use core::ffi::{c_int, c_uint};
+
+const HORIZONTAL: c_uint = 1;
+const VERTICAL: c_uint = 2;
+const BOTH: c_uint = HORIZONTAL | VERTICAL;
+const TILE_NONE: c_uint = 0;
+const TILE_RIGHT: c_uint = 2;
+const TILE_MAXIMIZED: c_uint = 3;
+const MAX_UNMAXIMIZED_WINDOW_AREA: f64 = 0.8;
+
+// SAFETY: Linux libm provides these scalar C signatures for all f64 values.
+#[link(name = "m")]
+unsafe extern "C" {
+    safe fn sqrt(value: f64) -> f64;
+    safe fn round(value: f64) -> f64;
+}
+
+fn restore_maximized_frame(
+    mut frame: Rectangle,
+    mut saved: Rectangle,
+    work: Rectangle,
+    min_width: c_int,
+    min_height: c_int,
+    axes: c_uint,
+) -> Rectangle {
+    let area = |rect: Rectangle| i64::from(rect.width) * i64::from(rect.height);
+    if axes & BOTH == BOTH && area(saved) as f64 > area(work) as f64 * MAX_UNMAXIMIZED_WINDOW_AREA {
+        let scale = sqrt(MAX_UNMAXIMIZED_WINDOW_AREA);
+        // Mutter rounds the aspect and the dependent dimension in f32.
+        if saved.width > saved.height {
+            let aspect = saved.height as f32 / saved.width as f32;
+            saved.width = (f64::from(work.width) * scale).max(f64::from(min_width)) as c_int;
+            saved.height = (saved.width as f32 * aspect).max(min_height as f32) as c_int;
+        } else {
+            let aspect = saved.width as f32 / saved.height as f32;
+            saved.height = (f64::from(work.height) * scale).max(f64::from(min_height)) as c_int;
+            saved.width = (saved.height as f32 * aspect).max(min_width as f32) as c_int;
+        }
+    }
+
+    if axes & HORIZONTAL != 0 {
+        frame.x = saved.x;
+        frame.width = saved.width;
+    }
+    if axes & VERTICAL != 0 {
+        frame.y = saved.y;
+        frame.height = saved.height;
+    }
+    frame
+}
+
+fn tile_window_area(mut work: Rectangle, fraction: f64, mode: c_uint) -> Rectangle {
+    let width = round(f64::from(work.width) * fraction) as c_int;
+    if mode == TILE_RIGHT {
+        let right = work.right() - i64::from(width);
+        work.x = right.clamp(i64::from(c_int::MIN), i64::from(c_int::MAX)) as c_int;
+    }
+    work.width = width;
+    work
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_maximize_config_actions(old: c_uint, new: c_uint) -> c_uint {
+    const UNMAXIMIZE: c_uint = 1;
+    const MAXIMIZE: c_uint = 2;
+    let mut actions = 0;
+    if old & !new != 0 {
+        actions |= UNMAXIMIZE;
+    }
+    if new & !old != 0 {
+        actions |= MAXIMIZE;
+    }
+    actions
+}
+
+/// # Safety
+///
+/// The rectangle points to initialized, readable, aligned storage.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_restore_uses_unconstrained(
+    placed: c_int,
+    unconstrained: *const Rectangle,
+) -> c_int {
+    if placed != 0 {
+        return 0;
+    }
+    // SAFETY: The caller provides a readable rectangle.
+    let rect = unsafe { unconstrained.read() };
+    c_int::from(rect.width != 0 && rect.height != 0)
+}
+
+/// # Safety
+///
+/// Each input points to an initialized, readable rectangle. The output
+/// points to aligned writable storage and may alias one input.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_restore_maximized_frame(
+    frame: *const Rectangle,
+    saved: *const Rectangle,
+    work: *const Rectangle,
+    min_width: c_int,
+    min_height: c_int,
+    axes: c_uint,
+    output: *mut Rectangle,
+) {
+    // SAFETY: Copy the input rectangles before writing the output.
+    let (frame, saved, work) = unsafe { (frame.read(), saved.read(), work.read()) };
+    let restored = restore_maximized_frame(frame, saved, work, min_width, min_height, axes);
+    // SAFETY: The caller provides writable aligned rectangle storage.
+    unsafe { output.write(restored) };
+}
+
+/// # Safety
+///
+/// The work area is readable and the output is writable. Both point to
+/// aligned rectangles. The output may alias the work area.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_tile_window_area(
+    work: *const Rectangle,
+    fraction: f64,
+    mode: c_uint,
+    output: *mut Rectangle,
+) {
+    // SAFETY: The caller provides both locations. Read before writing.
+    let area = tile_window_area(unsafe { work.read() }, fraction, mode);
+    // SAFETY: No borrowed input is used after the write.
+    unsafe { output.write(area) };
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_tile_fraction(
+    mode: c_uint,
+    old_mode: c_uint,
+    fraction: f64,
+    has_match: c_int,
+    match_fraction: f64,
+    was_tiled: c_int,
+) -> f64 {
+    if mode == TILE_NONE {
+        -1.0
+    } else if mode == TILE_MAXIMIZED {
+        1.0
+    } else if has_match != 0 {
+        1.0 - match_fraction
+    } else if was_tiled != 0 {
+        if mode == old_mode {
+            fraction
+        } else {
+            1.0 - fraction
+        }
+    } else {
+        0.5
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> Rectangle {
+        Rectangle {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn exchanging_maximized_axes_requires_both_actions() {
+        assert_eq!(gr8_maximize_config_actions(HORIZONTAL, VERTICAL), 3);
+        assert_eq!(gr8_maximize_config_actions(BOTH, BOTH), 0);
+    }
+
+    #[test]
+    fn restoring_one_axis_keeps_the_other_axis() {
+        let frame = rect(-800, 30, 800, 970);
+        let saved = rect(-610, 85, 460, 310);
+        assert_eq!(
+            restore_maximized_frame(frame, saved, frame, 40, 40, HORIZONTAL),
+            rect(-610, 30, 460, 970)
+        );
+        assert_eq!(
+            restore_maximized_frame(frame, saved, frame, 40, 40, VERTICAL),
+            rect(-800, 85, 800, 310)
+        );
+    }
+
+    #[test]
+    fn odd_tile_width_rounds_up_and_right_tile_keeps_its_edge() {
+        let work = rect(-1025, 37, 1025, 605);
+        assert_eq!(
+            tile_window_area(work, 0.5, TILE_RIGHT),
+            rect(-513, 37, 513, 605)
+        );
+    }
+}

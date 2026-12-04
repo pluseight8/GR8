@@ -120,3 +120,18 @@ to a real Wayland window.
 rustc --edition 2024 -D warnings checks/monitor-selection-parity.rs -o build/monitor-parity-check
 build/monitor-parity-check
 ```
+
+## Window state comparison
+
+After building the fork with Meson, run the exact-source differential probe.
+It extracts the original helpers from the pinned Git object and links the
+Rust code in a temporary comparison library.
+
+```sh
+rustc --edition 2024 -D warnings checks/window-state-parity.rs -o build/window-state-parity-check
+build/window-state-parity-check
+```
+
+Replay the live sequences in [Wayland](DISPLAY-CHECKS.md) and
+[XWayland](XWAYLAND-CHECKS.md) to compare saved geometry, state flags and
+focus during and after output and workspace moves.

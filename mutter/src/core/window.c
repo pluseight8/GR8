@@ -2832,6 +2832,51 @@ ensure_size_hints_satisfied (MtkRectangle        *rect,
     rect->height += ((minh - rect->height) / hinc + 1) * hinc;
 }
 
+G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
+G_STATIC_ASSERT (META_MAXIMIZE_VERTICAL == 2);
+G_STATIC_ASSERT (META_MAXIMIZE_BOTH == 3);
+G_STATIC_ASSERT (META_TILE_NONE == 0);
+G_STATIC_ASSERT (META_TILE_LEFT == 1);
+G_STATIC_ASSERT (META_TILE_RIGHT == 2);
+G_STATIC_ASSERT (META_TILE_MAXIMIZED == 3);
+
+enum
+{
+  GR8_WINDOW_UNMAXIMIZE = 1,
+  GR8_WINDOW_MAXIMIZE = 2,
+};
+
+__attribute__ ((visibility ("hidden")))
+guint gr8_maximize_config_actions (guint old_flags,
+                                   guint new_flags);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_window_restore_uses_unconstrained (gboolean            placed,
+                                                 const MtkRectangle *unconstrained);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_restore_maximized_frame (const MtkRectangle *frame,
+                                  const MtkRectangle *saved,
+                                  const MtkRectangle *work_area,
+                                  int                 min_width,
+                                  int                 min_height,
+                                  guint               axes,
+                                  MtkRectangle       *restored);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_tile_window_area (const MtkRectangle *work_area,
+                           double              fraction,
+                           guint               mode,
+                           MtkRectangle       *tile_area);
+
+__attribute__ ((visibility ("hidden")))
+double gr8_tile_fraction (guint    mode,
+                          guint    old_mode,
+                          double   fraction,
+                          gboolean has_match,
+                          double   match_fraction,
+                          gboolean was_tiled);
+
 static void
 meta_window_save_rect (MetaWindow *window)
 {
@@ -3153,22 +3198,11 @@ meta_window_get_tile_fraction_with_mode (MetaWindow       *window,
    * passed in mode rather than the current state
    */
   tile_match = meta_window_find_tile_match (window, tile_mode);
-
-  if (tile_mode == META_TILE_NONE)
-    *fraction = -1.;
-  else if (tile_mode == META_TILE_MAXIMIZED)
-    *fraction = 1.;
-  else if (tile_match)
-    *fraction = 1. - meta_window_config_get_tile_hfraction (tile_match->config);
-  else if (meta_window_is_tiled_side_by_side (window))
-    {
-      if (meta_window_config_get_tile_mode (window->config) != tile_mode)
-        *fraction = 1. - tile_hfraction;
-      else
-        *fraction = tile_hfraction;
-    }
-  else
-    *fraction = .5;
+  *fraction = gr8_tile_fraction (tile_mode,
+                                  meta_window_config_get_tile_mode (window->config),
+                                  tile_hfraction, tile_match != NULL,
+                                  tile_match ? meta_window_config_get_tile_hfraction (tile_match->config) : 0.0,
+                                  meta_window_is_tiled_side_by_side (window));
 }
 
 static void
@@ -3521,8 +3555,6 @@ unmaximize_window (MetaWindow       *window,
   if ((unmaximize_horizontally && was_maximized_horizontally) ||
       (unmaximize_vertically && was_maximized_vertically))
     {
-      MtkRectangle desired_rect;
-      gboolean has_desired_rect = FALSE;
       MtkRectangle target_rect;
       MtkRectangle work_area;
       MtkRectangle old_frame_rect, old_buffer_rect;
@@ -3562,8 +3594,8 @@ unmaximize_window (MetaWindow       *window,
        */
       meta_window_frame_size_changed (window);
 
-      if (!window->placed &&
-          !mtk_rectangle_is_empty (&window->unconstrained_rect))
+      if (gr8_window_restore_uses_unconstrained (window->placed,
+                                                   &window->unconstrained_rect))
         {
           place_flags |= META_PLACE_FLAG_CALCULATE;
           flags |= META_MOVE_RESIZE_CONSTRAIN;
@@ -3575,62 +3607,10 @@ unmaximize_window (MetaWindow       *window,
         }
       else
         {
-          desired_rect = window->saved_rect;
-          has_desired_rect = TRUE;
-
-          /* Unmaximize to the saved_rect position in the direction(s)
-           * being unmaximized.
-           */
-          target_rect = old_frame_rect;
-        }
-
-      /* Avoid unmaximizing to "almost maximized" size when the previous size
-       * is greater then 80% of the work area use MAX_UNMAXIMIZED_WINDOW_AREA of
-       * the work area as upper limit while maintaining the aspect ratio.
-       */
-      if (unmaximize_horizontally && unmaximize_vertically &&
-          has_desired_rect &&
-          desired_rect.width * desired_rect.height >
-          work_area.width * work_area.height * MAX_UNMAXIMIZED_WINDOW_AREA)
-        {
-          if (desired_rect.width > desired_rect.height)
-            {
-              float aspect;
-
-              aspect = (float) desired_rect.height / (float) desired_rect.width;
-              desired_rect.width =
-                (int) MAX (work_area.width * sqrt (MAX_UNMAXIMIZED_WINDOW_AREA),
-                           window->size_hints.min_width);
-              desired_rect.height =
-                (int) MAX (desired_rect.width * aspect,
-                           window->size_hints.min_height);
-            }
-          else
-            {
-              float aspect;
-
-              aspect = (float) desired_rect.width / (float) desired_rect.height;
-              desired_rect.height =
-                (int) MAX (work_area.height * sqrt (MAX_UNMAXIMIZED_WINDOW_AREA),
-                           window->size_hints.min_height);
-              desired_rect.width =
-                (int) MAX (desired_rect.height * aspect,
-                           window->size_hints.min_width);
-            }
-        }
-
-      if (has_desired_rect)
-        {
-          if (unmaximize_horizontally)
-            {
-              target_rect.x = desired_rect.x;
-              target_rect.width = desired_rect.width;
-            }
-          if (unmaximize_vertically)
-            {
-              target_rect.y = desired_rect.y;
-              target_rect.height = desired_rect.height;
-            }
+          gr8_restore_maximized_frame (&old_frame_rect, &window->saved_rect, &work_area,
+                                         window->size_hints.min_width,
+                                         window->size_hints.min_height,
+                                         directions, &target_rect);
         }
 
       /* Window's size hints may have changed while maximized, making
@@ -3706,10 +3686,11 @@ apply_maximize_config (MetaWindow       *window,
     meta_window_config_get_maximize_flags (window->config);
   MetaMaximizeFlags new_flags =
     meta_window_config_get_maximize_flags (config);
+  guint actions = gr8_maximize_config_actions (old_flags, new_flags);
 
-  if ((old_flags & ~new_flags) != META_MAXIMIZE_NONE)
+  if (actions & GR8_WINDOW_UNMAXIMIZE)
     unmaximize_window (window, config);
-  if ((new_flags & ~old_flags) != META_MAXIMIZE_NONE)
+  if (actions & GR8_WINDOW_MAXIMIZE)
     maximize_window (window, config);
 }
 
@@ -3827,8 +3808,8 @@ unfullscreen_window (MetaWindow       *window,
       meta_window_config_set_is_fullscreen (window->config, FALSE);
 
 
-      if (!window->placed &&
-          !mtk_rectangle_is_empty (&window->unconstrained_rect))
+      if (gr8_window_restore_uses_unconstrained (window->placed,
+                                                   &window->unconstrained_rect))
         {
           place_flags |= META_PLACE_FLAG_CALCULATE;
           flags |= META_MOVE_RESIZE_CONSTRAIN;
@@ -6415,11 +6396,7 @@ meta_window_get_tile_area (MetaWindow   *window,
                                            tile_mode,
                                            &fraction);
 
-  *tile_area = work_area;
-  tile_area->width = (int) round (tile_area->width * fraction);
-
-  if (tile_mode == META_TILE_RIGHT)
-    tile_area->x += work_area.width - tile_area->width;
+  gr8_tile_window_area (&work_area, fraction, tile_mode, tile_area);
 }
 
 /**

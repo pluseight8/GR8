@@ -1,11 +1,11 @@
-# XWayland window geometry comparison
+# XWayland window geometry and state comparison
 
 Use the `isolate` function from [SESSION.md](SESSION.md) with the same staged
 GNOME Shell for both Mutter builds. Build both versions with XWayland enabled
 and identical options from [CHECKS.md](CHECKS.md). The sandbox needs the
-`Xwayland` executable, Mesa EGL, Xlib and `xprop`. The latter checks that an
+`Xwayland` executable, Mesa EGL, Xlib, GIO and `xprop`. The latter checks that an
 authenticated client can reach Mutter's X server and see its window manager.
-Build the standalone probe with `rustc` and the Xlib development files.
+Build the standalone probe with `rustc` and the Xlib and GIO development files.
 
 ```bash
 set -euo pipefail
@@ -14,9 +14,9 @@ meson install -C build/mutter --no-rebuild --destdir "$W/placement-fork"
 rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o "$W/xwayland-geometry"
 
 xwayland_probe() {
-  local tree="$1" monitor="$2" stage="$3"
+  local tree="$1" monitor="$2" stage="$3" scenario="${4:-geometry}"
   local M="$stage/usr"
-  local out="$W/xwayland-$tree-$monitor"
+  local out="$W/xwayland-$tree-$monitor-$scenario"
   local lib=lib/libmutter-51.so.0.0.0
   local mtk=lib/mutter-51/libmutter-mtk-51.so.0.0.0
   local overlay=(--overlay-src "$W/fork-stage/usr")
@@ -26,6 +26,7 @@ xwayland_probe() {
     --setenv GSK_RENDERER cairo --setenv LIBGL_ALWAYS_SOFTWARE 1 \
     --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
     --setenv MESA_LOADER_DRIVER_OVERRIDE swrast --setenv GIO_USE_VFS local \
+    --setenv GR8_XWAYLAND_STATE_TEST "$scenario" \
     --ro-bind "$W/xwayland-geometry" /geometry-probe \
     --ro-bind "$M/$lib" /reference.so --ro-bind "$M/$mtk" /reference-mtk.so \
     --bind "$out" /output \
@@ -33,7 +34,9 @@ xwayland_probe() {
       export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
       install -d -m 1777 /tmp/.X11-unix
       glib-compile-schemas /usr/share/glib-2.0/schemas
-      gnome-shell --wayland --headless --virtual-monitor "$1" >/output/shell.log 2>&1 &
+      monitors=(--virtual-monitor "$1")
+      if [[ "$GR8_XWAYLAND_STATE_TEST" == mixed ]]; then monitors+=(--virtual-monitor 1600x1000); fi
+      gnome-shell --wayland --headless "${monitors[@]}" >/output/shell.log 2>&1 &
       pid=$!
       trap "kill \"$pid\"; wait \"$pid\"" EXIT
       gdbus wait --session org.gnome.Shell --timeout 12
@@ -54,16 +57,38 @@ xwayland_probe() {
       export DISPLAY XAUTHORITY
       xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"
       ps -eo comm | grep -Fx Xwayland
-      /geometry-probe
+      if [[ "$GR8_XWAYLAND_STATE_TEST" == mixed ]]; then
+        gdctl set --layout-mode logical \
+          --logical-monitor --monitor Meta-0 --primary --x 0 --y 0 \
+          --logical-monitor --monitor Meta-1 --scale 1.25 --transform 90 --x 1440 --y 200
+      fi
+      if [[ "$GR8_XWAYLAND_STATE_TEST" == geometry ]]; then
+        env -u GR8_XWAYLAND_STATE_TEST /geometry-probe
+      else
+        /geometry-probe
+      fi
     ' bash "$monitor" "$lib" "$mtk" >"$out/result.log" 2>"$out/session.log"
-  grep '^geometry ' "$out/result.log" >"$out/coordinates.txt"
-  test "$(wc -l < "$out/coordinates.txt")" -eq 8
+  case "$scenario" in
+    geometry) pattern=geometry; expected=8 ;;
+    single) pattern=state; expected=13 ;;
+    mixed) pattern=state; expected=17 ;;
+  esac
+  grep "^$pattern " "$out/result.log" >"$out/coordinates.txt"
+  test "$(wc -l < "$out/coordinates.txt")" -eq "$expected"
 }
 
 for monitor in 1440x900 1024x600; do
   xwayland_probe original "$monitor" "$W/placement-original"
   xwayland_probe fork "$monitor" "$W/placement-fork"
-  cmp "$W/xwayland-original-$monitor/coordinates.txt" "$W/xwayland-fork-$monitor/coordinates.txt"
+  cmp "$W/xwayland-original-$monitor-geometry/coordinates.txt" \
+      "$W/xwayland-fork-$monitor-geometry/coordinates.txt"
+done
+
+for scenario in single mixed; do
+  xwayland_probe original 1440x900 "$W/placement-original" "$scenario"
+  xwayland_probe fork 1440x900 "$W/placement-fork" "$scenario"
+  cmp "$W/xwayland-original-1440x900-$scenario/coordinates.txt" \
+      "$W/xwayland-fork-1440x900-$scenario/coordinates.txt"
 done
 ```
 
@@ -80,6 +105,10 @@ The private socket directory is created inside a fresh `/tmp`. The probe uses
 the public display number and cookie created by Mutter in the private runtime
 directory. A Mesa-only EGL loader allows the session to run without a host GPU.
 XWayland may fall back from glamor to software rendering in this environment.
-The comparison covers client geometry on one display at a time. Hardware
-acceleration, X11 clipboard and input behavior, and mixed-scale X11 geometry
-remain separate checks.
+The transition probe observes EWMH and ICCCM state, window geometry and
+input focus. It restores a maximized window after fullscreen, preserves
+tile state across minimize and unminimize, switches workspaces and moves
+between a landscape 100% output and an offset, rotated 125% output. X11
+coordinates can use a different scale from the logical Wayland layout.
+Hardware acceleration, clipboard and broader X11 input behavior require
+separate checks.

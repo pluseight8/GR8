@@ -19,17 +19,28 @@ set -euo pipefail
 cargo build --locked --manifest-path settings/Cargo.toml --example window-placement
 
 display_probe() {
-  local M="$2/usr" out="$W/display-layout-$1"
+  local scenario="${3:-layout}"
+  local M="$2/usr" out="$W/display-$scenario-$1"
+  local state_test=0
+  local preferences=()
   local mutter=lib/libmutter-51.so.0.0.0
   local mtk=lib/mutter-51/libmutter-mtk-51.so.0.0.0
   local overlay=(--overlay-src "$W/fork-stage/usr")
   mkdir -p "$out"
+  if [[ "$scenario" == state ]]; then
+    state_test=1
+    printf '[org.gnome.desktop.notifications]\nshow-banners=false\n\n[org.gnome.mutter:GNOME]\nworkspaces-only-on-primary=false\ncenter-new-windows=false\n\n[org.gnome.desktop.wm.preferences]\nfocus-mode="click"\n' \
+      > "$out/95-display-check.gschema.override"
+    preferences=(--ro-bind "$out/95-display-check.gschema.override"
+      /usr/share/glib-2.0/schemas/95-display-check.gschema.override)
+  fi
   isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
     --setenv WAYLAND_DISPLAY wayland-0 --setenv GDK_BACKEND wayland \
     --setenv GSK_RENDERER cairo --setenv LIBGL_ALWAYS_SOFTWARE 1 \
     --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
     --setenv MESA_LOADER_DRIVER_OVERRIDE swrast --setenv GIO_USE_VFS local \
     --setenv GR8_DISPLAY_LAYOUT_TEST 1 \
+    --setenv GR8_WINDOW_STATE_TEST "$state_test" "${preferences[@]}" \
     --ro-bind "$PWD/settings/target/debug/examples/window-placement" /window-placement \
     --ro-bind "$M/$mutter" /reference.so --ro-bind "$M/$mtk" /reference-mtk.so \
     --bind "$out" /output \
@@ -45,6 +56,7 @@ display_probe() {
       grep -Fq "/usr/$2" /proc/$pid/maps
       cmp /reference.so "/usr/$1"
       cmp /reference-mtk.so "/usr/$2"
+      if [[ "$GR8_WINDOW_STATE_TEST" == 1 ]]; then sleep 2; fi
       gdctl set --layout-mode logical \
         --logical-monitor --monitor Meta-0 --primary --x 0 --y 0 \
         --logical-monitor --monitor Meta-1 --scale 1.25 --transform 90 --x 1440 --y 200
@@ -52,14 +64,21 @@ display_probe() {
       /window-placement
       gdctl show > /output/display-after.txt
     ' bash "$mutter" "$mtk" >"$out/preview.txt" 2>"$out/probe.log"
-  grep '^display-layout ' "$out/preview.txt" >"$out/layout.txt"
-  test "$(wc -l < "$out/layout.txt")" -eq 4
+  if [[ "$scenario" == state ]]; then
+    grep -E '^window-(state|bounds) ' "$out/preview.txt" >"$out/layout.txt"
+    test "$(wc -l < "$out/layout.txt")" -eq 17
+  else
+    grep '^display-layout ' "$out/preview.txt" >"$out/layout.txt"
+    test "$(wc -l < "$out/layout.txt")" -eq 4
+  fi
 }
 
-display_probe original "$W/placement-original"
-display_probe fork "$W/placement-fork"
-for artifact in layout.txt display-before.txt display-after.txt; do
-  cmp "$W/display-layout-original/$artifact" "$W/display-layout-fork/$artifact"
+for scenario in layout state; do
+  display_probe original "$W/placement-original" "$scenario"
+  display_probe fork "$W/placement-fork" "$scenario"
+  for artifact in layout.txt display-before.txt display-after.txt; do
+    cmp "$W/display-$scenario-original/$artifact" "$W/display-$scenario-fork/$artifact"
+  done
 done
 ```
 
@@ -69,3 +88,11 @@ scale 1. This covers the transition of an existing window to another output,
 fullscreen constraints, fractional scale negotiation and active-output
 removal from the layout. Physical hotplug, color management, direct scanout
 and XWayland are outside this probe.
+
+The state sequence maximizes a normal window, enters fullscreen on the
+portrait output and switches away from its workspace and back. It restores
+maximized and normal geometry, then tiles, minimizes, restores the tiled
+window and moves it to another workspace. It compares surface state,
+focus and sampled visible bounds. For minimization it observes that the
+surface disappears and another window receives focus. This sequence uses
+standard Shell shortcuts for workspace and window operations.
