@@ -153,6 +153,10 @@ static void reset_pending_auto_maximize (MetaWindow *window);
 static void apply_maximize_config (MetaWindow       *window,
                                    MetaWindowConfig *config);
 
+static void meta_window_dispatch_config (MetaWindow       *window,
+                                         MetaWindowConfig *config,
+                                         gboolean          fullscreen_only);
+
 static void meta_window_propagate_focus_appearance (MetaWindow *window,
                                                     gboolean    focused);
 static void set_workspace_state (MetaWindow    *window,
@@ -191,6 +195,7 @@ typedef struct _MetaWindowPrivate
   GHashTable *external_constraints;
 
   MetaWindowConfig *pending_config;
+  gboolean pending_config_fullscreen_only;
 
   gboolean is_ready;
 } MetaWindowPrivate;
@@ -4767,6 +4772,7 @@ meta_window_idle_move_resize (MetaWindow *window)
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
   g_autoptr (MetaWindowConfig) pending = NULL;
+  gboolean fullscreen_only;
   MetaMoveResizeFlags flags;
 
   meta_window_unqueue (window, META_QUEUE_MOVE_RESIZE);
@@ -4777,10 +4783,11 @@ meta_window_idle_move_resize (MetaWindow *window)
   if (!meta_window_is_ready (window))
     return;
 
+  fullscreen_only = priv->pending_config_fullscreen_only;
   pending = meta_window_take_pending_config (window);
   if (pending)
     {
-      meta_window_process_config (window, pending);
+      meta_window_dispatch_config (window, pending, fullscreen_only);
       return;
     }
 
@@ -8806,10 +8813,13 @@ gpointer gr8_take_window_config (gpointer *slot);
 
 static void
 meta_window_queue_config (MetaWindow       *window,
-                          MetaWindowConfig *config)
+                          MetaWindowConfig *config,
+                          gboolean          fullscreen_only)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
+  /* Releasing a replaced request may synchronously reenter this slot. */
+  priv->pending_config_fullscreen_only = fullscreen_only;
   gr8_queue_window_config ((gpointer *) &priv->pending_config, config);
 }
 
@@ -8818,6 +8828,7 @@ meta_window_take_pending_config (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
+  priv->pending_config_fullscreen_only = FALSE;
   return gr8_take_window_config ((gpointer *) &priv->pending_config);
 }
 
@@ -8842,17 +8853,19 @@ typedef enum
   GR8_CONFIG_FULLSCREEN = 3,
   GR8_CONFIG_MOVE_RESIZE = 4,
   GR8_CONFIG_RESIZE = 5,
-  GR8_CONFIG_QUEUE_IF_EMPTY = 6,
+  GR8_CONFIG_QUEUE_FULLSCREEN_IF_EMPTY = 6,
 } Gr8ConfigAction;
 
 typedef struct
 {
   MetaWindow *window;
   MetaWindowConfig *config;
+  gboolean fullscreen_only;
 } Gr8ConfigDispatch;
 
 __attribute__ ((visibility ("hidden")))
 void gr8_process_window_config (gpointer   context,
+                                gboolean   fullscreen_only,
                                 gboolean (*probe) (gpointer context, guint query),
                                 void     (*apply) (gpointer context, guint action));
 
@@ -8902,13 +8915,13 @@ gr8_config_apply (gpointer context,
 
   switch ((Gr8ConfigAction) action)
     {
-    case GR8_CONFIG_QUEUE_IF_EMPTY:
+    case GR8_CONFIG_QUEUE_FULLSCREEN_IF_EMPTY:
       /* A nested request may have already filled the pending slot. */
-      if (priv->pending_config)
-        return;
-      G_GNUC_FALLTHROUGH;
+      if (!priv->pending_config)
+        meta_window_queue_config (window, config, TRUE);
+      return;
     case GR8_CONFIG_QUEUE:
-      meta_window_queue_config (window, config);
+      meta_window_queue_config (window, config, dispatch->fullscreen_only);
       return;
     case GR8_CONFIG_TILE:
       apply_tile_config (window, config);
@@ -8931,15 +8944,23 @@ gr8_config_apply (gpointer context,
   g_assert_not_reached ();
 }
 
+static void
+meta_window_dispatch_config (MetaWindow       *window,
+                             MetaWindowConfig *config,
+                             gboolean          fullscreen_only)
+{
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+  g_autoptr (MetaWindowConfig) held_config = g_object_ref (config);
+  Gr8ConfigDispatch dispatch = { held_window, held_config, fullscreen_only };
+
+  gr8_process_window_config (&dispatch, fullscreen_only, gr8_config_probe, gr8_config_apply);
+}
+
 void
 meta_window_process_config (MetaWindow       *window,
                             MetaWindowConfig *config)
 {
-  g_autoptr (MetaWindow) held_window = g_object_ref (window);
-  g_autoptr (MetaWindowConfig) held_config = g_object_ref (config);
-  Gr8ConfigDispatch dispatch = { held_window, held_config };
-
-  gr8_process_window_config (&dispatch, gr8_config_probe, gr8_config_apply);
+  meta_window_dispatch_config (window, config, FALSE);
 }
 
 MetaGravity

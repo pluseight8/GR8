@@ -140,15 +140,19 @@ directly into the four existing fields.
 Rust takes and replaces the strong reference in the existing pending slot.
 The idle move/resize callback takes the request before processing it,
 so a reentrant request can stay queued. When a tile or maximize callback
-removes the last active output, the dispatcher defers the continuation
-if the slot is still empty. A window that starts unmanaging stops at the
-next dispatcher boundary. The compositor's per-serial Wayland queue
-and monitor reconfiguration scheduler remain inherited.
+removes the last active output, the dispatcher queues the request only if
+fullscreen still needs to change and the slot is empty. The same pending
+slot records that the idle callback should continue with fullscreen alone.
+This avoids reapplying tile, maximize or geometry when an output returns.
+A window that starts unmanaging stops at the next dispatcher boundary.
+The compositor's per-serial Wayland queue and monitor reconfiguration
+scheduler remain inherited.
 
 The native probe matched 768 dispatcher inputs, five focused geometry
 and defer cases, four callback mutation and reentry cases and 144
-edge-constraint inputs. Three lifecycle cases and a real GObject
-weak-notification fixture cover the new guards and queue ownership.
+edge-constraint inputs. Four lifecycle cases, two fullscreen continuation
+cases and a real GObject weak-notification fixture cover the new guards
+and queue ownership.
 The cleaned fork matched the exported symbol names and types and GIR
 metadata for libmutter, Mtk, Clutter and Cogl.
 
@@ -194,7 +198,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 1223 | 218305 | 0.56% |
+| Mutter core and backends | 1232 | 218324 | 0.56% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

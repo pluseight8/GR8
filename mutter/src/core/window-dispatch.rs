@@ -25,11 +25,12 @@ enum Action {
     Fullscreen = 3,
     MoveResize = 4,
     Resize = 5,
-    QueueIfEmpty = 6,
+    QueueFullscreenIfEmpty = 6,
 }
 
 fn dispatch<T>(
     context: &mut T,
+    fullscreen_only: bool,
     mut query: impl FnMut(&mut T, Query) -> bool,
     mut apply: impl FnMut(&mut T, Action),
 ) {
@@ -38,6 +39,13 @@ fn dispatch<T>(
     }
     if query(context, Query::Defer) {
         apply(context, Action::Queue);
+        return;
+    }
+
+    if fullscreen_only {
+        if query(context, Query::FullscreenChanged) {
+            apply(context, Action::Fullscreen);
+        }
         return;
     }
 
@@ -51,19 +59,19 @@ fn dispatch<T>(
         false
     };
 
-    if applied {
-        // Applying a change can emit GObject signals. Re-read the live
-        // window and output state before examining the fullscreen request.
-        if query(context, Query::Unmanaging) {
-            return;
-        }
-        if query(context, Query::Defer) {
-            apply(context, Action::QueueIfEmpty);
-            return;
-        }
+    // Applying a change can emit GObject signals. Stop on teardown and
+    // check whether the live state still needs the fullscreen operation.
+    if applied && query(context, Query::Unmanaging) {
+        return;
     }
     if query(context, Query::FullscreenChanged) {
-        apply(context, Action::Fullscreen);
+        if applied && query(context, Query::Defer) {
+            // Only queue unfinished work. Replaying a completed restore
+            // could use the floating geometry from before the transition.
+            apply(context, Action::QueueFullscreenIfEmpty);
+        } else {
+            apply(context, Action::Fullscreen);
+        }
     } else if !applied && query(context, Query::FloatingGeometry) {
         let action = if query(context, Query::HasPosition) {
             Action::MoveResize
@@ -82,11 +90,13 @@ fn dispatch<T>(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_process_window_config(
     mut context: *mut c_void,
+    fullscreen_only: c_int,
     probe: unsafe extern "C" fn(*mut c_void, c_uint) -> c_int,
     apply: unsafe extern "C" fn(*mut c_void, c_uint),
 ) {
     dispatch(
         &mut context,
+        fullscreen_only != 0,
         |context, query| {
             // SAFETY: C owns the live context and implements every Query.
             unsafe { probe(*context, query as c_uint) != 0 }
@@ -191,14 +201,14 @@ mod tests {
     #[test]
     fn tile_precedence_and_live_fullscreen_query() {
         let mut unchanged = fixture();
-        dispatch(&mut unchanged, Fixture::query, Fixture::apply);
+        dispatch(&mut unchanged, false, Fixture::query, Fixture::apply);
         assert!(matches!(
             unchanged.actions,
             [Some(Action::Tile), None, None]
         ));
         let mut newly_changed = fixture();
         newly_changed.fullscreen_differs = false;
-        dispatch(&mut newly_changed, Fixture::query, Fixture::apply);
+        dispatch(&mut newly_changed, false, Fixture::query, Fixture::apply);
         assert!(matches!(
             newly_changed.actions,
             [Some(Action::Tile), Some(Action::Fullscreen), None]
@@ -209,15 +219,35 @@ mod tests {
     fn output_loss_defers_but_unmanaging_stops() {
         let mut disconnected = fixture();
         disconnected.headless_after_tile = true;
-        dispatch(&mut disconnected, Fixture::query, Fixture::apply);
+        disconnected.fullscreen_differs = false;
+        dispatch(&mut disconnected, false, Fixture::query, Fixture::apply);
         assert!(matches!(
             disconnected.actions,
-            [Some(Action::Tile), Some(Action::QueueIfEmpty), None]
+            [
+                Some(Action::Tile),
+                Some(Action::QueueFullscreenIfEmpty),
+                None
+            ]
         ));
         let mut closed = fixture();
         closed.headless_after_tile = true;
         closed.unmanages_after_tile = true;
-        dispatch(&mut closed, Fixture::query, Fixture::apply);
+        dispatch(&mut closed, false, Fixture::query, Fixture::apply);
         assert!(matches!(closed.actions, [Some(Action::Tile), None, None]));
+    }
+
+    #[test]
+    fn resumed_request_only_applies_outstanding_fullscreen() {
+        let mut outstanding = fixture();
+        dispatch(&mut outstanding, true, Fixture::query, Fixture::apply);
+        assert!(matches!(
+            outstanding.actions,
+            [Some(Action::Fullscreen), None, None]
+        ));
+
+        let mut satisfied = fixture();
+        satisfied.fullscreen_differs = false;
+        dispatch(&mut satisfied, true, Fixture::query, Fixture::apply);
+        assert!(matches!(satisfied.actions, [None, None, None]));
     }
 }

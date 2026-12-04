@@ -78,6 +78,7 @@ struct Config {
 struct Private {
     pending_config: *mut c_void,
     is_ready: c_int,
+    pending_fullscreen_only: c_int,
 }
 
 #[repr(C)]
@@ -121,6 +122,7 @@ impl Window {
             private: Private {
                 pending_config: null_mut(),
                 is_ready: 0,
+                pending_fullscreen_only: 0,
             },
             config,
             headless: 0,
@@ -137,6 +139,7 @@ impl Window {
 type Dispatch = unsafe extern "C" fn(*mut Window, *mut c_void);
 type NativeDispatch = unsafe extern "C" fn(
     *mut c_void,
+    c_int,
     unsafe extern "C" fn(*mut c_void, c_uint) -> c_int,
     unsafe extern "C" fn(*mut c_void, c_uint),
 );
@@ -169,16 +172,29 @@ struct Context {
 struct NativeCall {
     window: *mut Window,
     config: *mut c_void,
+    fullscreen_only: c_int,
 }
 
 // SAFETY: Each dispatch and all nested calls use live scoped mock windows and
 // requests. Transient callback context pointers are never retained.
-unsafe fn run(dispatch: Dispatcher, window: *mut Window, config: *mut c_void) {
+unsafe fn run(
+    dispatch: Dispatcher,
+    window: *mut Window,
+    config: *mut c_void,
+    fullscreen_only: c_int,
+) {
     match dispatch {
-        Dispatcher::Reference(reference) => unsafe { reference(window, config) },
+        Dispatcher::Reference(reference) => {
+            assert_eq!(fullscreen_only, 0);
+            unsafe { reference(window, config) };
+        }
         Dispatcher::Port(port) => {
-            let mut context = NativeCall { window, config };
-            unsafe { port(addr_of_mut!(context).cast(), probe, apply) };
+            let mut context = NativeCall {
+                window,
+                config,
+                fullscreen_only,
+            };
+            unsafe { port(addr_of_mut!(context).cast(), fullscreen_only, probe, apply) };
         }
     }
 }
@@ -187,7 +203,7 @@ unsafe extern "C" fn probe(context: *mut c_void, id: c_uint) -> c_int {
     // SAFETY: run keeps the native call and all its pointees live. Queries
     // borrow data only for this callback, before any possible nested apply.
     unsafe {
-        let NativeCall { window, config } = *context.cast::<NativeCall>();
+        let NativeCall { window, config, .. } = *context.cast::<NativeCall>();
         let current = &*fields((*window).config);
         let requested = &*fields(config);
         match id {
@@ -207,9 +223,16 @@ unsafe extern "C" fn apply(context: *mut c_void, id: c_uint) {
     // SAFETY: The pointers follow the same contract as probe. Do not retain
     // references to the window or config when emit can reenter.
     unsafe {
-        let NativeCall { window, config } = *context.cast::<NativeCall>();
+        let NativeCall {
+            window,
+            config,
+            fullscreen_only,
+        } = *context.cast::<NativeCall>();
         match id {
-            0 => emit(window, config, QUEUE, ZERO_RECT),
+            0 => {
+                (*window).private.pending_fullscreen_only = fullscreen_only;
+                emit(window, config, QUEUE, ZERO_RECT);
+            }
             1 => emit(window, config, TILE, ZERO_RECT),
             2 => emit(window, config, MAXIMIZE, ZERO_RECT),
             3 => emit(window, config, FULLSCREEN, ZERO_RECT),
@@ -220,6 +243,7 @@ unsafe extern "C" fn apply(context: *mut c_void, id: c_uint) {
             5 => emit(window, config, RESIZE, MOVE_RECT),
             6 => {
                 if (*window).private.pending_config.is_null() {
+                    (*window).private.pending_fullscreen_only = 1;
                     emit(window, config, QUEUE, ZERO_RECT);
                 }
             }
@@ -268,7 +292,7 @@ unsafe extern "C" fn emit(
                     (*window).headless = 1;
                 }
                 (*trace).events.push(ENTER_NESTED);
-                run(driver.dispatch, window, nested);
+                run(driver.dispatch, window, nested, 0);
                 (*trace).events.push(EXIT_NESTED);
             }
         }
@@ -276,6 +300,14 @@ unsafe extern "C" fn emit(
 }
 
 fn evaluate(driver: Driver, scenario: Scenario) -> Trace {
+    evaluate_through_recovery(driver, scenario, None)
+}
+
+fn evaluate_through_recovery(
+    driver: Driver,
+    scenario: Scenario,
+    fullscreen_at_recovery: Option<c_int>,
+) -> Trace {
     let enabled = |flag| c_int::from(scenario.conditions & flag != 0);
     let current = Object::config(Config {
         fullscreen: scenario.current_fullscreen,
@@ -311,7 +343,22 @@ fn evaluate(driver: Driver, scenario: Scenario) -> Trace {
     // SAFETY: The scoped fixture owns all the objects and its context until
     // synchronous dispatch returns. Clear its owned slot before dropping.
     unsafe {
-        run(driver.dispatch, addr_of_mut!(window), outer.0);
+        run(driver.dispatch, addr_of_mut!(window), outer.0, 0);
+        if let Some(fullscreen) = fullscreen_at_recovery {
+            window.headless = 0;
+            (*fields(current.0)).fullscreen = fullscreen;
+            let resumed = (driver.take)(addr_of_mut!(window.private.pending_config));
+            let fullscreen_only = std::mem::take(&mut window.private.pending_fullscreen_only);
+            assert_eq!(fullscreen_only, 1);
+            assert!(!resumed.is_null());
+            let resumed = Object(resumed);
+            run(
+                driver.dispatch,
+                addr_of_mut!(window),
+                resumed.0,
+                fullscreen_only,
+            );
+        }
         trace.fullscreen = (*fields(current.0)).fullscreen;
         trace.placed = window.placed;
         if !window.private.pending_config.is_null() {
@@ -772,6 +819,42 @@ fn main() {
         }
     }
 
+    // Completing a restore just before the last output disappears must
+    // leave the queue empty. Replaying a finished floating request after
+    // the output returns could move the window to its old maximized rect.
+    let restored = compare(Scenario {
+        conditions: READY | MAXIMIZE_CHANGED | FLOATING | POSITIONED,
+        trigger: MAXIMIZE,
+        effect: Effect::LoseOutputs,
+        ..Scenario::default()
+    });
+    assert_eq!(restored.events, [MAXIMIZE]);
+    assert_eq!(restored.pending_request, 0);
+
+    if let Some(port) = port {
+        let scenario = Scenario {
+            conditions: READY | TILE_CHANGED | FLOATING | POSITIONED,
+            outer_fullscreen: 1,
+            trigger: TILE,
+            effect: Effect::LoseOutputs,
+            ..Scenario::default()
+        };
+        let resumed = evaluate_through_recovery(port, scenario, Some(0));
+        assert_eq!(resumed.events, [TILE, QUEUE, FULLSCREEN]);
+        assert_eq!(resumed.fullscreen, 1);
+        assert_eq!(resumed.pending_request, 0);
+
+        let scenario = Scenario {
+            conditions: READY | MAXIMIZE_CHANGED | FLOATING | POSITIONED,
+            trigger: MAXIMIZE,
+            ..scenario
+        };
+        let satisfied = evaluate_through_recovery(port, scenario, Some(1));
+        assert_eq!(satisfied.events, [MAXIMIZE, QUEUE]);
+        assert_eq!(satisfied.fullscreen, 1);
+        assert_eq!(satisfied.pending_request, 0);
+    }
+
     let expected_queue = queue_trace(reference);
     assert_eq!(expected_queue, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     if let Some(port) = port {
@@ -809,8 +892,11 @@ fn main() {
         "C/Rust parity"
     };
     println!(
-        "Window dispatch {mode}: {truth_table_cases} truth-table inputs, 5 geometry/defer probes, 4 reentry/state probes, 3 lifecycle probes, 1 GObject queue probe, {edge_cases} edge-constraint inputs"
+        "Window dispatch {mode}: {truth_table_cases} truth-table inputs, 5 geometry/defer probes, 4 reentry/state probes, 4 lifecycle probes, 1 GObject queue probe, {edge_cases} edge-constraint inputs"
     );
+    if port.is_some() {
+        println!("Window dispatch: 2 fullscreen continuation recovery probes");
+    }
 }
 
 // These declarations adapt the original functions to the Rust fixture. The
@@ -821,7 +907,10 @@ const ADAPTER_HEADER: &str = r#"
 #include <string.h>
 typedef GObject MetaWindowConfig;
 typedef struct { int x, y, width, height; } MtkRectangle;
-typedef struct { MetaWindowConfig *pending_config; gboolean is_ready; } MetaWindowPrivate;
+typedef struct {
+  MetaWindowConfig *pending_config;
+  gboolean is_ready, pending_fullscreen_only;
+} MetaWindowPrivate;
 typedef struct {
   int fullscreen;
   unsigned id;
