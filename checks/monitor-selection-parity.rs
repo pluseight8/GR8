@@ -72,7 +72,7 @@ fn build_adapter() -> CString {
         .arg("build/mutter/src/gr8-placement.o")
         .arg(format!("-L{}", mtk.display()))
         .arg(format!("-Wl,-rpath,{}", mtk.display()))
-        .args(["-lmutter-mtk-51", "-lglib-2.0", "-o"])
+        .args(["-lmutter-mtk-51", "-lglib-2.0", "-lm", "-o"])
         .arg(&library)
         .status()
         .expect("run native compiler");

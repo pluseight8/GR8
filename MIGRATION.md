@@ -31,7 +31,7 @@ ownership or new non-Rust implementation code.
 | Window constraints | Size limits, resize increments, aspect ratio and visibility margins run in Rust | Port region clipping, gravity, anchored placement and the constraint dispatcher |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
-| Window state | Rust decides maximize dispatch, restore target selection, per-axis restore geometry and tile fractions/geometry | Port canonical mode updates, minimization and the remaining transition orchestration |
+| Window state | Rust updates canonical mode and minimization fields and decides maximize dispatch, restore geometry and tile geometry | Port transition orchestration and focus handoff after adding notification and configure-order checks |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
@@ -107,11 +107,25 @@ the X11 class and instance. The migrated calculations match the pinned
   between workspaces and verify focus recovery. The mixed-scale cases use
   a 100% landscape output and an offset, rotated 125% output.
 
-The Rust transition functions consume temporary inputs and return decisions.
-C still owns the window configuration, protocol state and geometry
-application, including XWayland frame conversion and focus notifications.
-The tests cover minimize/unminimize and fullscreen effects while those
-effect bodies still run in C.
+The transition functions consume temporary inputs and return decisions.
+Fullscreen, maximize and tile fields now live in one inline mode value per
+`MetaWindowConfig`. Rust updates that value in place. The existing GObject
+owns its storage and clones it as part of the original request snapshot
+API. The minimized flag is a single slot in `MetaWindow`. Rust changes
+that slot for normal actions and initial X11 state. There is no separate
+Rust window registry or mirrored live configuration.
+
+The public config probe matched 512 flag and property sequences. The
+comparison build also checked minimizing and restoring a visible window
+and honoring an initial XWayland IconicState request from ICCCM hints.
+The later XWayland run adds those two snapshots to the original 30.
+
+C still owns protocol state, configure scheduling, geometry application,
+animation effects and final focus notifications. The live probes cover
+observable geometry, state and focus. They do not prove ordering of every
+configure or GObject signal, physical display behavior, or animation
+correctness. The mixed-output workspace probe reports the same disposed
+Shell actors in both builds.
 
 ## Rust source by component
 
@@ -135,7 +149,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 957 | 218232 | 0.44% |
+| Mutter core and backends | 1050 | 218267 | 0.48% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

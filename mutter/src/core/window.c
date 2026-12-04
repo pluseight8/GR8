@@ -1185,7 +1185,7 @@ meta_window_constructed (GObject *object)
   window->on_all_workspaces = FALSE;
   window->on_all_workspaces_requested = FALSE;
   window->initially_iconic = FALSE;
-  window->minimized = FALSE;
+  meta_window_set_minimized_state (window, FALSE);
   window->iconic = FALSE;
   window->known_to_compositor = FALSE;
   window->visible_to_compositor = FALSE;
@@ -1296,7 +1296,7 @@ meta_window_constructed (GObject *object)
   if (window->initially_iconic)
     {
       /* WM_HINTS said minimized */
-      window->minimized = TRUE;
+      meta_window_set_minimized_state (window, TRUE);
       meta_topic (META_DEBUG_WINDOW_STATE,
                   "Window %s asked to start out minimized", window->desc);
     }
@@ -2740,6 +2740,20 @@ queue_calc_showing_func (MetaWindow *window,
   return TRUE;
 }
 
+G_STATIC_ASSERT (sizeof (guint) == 4);
+G_STATIC_ASSERT (G_ALIGNOF (guint) == 4);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_window_set_minimized (guint    *slot,
+                                    gboolean  minimized);
+
+gboolean
+meta_window_set_minimized_state (MetaWindow *window,
+                                 gboolean    minimized)
+{
+  return gr8_window_set_minimized (&window->minimized, minimized);
+}
+
 void
 meta_window_minimize (MetaWindow  *window)
 {
@@ -2753,9 +2767,8 @@ meta_window_minimize (MetaWindow  *window)
       return;
     }
 
-  if (!window->minimized)
+  if (meta_window_set_minimized_state (window, TRUE))
     {
-      window->minimized = TRUE;
       window->pending_compositor_effect = META_COMP_EFFECT_MINIMIZE;
       meta_window_queue (window, META_QUEUE_CALC_SHOWING);
 
@@ -2785,9 +2798,8 @@ meta_window_unminimize (MetaWindow  *window)
 {
   g_return_if_fail (!window->override_redirect);
 
-  if (window->minimized)
+  if (meta_window_set_minimized_state (window, FALSE))
     {
-      window->minimized = FALSE;
       window->pending_compositor_effect = META_COMP_EFFECT_UNMINIMIZE;
       meta_window_queue (window, META_QUEUE_CALC_SHOWING);
 

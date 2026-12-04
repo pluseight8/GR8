@@ -22,6 +22,43 @@
 
 #include "core/window-private.h"
 
+typedef struct
+{
+  gboolean fullscreen;
+  guint maximized;
+  guint tile;
+} Gr8WindowMode;
+
+G_STATIC_ASSERT (sizeof (Gr8WindowMode) == 12);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8WindowMode, fullscreen) == 0);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8WindowMode, maximized) == 4);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8WindowMode, tile) == 8);
+G_STATIC_ASSERT (G_ALIGNOF (Gr8WindowMode) == 4);
+G_STATIC_ASSERT (META_TILE_NONE == 0);
+
+enum
+{
+  GR8_WINDOW_MODE_MAXIMIZED = 1,
+  GR8_WINDOW_MODE_FLOATING = 2,
+  GR8_WINDOW_MODE_TILED_SIDE_BY_SIDE = 4,
+};
+
+__attribute__ ((visibility ("hidden")))
+void gr8_window_mode_set_fullscreen (Gr8WindowMode *mode,
+                                     gboolean       fullscreen);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_window_mode_update_axes (Gr8WindowMode *mode,
+                                  guint          set,
+                                  guint          clear);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_window_mode_set_tile (Gr8WindowMode *mode,
+                                guint          tile);
+
+__attribute__ ((visibility ("hidden")))
+guint gr8_window_mode_status (const Gr8WindowMode *mode);
+
 /**
  * MetaWindowConfig:
  *
@@ -39,11 +76,7 @@ struct _MetaWindowConfig
   MtkRectangle rect;
   gboolean has_position;
 
-  gboolean is_fullscreen;
-
-  MetaMaximizeFlags maximize_flags;
-
-  MetaTileMode tile_mode;
+  Gr8WindowMode mode;
   int tile_monitor_number;
   double tile_hfraction;
   MetaWindow *tile_match;
@@ -80,7 +113,7 @@ meta_window_config_get_property (GObject    *object,
       g_value_set_boxed (value, &window_config->rect);
       break;
     case PROP_IS_FULLSCREEN:
-      g_value_set_boolean (value, window_config->is_fullscreen);
+      g_value_set_boolean (value, window_config->mode.fullscreen);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -104,7 +137,8 @@ meta_window_config_set_property (GObject      *object,
       window_config->rect = *rect;
       break;
     case PROP_IS_FULLSCREEN:
-      window_config->is_fullscreen = g_value_get_boolean (value);
+      gr8_window_mode_set_fullscreen (&window_config->mode,
+                                       g_value_get_boolean (value));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -193,7 +227,7 @@ meta_window_config_set_is_fullscreen (MetaWindowConfig *window_config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (window_config));
 
-  window_config->is_fullscreen = is_fullscreen;
+  gr8_window_mode_set_fullscreen (&window_config->mode, is_fullscreen);
 }
 
 void
@@ -250,7 +284,7 @@ meta_window_config_get_is_fullscreen (MetaWindowConfig *window_config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (window_config), FALSE);
 
-  return window_config->is_fullscreen;
+  return window_config->mode.fullscreen;
 }
 
 gboolean
@@ -258,7 +292,7 @@ meta_window_config_is_maximized (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return config->maximize_flags == META_MAXIMIZE_BOTH;
+  return (gr8_window_mode_status (&config->mode) & GR8_WINDOW_MODE_MAXIMIZED) != 0;
 }
 
 gboolean
@@ -266,7 +300,7 @@ meta_window_config_is_any_maximized (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return !!config->maximize_flags;
+  return !!config->mode.maximized;
 }
 
 gboolean
@@ -274,7 +308,7 @@ meta_window_config_is_maximized_horizontally (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return !!(config->maximize_flags & META_MAXIMIZE_HORIZONTAL);
+  return !!(config->mode.maximized & META_MAXIMIZE_HORIZONTAL);
 }
 
 gboolean
@@ -282,7 +316,7 @@ meta_window_config_is_maximized_vertically (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return !!(config->maximize_flags & META_MAXIMIZE_VERTICAL);
+  return !!(config->mode.maximized & META_MAXIMIZE_VERTICAL);
 }
 
 MetaMaximizeFlags
@@ -290,7 +324,7 @@ meta_window_config_get_maximize_flags (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), META_MAXIMIZE_NONE);
 
-  return config->maximize_flags;
+  return config->mode.maximized;
 }
 
 void
@@ -299,7 +333,7 @@ meta_window_config_set_maximize_flags (MetaWindowConfig  *config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  config->maximize_flags |= flags;
+  gr8_window_mode_update_axes (&config->mode, flags, 0);
 }
 
 void
@@ -308,7 +342,7 @@ meta_window_config_unset_maximize_flags (MetaWindowConfig  *config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  config->maximize_flags &= ~flags;
+  gr8_window_mode_update_axes (&config->mode, 0, flags);
 }
 
 void
@@ -316,13 +350,15 @@ meta_window_config_set_maximized_directions (MetaWindowConfig *config,
                                              gboolean          horizontally,
                                              gboolean          vertically)
 {
+  guint axes = 0;
+
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  config->maximize_flags = META_MAXIMIZE_NONE;
   if (horizontally)
-    config->maximize_flags |= META_MAXIMIZE_HORIZONTAL;
+    axes |= META_MAXIMIZE_HORIZONTAL;
   if (vertically)
-    config->maximize_flags |= META_MAXIMIZE_VERTICAL;
+    axes |= META_MAXIMIZE_VERTICAL;
+  gr8_window_mode_update_axes (&config->mode, axes, G_MAXUINT);
 }
 
 MetaTileMode
@@ -330,7 +366,7 @@ meta_window_config_get_tile_mode (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), META_TILE_NONE);
 
-  return config->tile_mode;
+  return config->mode.tile;
 }
 
 int
@@ -361,7 +397,7 @@ void
 meta_window_config_set_tile_mode (MetaWindowConfig *config,
                                   MetaTileMode      tile_mode)
 {
-  config->tile_mode = tile_mode;
+  gr8_window_mode_set_tile (&config->mode, tile_mode);
 }
 
 void
@@ -396,16 +432,7 @@ meta_window_config_is_floating (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  if (config->is_fullscreen)
-    return FALSE;
-
-  if (meta_window_config_is_maximized (config))
-    return FALSE;
-
-  if (meta_window_config_get_tile_mode (config))
-    return FALSE;
-
-  return TRUE;
+  return (gr8_window_mode_status (&config->mode) & GR8_WINDOW_MODE_FLOATING) != 0;
 }
 
 gboolean
@@ -453,9 +480,9 @@ meta_window_config_is_equivalent (MetaWindowConfig *config,
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (other_config), FALSE);
 
   return (mtk_rectangle_equal (&config->rect, &other_config->rect) &&
-          config->is_fullscreen == other_config->is_fullscreen &&
-          config->maximize_flags == other_config->maximize_flags &&
-          config->tile_mode == other_config->tile_mode &&
+          config->mode.fullscreen == other_config->mode.fullscreen &&
+          config->mode.maximized == other_config->mode.maximized &&
+          config->mode.tile == other_config->mode.tile &&
           config->tile_monitor_number == other_config->tile_monitor_number &&
           config->tile_hfraction == other_config->tile_hfraction &&
           config->has_saved_rect == other_config->has_saved_rect &&
@@ -468,9 +495,10 @@ meta_window_config_is_equivalent (MetaWindowConfig *config,
 gboolean
 meta_window_config_is_tiled_side_by_side (MetaWindowConfig *config)
 {
-  return (meta_window_config_is_maximized_vertically (config) &&
-          !meta_window_config_is_maximized_horizontally (config) &&
-          meta_window_config_get_tile_mode (config) != META_TILE_NONE);
+  if (!META_IS_WINDOW_CONFIG (config))
+    return meta_window_config_is_maximized_vertically (config);
+
+  return (gr8_window_mode_status (&config->mode) & GR8_WINDOW_MODE_TILED_SIDE_BY_SIDE) != 0;
 }
 
 void
@@ -497,9 +525,7 @@ meta_window_config_set_from (MetaWindowConfig *config,
   config->is_initial = other->is_initial;
   config->rect = other->rect;
   config->has_position = other->has_position;
-  config->is_fullscreen = other->is_fullscreen;
-  config->maximize_flags = other->maximize_flags;
-  config->tile_mode = other->tile_mode;
+  config->mode = other->mode;
   config->tile_monitor_number = other->tile_monitor_number;
   config->tile_hfraction = other->tile_hfraction;
   config->tile_match = other->tile_match;

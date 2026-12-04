@@ -135,3 +135,18 @@ build/window-state-parity-check
 Replay the live sequences in [Wayland](DISPLAY-CHECKS.md) and
 [XWayland](XWAYLAND-CHECKS.md) to compare saved geometry, state flags and
 focus during and after output and workspace moves.
+
+Check the public window configuration ABI after building both versions.
+This covers GObject property access and the public fullscreen and maximize
+setters, including nonstandard raw flags.
+
+```bash
+set -euo pipefail
+rustc --edition 2024 -D warnings checks/window-config-parity.rs \
+  -L native=build/original/src -o build/window-config-parity
+for tree in original mutter; do
+  LD_LIBRARY_PATH="$PWD/build/$tree/src:$PWD/build/$tree/mtk/mtk" \
+    build/window-config-parity > "build/window-config-$tree.txt"
+done
+cmp build/window-config-original.txt build/window-config-mutter.txt
+```

@@ -49,6 +49,21 @@ struct SizeHints {
     gravity: c_int,
 }
 
+// XWMHints uses the layout in X11/Xutil.h.
+#[derive(Default)]
+#[repr(C)]
+struct WmHints {
+    flags: c_long,
+    input: c_int,
+    initial_state: c_int,
+    icon_pixmap: c_ulong,
+    icon_window: Window,
+    icon_x: c_int,
+    icon_y: c_int,
+    icon_mask: c_ulong,
+    window_group: c_ulong,
+}
+
 const MIN_SIZE: c_long = 1 << 4;
 const MAX_SIZE: c_long = 1 << 5;
 const RESIZE_INC: c_long = 1 << 6;
@@ -74,6 +89,7 @@ unsafe extern "C" {
         background: c_ulong,
     ) -> Window;
     fn XStoreName(display: *mut Display, window: Window, name: *const c_char) -> c_int;
+    fn XSetWMHints(display: *mut Display, window: Window, hints: *mut WmHints) -> c_int;
     fn XSetWMNormalHints(display: *mut Display, window: Window, hints: *mut SizeHints);
     fn XMapWindow(display: *mut Display, window: Window) -> c_int;
     fn XDefaultScreen(display: *mut Display) -> c_int;
@@ -231,7 +247,17 @@ impl Drop for Client<'_> {
 }
 
 impl<'a> Client<'a> {
-    fn open(connection: &'a Connection, mut hints: SizeHints, width: u32, height: u32) -> Self {
+    fn open(connection: &'a Connection, hints: SizeHints, width: u32, height: u32) -> Self {
+        Self::open_with_hint(connection, hints, width, height, None)
+    }
+
+    fn open_with_hint(
+        connection: &'a Connection,
+        mut hints: SizeHints,
+        width: u32,
+        height: u32,
+        wm_hints: Option<WmHints>,
+    ) -> Self {
         // SAFETY: The connection is live. Xlib copies the title and size hints.
         // All operations after creation address the returned window ID.
         unsafe {
@@ -241,6 +267,9 @@ impl<'a> Client<'a> {
             assert_ne!(id, 0);
             XStoreName(display, id, c"GR8 XWayland geometry probe".as_ptr());
             XSetWMNormalHints(display, id, &mut hints);
+            if let Some(mut wm_hints) = wm_hints {
+                assert_ne!(XSetWMHints(display, id, &mut wm_hints), 0);
+            }
             XMapWindow(display, id);
             XSync(display, 0);
             Self {
@@ -545,6 +574,13 @@ impl VirtualKeyboard {
             thread::sleep(Duration::from_millis(70));
         }
     }
+
+    fn leave_overview(&self) {
+        if self.overview() {
+            self.chord(&[125]); // KEY_LEFTMETA
+            until("overview closes", || !self.overview());
+        }
+    }
 }
 
 fn until(name: &str, check: impl Fn() -> bool) {
@@ -575,10 +611,7 @@ fn state_observation(name: &str, client: &Client<'_>) {
 
 fn check_states(connection: &Connection, mixed_scale: bool) {
     let keyboard = VirtualKeyboard::start();
-    if keyboard.overview() {
-        keyboard.chord(&[125]); // KEY_LEFTMETA
-        until("overview closes", || !keyboard.overview());
-    }
+    keyboard.leave_overview();
     let desktop = |window: Window| {
         let atom = connection.atom(c"_NET_WM_DESKTOP");
         connection.property32(window, atom, 6).first().copied() // XA_CARDINAL
@@ -713,6 +746,42 @@ fn check_states(connection: &Connection, mixed_scale: bool) {
     keyboard.session(c"Stop", ptr::null_mut());
 }
 
+fn check_initial_iconic_state(connection: &Connection) {
+    let keyboard = VirtualKeyboard::start();
+    keyboard.leave_overview();
+    let background = Client::open(connection, SizeHints::default(), 280, 190);
+    background.wait_for("background", |b| b.width == 280);
+    background.activate();
+    until("background focused", || background.active());
+
+    let iconic = Client::open_with_hint(
+        connection,
+        SizeHints::default(),
+        420,
+        260,
+        Some(WmHints {
+            flags: 1 << 1,    // StateHint
+            initial_state: 3, // IconicState
+            ..WmHints::default()
+        }),
+    );
+    until("initially iconic window is managed and hidden", || {
+        iconic.wm_state() == Some(3) && iconic.has_state(HIDDEN) && background.active()
+    });
+    state_observation("initially-iconic", &iconic);
+
+    iconic.deiconify();
+    iconic.activate();
+    iconic.wait_for("deiconify initially iconic window", |b| {
+        b.width == 420 && b.height == 260 && b.y > 0
+    });
+    until("deiconified window focused", || {
+        iconic.active() && !iconic.has_state(HIDDEN)
+    });
+    state_observation("initially-iconic-now-active", &iconic);
+    keyboard.session(c"Stop", ptr::null_mut());
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -757,8 +826,11 @@ fn main() {
         warmup.wait_for("warmup resize", size(240, 180));
     }
     if let Ok(mode) = std::env::var("GR8_XWAYLAND_STATE_TEST") {
-        assert!(matches!(mode.as_str(), "single" | "mixed"));
-        check_states(&connection, mode == "mixed");
+        match mode.as_str() {
+            "single" | "mixed" => check_states(&connection, mode == "mixed"),
+            "iconic" => check_initial_iconic_state(&connection),
+            _ => panic!("Expected single, mixed, or iconic state probe"),
+        }
         return;
     }
     {

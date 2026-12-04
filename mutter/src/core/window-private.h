@@ -308,6 +308,11 @@ struct _MetaWindow
    */
   int unmaps_pending;
 
+  /* Minimize is the state controlled by the minimize button. Rust mutates
+   * this slot through meta_window_set_minimized_state().
+   */
+  guint minimized;
+
   /* Number of XReparentWindow requests that we have queued.
    */
   int reparents_pending;
@@ -428,9 +433,6 @@ struct _MetaWindow
    * however on_all_workspaces can be set TRUE for other internal reasons too, such as
    * being override_redirect or being on the non-primary monitor. */
   guint on_all_workspaces_requested : 1;
-
-  /* Minimize is the state controlled by the minimize button */
-  guint minimized : 1;
 
   /* Whether the window is mapped; actual server-side state
    * see also unmaps_pending
@@ -812,6 +814,8 @@ void meta_window_grab_op_ended (MetaWindow *window, MetaGrabOp op);
 
 void meta_window_set_alive (MetaWindow *window, gboolean is_alive);
 gboolean meta_window_get_alive (MetaWindow *window);
+gboolean meta_window_set_minimized_state (MetaWindow *window,
+                                          gboolean    minimized);
 
 void meta_window_show_close_dialog (MetaWindow *window);
 void meta_window_hide_close_dialog (MetaWindow *window);

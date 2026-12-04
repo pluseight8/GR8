@@ -96,3 +96,8 @@ window and moves it to another workspace. It compares surface state,
 focus and sampled visible bounds. For minimization it observes that the
 surface disappears and another window receives focus. This sequence uses
 standard Shell shortcuts for workspace and window operations.
+
+The original and the port both report disposed workspace animation actors
+in the Shell log during some mixed-output workspace switches. The measured
+window state, geometry and focus still agree. This case does not establish
+animation correctness.

@@ -14,7 +14,7 @@ meson install -C build/mutter --no-rebuild --destdir "$W/placement-fork"
 rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o "$W/xwayland-geometry"
 
 xwayland_probe() {
-  local tree="$1" monitor="$2" stage="$3" scenario="${4:-geometry}"
+  local tree="$1" monitor="$2" stage="$3" scenario="${4:-geometry}" pattern expected
   local M="$stage/usr"
   local out="$W/xwayland-$tree-$monitor-$scenario"
   local lib=lib/libmutter-51.so.0.0.0
@@ -72,6 +72,7 @@ xwayland_probe() {
     geometry) pattern=geometry; expected=8 ;;
     single) pattern=state; expected=13 ;;
     mixed) pattern=state; expected=17 ;;
+    iconic) pattern=state; expected=2 ;;
   esac
   grep "^$pattern " "$out/result.log" >"$out/coordinates.txt"
   test "$(wc -l < "$out/coordinates.txt")" -eq "$expected"
@@ -84,7 +85,7 @@ for monitor in 1440x900 1024x600; do
       "$W/xwayland-fork-$monitor-geometry/coordinates.txt"
 done
 
-for scenario in single mixed; do
+for scenario in single mixed iconic; do
   xwayland_probe original 1440x900 "$W/placement-original" "$scenario"
   xwayland_probe fork 1440x900 "$W/placement-fork" "$scenario"
   cmp "$W/xwayland-original-1440x900-$scenario/coordinates.txt" \
@@ -110,5 +111,8 @@ input focus. It restores a maximized window after fullscreen, preserves
 tile state across minimize and unminimize, switches workspaces and moves
 between a landscape 100% output and an offset, rotated 125% output. X11
 coordinates can use a different scale from the logical Wayland layout.
+The iconic case requests the initial minimized state via ICCCM hints.
+The preceding window keeps focus until the test restores and activates
+the new client.
 Hardware acceleration, clipboard and broader X11 input behavior require
 separate checks.

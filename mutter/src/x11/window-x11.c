@@ -3989,7 +3989,7 @@ meta_window_x11_new (MetaDisplay       *display,
   if (existing_wm_state == IconicState)
     {
       /* WM_STATE said minimized */
-      window->minimized = TRUE;
+      meta_window_set_minimized_state (window, TRUE);
       meta_topic (META_DEBUG_X11,
                   "Window %s had preexisting WM_STATE = IconicState, minimizing",
                   window->desc);
