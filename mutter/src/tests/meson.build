@@ -1366,6 +1366,8 @@ stacking_tests = [
   'click-to-focus-and-raise',
   'workspace-only-on-primary-focus',
   'overview-focus',
+  'focus-follows-mouse',
+  'focus-restore',
   'suspend-state-timeout',
   'cloned-windows',
   'sloppy-focus',

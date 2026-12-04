@@ -101,6 +101,7 @@ jobs:
           git archive "$MUTTER_REFERENCE" | tar -x -C build/reference
           # Run the same GTK and virtual-output fixtures against both compositors.
           for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest meson.build \
+            stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
             gr8/mixed-scale-resize/interactive-resize.metatest gr8/mixed-scale-resize/monitors.xml; do
             mkdir -p "build/reference/src/tests/$(dirname "$fixture")"
             cp "mutter/src/tests/$fixture" "build/reference/src/tests/$fixture"
@@ -192,6 +193,20 @@ jobs:
               wayland-xdg-shell wayland-x11-interop xwayland || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase geometry-map-after-headless map-after-headless || status=1
+            meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              --logbase focus-scenarios \
+              pointer-constraints client-resize-focus-change map-on-hotplug \
+              focus-follows-mouse focus-restore click-to-focus-and-raise \
+              sloppy-focus sloppy-focus-auto-raise sloppy-focus-switch-with-keyboard overview-focus \
+              focus-default-window-globally-active-input focus-default-window-desktop-last-wayland \
+              focus-default-window-desktop-last-x11 closed-transient closed-transient-no-default-focus \
+              closed-transient-no-input-no-take-focus-parent closed-transient-no-input-no-take-focus-parents \
+              closed-transient-no-input-parent closed-transient-no-input-parent-delayed-focus-default-cancelled \
+              closed-transient-no-input-parents closed-transient-no-input-parents-queued-default-focus-destroyed \
+              closed-transient-only-take-focus-parents minimized modals popup-focus sticky sticky-modals \
+              sticky-transients workspace-basic workspace-test || status=1
+            WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              --logbase focus-activation wayland-xdg-activation || status=1
           done
           exit "$status"
       - name: Preserve failing native test diagnostics
@@ -199,4 +214,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutter-native-test-results-${{ github.run_attempt }}
-          path: build/*/meson-logs/geometry-*.junit.xml
+          path: |
+            build/*/meson-logs/geometry-*.junit.xml
+            build/*/meson-logs/focus-*.junit.xml

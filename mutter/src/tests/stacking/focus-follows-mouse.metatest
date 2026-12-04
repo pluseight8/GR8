@@ -1,0 +1,40 @@
+resize_monitor default 800 600
+set_pref focus-mode mouse
+set_pref focus-change-on-pointer-rest false
+move_cursor_to 500 350
+
+new_client w wayland
+create w/1 csd
+set_default_size w/1 200 200
+show w/1
+create w/2 csd
+set_default_size w/2 200 200
+show w/2
+wait_reconfigure w/1 w/2
+
+move w/1 0 0
+move w/2 200 0
+wait
+
+move_cursor_to 75 75
+assert_focused w/1
+assert_keyboard_focus w/1
+assert_stacking w/1 w/2
+
+move_cursor_to 500 350
+assert_focused none
+assert_keyboard_focus none
+focus_default_window
+assert_focused none
+
+move_cursor_to 275 75
+assert_focused w/2
+assert_keyboard_focus w/2
+assert_stacking w/1 w/2
+
+set_pref focus-mode sloppy
+move_cursor_to 500 350
+assert_focused w/2
+assert_keyboard_focus w/2
+focus_default_window
+assert_focused w/2

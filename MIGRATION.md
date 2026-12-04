@@ -31,7 +31,7 @@ ownership or new non-Rust implementation code.
 | Window constraints | Rust prepares geometry, chooses constraint monitors, handles initial placement and anchored popup lifecycles, and computes constraint applicability and onscreen requirements | Port the remaining providers for live workspace regions, size hints and protocol effects as their object owners move |
 | Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
-| Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
+| Focus | The default most-recently-used selection runs in Rust. CI compares the reference and GR8 in 30 focus scenarios and one six-case Wayland activation suite | Cover pointer selection, timestamp rules, transient focus and X11 activation |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |

@@ -259,6 +259,23 @@ resize, removes the second output and completes the same grab on the
 remaining output. CI supplies the same fixture and registration to both
 compositor builds.
 
+## Focus in the native comparative CI
+
+The native job runs the same 30 focus scenarios against the pinned Mutter
+51.1 tree and GR8. They cover click, mouse and sloppy focus, keyboard
+focus, autoraise, MRU, modal and sticky windows, workspace changes,
+minimization, closing windows, zero outputs and X11 WM_TAKE_FOCUS.
+The six Wayland activation cases cover mapping order, missing
+serials and button/key press and release serials. The mouse and
+restore fixtures assert both compositor focus and Wayland seat focus.
+
+Two other inherited scenarios failed intermittently in the baseline on
+both builds. Separate samples reproduced the X11 frame-counter warning
+in `unminimize` (2/5 original, 1/5 GR8) and the immediate focus
+assertion in `sloppy-focus-pointer-rest` (2/5 on each). They are
+outside the required job. The comparison preserves JUnit output for
+failed required scenarios and gathers results from both builds.
+
 ## Mutter stacking tests with zero active outputs
 
 The upstream stacking runner uses a test backend that can remove and restore

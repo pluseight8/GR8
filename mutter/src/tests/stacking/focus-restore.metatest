@@ -1,0 +1,75 @@
+set_pref focus-mode click
+
+new_client w wayland
+create w/1 csd
+show w/1
+create w/2 csd
+show w/2
+wait
+assert_focused w/2
+assert_keyboard_focus w/2
+
+minimize w/2
+wait
+assert_focused w/1
+assert_keyboard_focus w/1
+assert_stacking_showing w/1
+
+local_activate w/2
+wait
+assert_focused w/2
+assert_keyboard_focus w/2
+assert_stacking_showing w/1 w/2
+
+destroy w/2
+wait
+assert_focused w/1
+assert_keyboard_focus w/1
+destroy w/1
+wait
+assert_focused none
+assert_keyboard_focus none
+
+new_client x x11
+create x/1 csd
+show x/1
+create x/2 csd
+show x/2
+wait_reconfigure x/1 x/2
+assert_focused x/2
+
+minimize x/2
+wait_reconfigure x/1 x/2
+assert_focused x/1
+assert_stacking_showing x/1
+
+local_activate x/2
+wait_reconfigure x/1 x/2
+assert_focused x/2
+assert_stacking_showing x/1 x/2
+
+destroy x/2
+wait
+assert_focused x/1
+destroy x/1
+wait
+assert_focused none
+
+remove_monitor default
+wait
+
+create w/3 csd
+set_default_size w/3 200 200
+show w/3 async
+wait_reconfigure w/3
+focus_default_window
+assert_focused none
+assert_keyboard_focus none
+assert_stacking_showing
+
+add_monitor default 800 600
+wait
+wait_reconfigure w/3
+assert_focused w/3
+assert_keyboard_focus w/3
+assert_stacking_showing w/3
