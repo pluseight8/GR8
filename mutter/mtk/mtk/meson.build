@@ -21,7 +21,6 @@ mtk_sources = [
   'mtk-dispose-bin.c',
   'mtk-file-utils.c',
   'mtk-idle.c',
-  'mtk-monitor-transform.c',
   'mtk-rectangle.c',
   'mtk-region.c',
   'mtk-time-utils.c',
@@ -36,12 +35,39 @@ if have_xwayland
   ]
 endif
 
-mtk_private_headers = [
-]
+mtk_private_headers = []
 
+# Guard the stack allocation and enum conversions at the Rust/Graphene ABI.
+abi_prefix = '#include <stddef.h>\n#define MTK_COMPILATION 1\n#include "mtk/mtk-monitor-transform.h"'
+abi_checks = [
+  'sizeof(MtkMonitorTransform) == 4',
+  'sizeof(graphene_euler_order_t) == 4',
+  'GRAPHENE_EULER_ORDER_SYXZ == 12',
+  'sizeof(graphene_euler_t) <= 32',
+  '_Alignof(graphene_euler_t) <= 16',
+  'sizeof(graphene_point3d_t) == 12',
+  '_Alignof(graphene_point3d_t) == 4',
+  'offsetof(graphene_point3d_t, x) == 0',
+  'offsetof(graphene_point3d_t, y) == 4',
+  'offsetof(graphene_point3d_t, z) == 8',
+]
+if cc.compute_int(' && '.join(abi_checks), prefix: abi_prefix,
+                  dependencies: [graphene_dep, gobject_dep], include_directories: mtk_includepath) != 1
+  error('Unsupported monitor transform ABI')
+endif
+
+rustc = find_program('rustc', version: '>=1.85')
+mtk_transform = custom_target('gr8-monitor-transform',
+  input: 'transform.rs',
+  output: 'gr8-monitor-transform.o',
+  command: [rustc, '--edition=2024', '--crate-type=lib', '--emit=obj',
+            '-Copt-level=2', '-Crelocation-model=pic', '-Cpanic=abort',
+            '@INPUT@', '-o', '@OUTPUT@'],
+)
 
 libmutter_mtk_name = 'mutter-mtk-' + libmutter_api_version
 libmutter_mtk = library(libmutter_mtk_name,
+  objects: mtk_transform,
   sources: [
     mtk_sources,
     mtk_headers,

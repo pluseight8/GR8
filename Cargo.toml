@@ -1,0 +1,4 @@
+[workspace]
+members = ["mutter/mtk/mtk"]
+exclude = ["settings"]
+resolver = "3"
