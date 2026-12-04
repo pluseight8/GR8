@@ -1334,6 +1334,19 @@ meta_display_update_focus_window (MetaDisplay *display,
   g_object_notify_by_pspec (G_OBJECT (display), obj_props[PROP_FOCUS_WINDOW]);
 }
 
+enum
+{
+  GR8_FOCUS_TIMESTAMP_ACCEPT,
+  GR8_FOCUS_TIMESTAMP_ROUNDTRIP,
+  GR8_FOCUS_TIMESTAMP_CLAMP_TO_FOCUS,
+  GR8_FOCUS_TIMESTAMP_REJECT,
+};
+
+__attribute__ ((visibility ("hidden")))
+guint gr8_focus_timestamp_policy (guint32 timestamp,
+                                  guint32 last_focus_time,
+                                  guint32 last_user_time);
+
 static gboolean
 meta_display_timestamp_too_old (MetaDisplay *display,
                                 guint32     *timestamp)
@@ -1344,23 +1357,23 @@ meta_display_timestamp_too_old (MetaDisplay *display,
    * timestamp_too_old_or_in_future).
    */
 
-  if (*timestamp == META_CURRENT_TIME)
+  switch (gr8_focus_timestamp_policy (*timestamp,
+                                      display->last_focus_time,
+                                      display->last_user_time))
     {
+    case GR8_FOCUS_TIMESTAMP_ACCEPT:
+      return FALSE;
+    case GR8_FOCUS_TIMESTAMP_ROUNDTRIP:
       *timestamp = meta_display_get_current_time_roundtrip (display);
       return FALSE;
+    case GR8_FOCUS_TIMESTAMP_CLAMP_TO_FOCUS:
+      *timestamp = display->last_focus_time;
+      return FALSE;
+    case GR8_FOCUS_TIMESTAMP_REJECT:
+      return TRUE;
+    default:
+      g_assert_not_reached ();
     }
-  else if (XSERVER_TIME_IS_BEFORE (*timestamp, display->last_focus_time))
-    {
-      if (XSERVER_TIME_IS_BEFORE (*timestamp, display->last_user_time))
-        return TRUE;
-      else
-        {
-          *timestamp = display->last_focus_time;
-          return FALSE;
-        }
-    }
-
-  return FALSE;
 }
 
 void

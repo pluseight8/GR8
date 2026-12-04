@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Compare pinned Mutter focus timestamp decisions and activation effects with GR8.
+
+use std::ffi::{CStr, CString, c_int, c_uint, c_void};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+const REFERENCE: &str = "9134e3a5869ce232bf95b77519005865747ba603";
+const TIMES: [u32; 14] = [
+    0,
+    1,
+    2,
+    20,
+    99,
+    100,
+    0x7fff_fffe,
+    0x7fff_ffff,
+    0x8000_0000,
+    0x8000_0001,
+    0x8000_0002,
+    0xffff_fffd,
+    0xffff_fffe,
+    u32::MAX,
+];
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Activation {
+    timestamp: u32,
+    last_user_time: u32,
+    source: c_uint,
+    flags: c_uint,
+    requested_workspace: c_uint,
+    window_workspace: c_uint,
+}
+
+#[repr(C)]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Trace {
+    length: c_uint,
+    events: [[c_uint; 3]; 16],
+}
+
+const FIXTURE: &str = r#"
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef uint32_t guint32;
+typedef uint64_t guint64;
+typedef unsigned int guint;
+typedef int gboolean;
+#define TRUE 1
+#define FALSE 0
+#define META_CURRENT_TIME 0
+#define META_CLIENT_TYPE_PAGER 2
+#define g_assert_not_reached() __builtin_unreachable ()
+typedef guint MetaClientType;
+
+typedef struct { guint id; } MetaWorkspace;
+typedef struct { MetaWorkspace *active_workspace; } MetaWorkspaceManager;
+typedef struct {
+  guint32 last_focus_time, last_user_time;
+  MetaWorkspaceManager *workspace_manager;
+} MetaDisplay;
+typedef struct {
+  MetaDisplay *display;
+  MetaWorkspace *workspace;
+  void *transient_for;
+  const char *desc;
+  gboolean unmanaging, on_all_workspaces;
+} MetaWindow;
+
+typedef struct {
+  guint32 timestamp, last_user_time;
+  guint source, flags, requested_workspace, window_workspace;
+} Activation;
+typedef struct { guint length, events[16][3]; } Trace;
+static Trace *trace;
+static guint flags;
+static MetaWorkspace workspaces[] = {{0}, {1}, {2}, {3}};
+
+enum {
+  UNMANAGING = 1 << 0,
+  TRANSIENT = 1 << 1,
+  STICKY = 1 << 2,
+  RAISE_ON_CLICK = 1 << 3,
+  SWITCH_ACTIVE_ON_USER_TIME = 1 << 4,
+  MOVE_ON_UNMINIMIZE = 1 << 5,
+  MOVE_ON_RAISE = 1 << 6,
+};
+enum {
+  WARNING = 1, ACTIVATION_REQUEST, STALE_REQUEST, FOCUSING,
+  ROUNDTRIP, USER_TIME, LEAVE_DESKTOP, ATTENTION, MOVE, UNMINIMIZE,
+  RAISE, FOCUS, ACTIVATE_WORKSPACE, STICKY_MOUSE_FOCUS, CHECK_ALIVE,
+};
+
+static void emit (guint event, guint first, guint second) {
+  guint i = trace->length++;
+  assert (i < 16);
+  trace->events[i][0] = event;
+  trace->events[i][1] = first;
+  trace->events[i][2] = second;
+}
+
+#define g_warning(...) emit (WARNING, 0, 0)
+#define meta_topic(topic, format, ...) \
+  emit ((format)[0] == '_' ? ACTIVATION_REQUEST : \
+        (format)[0] == 'l' ? STALE_REQUEST : FOCUSING, 0, 0)
+
+static guint32 meta_display_get_current_time_roundtrip (MetaDisplay *display) {
+  (void) display;
+  emit (ROUNDTRIP, 123, 0);
+  return 123;
+}
+static void meta_window_set_user_time (MetaWindow *window, guint32 timestamp) {
+  emit (USER_TIME, timestamp, 0);
+  if (flags & SWITCH_ACTIVE_ON_USER_TIME)
+    window->display->workspace_manager->active_workspace = &workspaces[2];
+}
+static void maybe_leave_show_desktop_mode (MetaWindow *window) {
+  (void) window;
+  emit (LEAVE_DESKTOP, 0, 0);
+}
+static void meta_window_set_demands_attention (MetaWindow *window) {
+  (void) window;
+  emit (ATTENTION, 0, 0);
+}
+static gboolean meta_window_located_on_workspace (MetaWindow *window, MetaWorkspace *workspace) {
+  return window->on_all_workspaces || window->workspace == workspace;
+}
+static void meta_window_change_workspace (MetaWindow *window, MetaWorkspace *workspace) {
+  emit (MOVE, workspace->id, 0);
+  window->workspace = workspace;
+}
+static void unminimize_window_and_all_transient_parents (MetaWindow *window) {
+  emit (UNMINIMIZE, 0, 0);
+  if (flags & MOVE_ON_UNMINIMIZE)
+    window->workspace = &workspaces[3];
+}
+static gboolean meta_prefs_get_raise_on_click (void) {
+  return (flags & RAISE_ON_CLICK) != 0;
+}
+static void meta_window_raise (MetaWindow *window) {
+  emit (RAISE, 0, 0);
+  if (flags & MOVE_ON_RAISE)
+    window->workspace = &workspaces[3];
+}
+static void meta_window_focus (MetaWindow *window, guint32 timestamp) {
+  emit (FOCUS, window->workspace->id, timestamp);
+}
+static void meta_workspace_activate_with_focus (MetaWorkspace *workspace,
+                                                 MetaWindow *window, guint32 timestamp) {
+  (void) window;
+  emit (ACTIVATE_WORKSPACE, workspace->id, timestamp);
+}
+static void meta_display_maybe_update_sticky_mouse_focus (MetaDisplay *display) {
+  (void) display;
+  emit (STICKY_MOUSE_FOCUS, 0, 0);
+}
+static void meta_window_check_alive (MetaWindow *window, guint32 timestamp) {
+  (void) window;
+  emit (CHECK_ALIVE, timestamp, 0);
+}
+"#;
+
+const ARCHIVED_COMPARATOR: &str = r#"
+gboolean reference_before_32 (guint32 first, guint32 second) {
+  return XSERVER_TIME_IS_BEFORE (first, second);
+}
+gboolean reference_before_64 (guint64 first, guint64 second) {
+  return XSERVER_TIME_IS_BEFORE (first, second);
+}
+"#;
+
+const DRIVERS: &str = r#"
+gboolean port_before (guint64 first, guint64 second) {
+  return XSERVER_TIME_IS_BEFORE (first, second);
+}
+
+void focus_timestamp (gboolean original, guint32 timestamp,
+                      guint32 last_focus, guint32 last_user, Trace *result) {
+  MetaDisplay display = {last_focus, last_user, NULL};
+  trace = result;
+  gboolean rejected = original ? reference_timestamp_too_old (&display, &timestamp)
+                               : port_timestamp_too_old (&display, &timestamp);
+  emit (0, timestamp, rejected);
+}
+
+void activate (gboolean original, const Activation *input, Trace *result) {
+  MetaWorkspaceManager workspace_manager = {&workspaces[1]};
+  MetaDisplay display = {0, input->last_user_time, &workspace_manager};
+  MetaWindow window = {
+    .display = &display,
+    .workspace = &workspaces[input->window_workspace],
+    .transient_for = (input->flags & TRANSIENT) ? &display : NULL,
+    .desc = "window",
+    .unmanaging = (input->flags & UNMANAGING) != 0,
+    .on_all_workspaces = (input->flags & STICKY) != 0,
+  };
+  trace = result;
+  flags = input->flags;
+  MetaWorkspace *requested = input->requested_workspace ? &workspaces[input->requested_workspace]
+                                                        : NULL;
+  if (original)
+    reference_activate (&window, input->timestamp, input->source, requested);
+  else
+    port_activate (&window, input->timestamp, input->source, requested);
+}
+"#;
+
+fn archived(path: &str) -> String {
+    let output = Command::new("git")
+        .args(["show", &format!("{REFERENCE}:src/core/{path}")])
+        .output()
+        .expect("run git show");
+    assert!(output.status.success(), "missing pinned Mutter {path}");
+    String::from_utf8(output.stdout).expect("UTF-8 upstream source")
+}
+
+fn from_marker<'a>(source: &'a str, marker: &str) -> &'a str {
+    &source[source
+        .find(marker)
+        .unwrap_or_else(|| panic!("missing {marker}"))..]
+}
+
+fn definition<'a>(source: &'a str, marker: &str, name: &str) -> &'a str {
+    let start = from_marker(source, marker);
+    let function = from_marker(start, name);
+    let end = function.find("\n}\n").expect("end of C definition") + 2;
+    &start[..start.len() - function.len() + end]
+}
+
+fn build_adapter() -> CString {
+    const TIMESTAMP: &str = "static gboolean\nmeta_display_timestamp_too_old (";
+    const ACTIVATE: &str = "\nvoid\nmeta_window_activate_full (";
+    let original_header = archived("display-private.h");
+    let original_display = archived("display.c");
+    let original_window = archived("window.c");
+    let port_header = fs::read_to_string("mutter/src/core/display-private.h").unwrap();
+    let port_display = fs::read_to_string("mutter/src/core/display.c").unwrap();
+    let port_window = fs::read_to_string("mutter/src/core/window.c").unwrap();
+    let comparer = |source: &str, marker: &str| {
+        from_marker(source, marker)
+            .split_once("\nMetaDisplay * meta_display_new")
+            .expect("end of comparator declarations")
+            .0
+            .to_owned()
+    };
+    let source = format!(
+        "{FIXTURE}\n{}\n{ARCHIVED_COMPARATOR}\n\
+         #define meta_display_timestamp_too_old reference_timestamp_too_old\n{}\n\
+         #define meta_window_activate_full reference_activate\n{}\n\
+         #undef meta_display_timestamp_too_old\n#undef meta_window_activate_full\n\
+         #undef XSERVER_TIME_IS_BEFORE\n#undef XSERVER_TIME_IS_BEFORE_ASSUMING_REAL_TIMESTAMPS\n{}\n\
+         #define meta_display_timestamp_too_old port_timestamp_too_old\n{}\n\
+         #define meta_window_activate_full port_activate\n{}\n{DRIVERS}",
+        comparer(
+            &original_header,
+            "#define XSERVER_TIME_IS_BEFORE_ASSUMING_REAL_TIMESTAMPS"
+        ),
+        definition(&original_display, TIMESTAMP, TIMESTAMP),
+        definition(&original_window, ACTIVATE, ACTIVATE),
+        comparer(
+            &port_header,
+            "__attribute__ ((visibility (\"hidden\")))\ngboolean gr8_xserver_time_is_before"
+        ),
+        definition(
+            &port_display,
+            "enum\n{\n  GR8_FOCUS_TIMESTAMP_ACCEPT,",
+            TIMESTAMP
+        ),
+        definition(
+            &port_window,
+            "enum\n{\n  GR8_ACTIVATION_TIMESTAMP_ALLOW_SWITCH,",
+            ACTIVATE
+        ),
+    );
+
+    let directory = Path::new("build/focus-activation-parity");
+    fs::create_dir_all(directory).expect("prepare ignored build directory");
+    let code = directory.join("comparison.c");
+    let library = directory.join("comparison.so");
+    fs::write(&code, source).expect("write native comparison adapter");
+    let gobject = Command::new("pkg-config")
+        .args(["--libs", "gobject-2.0"])
+        .output()
+        .expect("run pkg-config");
+    assert!(gobject.status.success(), "find GObject development files");
+    let gobject_link_flags = String::from_utf8(gobject.stdout).expect("pkg-config flags");
+    let status = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args([
+            "-std=c17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-O2",
+            "-shared",
+            "-fPIC",
+            "-Wl,-z,defs",
+        ])
+        .arg(&code)
+        .arg("build/mutter/src/gr8-placement.o")
+        .args(gobject_link_flags.split_whitespace())
+        .args(["-lm", "-o"])
+        .arg(&library)
+        .status()
+        .expect("run native compiler");
+    assert!(
+        status.success(),
+        "build activation reference and port adapter"
+    );
+    CString::new(library.as_os_str().as_encoded_bytes()).expect("library path")
+}
+
+unsafe extern "C" {
+    fn dlopen(name: *const std::ffi::c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const std::ffi::c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+fn main() {
+    let path = build_adapter();
+    // SAFETY: The native fixture exists at this C path. The handle is used
+    // synchronously and stays open until after the last function call.
+    let library = unsafe { dlopen(path.as_ptr(), 2) };
+    assert!(!library.is_null(), "open activation comparison library");
+    let symbol = |name: &CStr| {
+        // SAFETY: The library owns these exported fixture functions.
+        let address = unsafe { dlsym(library, name.as_ptr()) };
+        assert!(!address.is_null(), "missing {name:?}");
+        address
+    };
+    type Before32 = unsafe extern "C" fn(u32, u32) -> c_int;
+    type Before64 = unsafe extern "C" fn(u64, u64) -> c_int;
+    type FocusTimestamp = unsafe extern "C" fn(c_int, u32, u32, u32, *mut Trace);
+    type Activate = unsafe extern "C" fn(c_int, *const Activation, *mut Trace);
+    // SAFETY: These types match the fixture signatures. Every call passes live
+    // plain data and fresh result storage; the fixture is single-threaded.
+    let (reference_before_32, reference_before_64, port_before, focus_timestamp, activate) = unsafe {
+        (
+            std::mem::transmute::<*mut c_void, Before32>(symbol(c"reference_before_32")),
+            std::mem::transmute::<*mut c_void, Before64>(symbol(c"reference_before_64")),
+            std::mem::transmute::<*mut c_void, Before64>(symbol(c"port_before")),
+            std::mem::transmute::<*mut c_void, FocusTimestamp>(symbol(c"focus_timestamp")),
+            std::mem::transmute::<*mut c_void, Activate>(symbol(c"activate")),
+        )
+    };
+    let compare_time = |first: u32, second: u32| {
+        // SAFETY: Both functions take integer values only.
+        unsafe {
+            assert_eq!(
+                port_before(first.into(), second.into()),
+                reference_before_32(first, second),
+                "X time {first:#010x}, {second:#010x}"
+            );
+        }
+    };
+    let compare_focus = |timestamp: u32, last_focus: u32, last_user: u32| {
+        let mut reference = Trace::default();
+        let mut port = Trace::default();
+        // SAFETY: Each call writes only inside its scoped result.
+        unsafe {
+            focus_timestamp(1, timestamp, last_focus, last_user, &mut reference);
+            focus_timestamp(0, timestamp, last_focus, last_user, &mut port);
+        }
+        assert_eq!(
+            port, reference,
+            "focus time {timestamp:#010x}, {last_focus:#010x}, {last_user:#010x}"
+        );
+    };
+    for first in TIMES {
+        for second in TIMES {
+            compare_time(first, second);
+            for last_user in TIMES {
+                compare_focus(first, second, last_user);
+            }
+        }
+    }
+    let widened = [
+        0,
+        1,
+        0x7fff_ffff,
+        u64::from(u32::MAX),
+        1 << 32,
+        50u64.wrapping_sub(100),
+    ];
+    for first in widened {
+        for second in widened {
+            // SAFETY: Both functions take integer values only.
+            unsafe {
+                assert_eq!(
+                    port_before(first, second),
+                    reference_before_64(first, second)
+                );
+            }
+        }
+    }
+    let mut seed = 0xa82f_a249u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    for _ in 0..16_384 {
+        let first = next();
+        let second = next();
+        compare_time(first, second);
+        compare_focus(first, second, next());
+    }
+
+    let mut activation_cases = 0;
+    for (timestamp, last_user_time) in [
+        (0, 99),
+        (1, 2),
+        (20, 20),
+        (20, 19),
+        (1, 0x8000_0000),
+        (u32::MAX, 1),
+    ] {
+        for source in 0..=2 {
+            for flags in 0..128 {
+                for requested_workspace in 0..=2 {
+                    for window_workspace in 1..=2 {
+                        let input = Activation {
+                            timestamp,
+                            last_user_time,
+                            source,
+                            flags,
+                            requested_workspace,
+                            window_workspace,
+                        };
+                        let mut reference = Trace::default();
+                        let mut port = Trace::default();
+                        // SAFETY: Both input and result stay live through the synchronous call.
+                        unsafe {
+                            activate(1, &input, &mut reference);
+                            activate(0, &input, &mut port);
+                        }
+                        assert_eq!(port, reference, "activation {input:?}");
+                        activation_cases += 1;
+                    }
+                }
+            }
+        }
+    }
+    // SAFETY: No subsequent call uses the handle or any of its functions.
+    assert_eq!(unsafe { dlclose(library) }, 0);
+    println!(
+        "Focus parity: {} X timestamp pairs, {} display focus timestamps, {activation_cases} ordered activation traces",
+        TIMES.len().pow(2) + widened.len().pow(2) + 16_384,
+        TIMES.len().pow(3) + 16_384
+    );
+}

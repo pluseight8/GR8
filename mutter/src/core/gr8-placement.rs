@@ -4,6 +4,8 @@
 #[path = "constraint-geometry.rs"]
 mod constraint_geometry;
 mod constraints;
+#[path = "focus-activation.rs"]
+mod focus_activation;
 #[path = "focus-selection.rs"]
 mod focus_selection;
 #[path = "frame-conversion.rs"]

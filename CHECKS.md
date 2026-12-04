@@ -276,6 +276,15 @@ assertion in `sloppy-focus-pointer-rest` (2/5 on each). They are
 outside the required job. The comparison preserves JUnit output for
 failed required scenarios and gathers results from both builds.
 
+The focus activation probe compares the Rust policy to C extracted from
+51.1. It checks 16,616 X server time pairs, 19,128 display timestamps and
+13,824 ordered activation traces. Generated values include zero, equality,
+each side of the wrap and half range, and widened X11 time inputs. The
+activation policy also checks the conditions for moving a transient,
+switching workspaces, raising the window and requesting attention.
+Wayland token lifetime and serial validation and X11 protocol effects
+remain in their backend implementations.
+
 ## Mutter stacking tests with zero active outputs
 
 The upstream stacking runner uses a test backend that can remove and restore

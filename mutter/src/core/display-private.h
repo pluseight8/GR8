@@ -159,20 +159,17 @@ struct _MetaDisplayClass
   GObjectClass parent_class;
 };
 
-#define XSERVER_TIME_IS_BEFORE_ASSUMING_REAL_TIMESTAMPS(time1, time2) \
-  ( (( (time1) < (time2) ) && ( (time2) - (time1) < ((guint32)-1)/2 )) ||     \
-    (( (time1) > (time2) ) && ( (time1) - (time2) > ((guint32)-1)/2 ))        \
-  )
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_xserver_time_is_before (guint64 time1,
+                                     guint64 time2);
+
 /**
  * XSERVER_TIME_IS_BEFORE:
  *
  * See the docs for meta_display_xserver_time_is_before().
  */
-#define XSERVER_TIME_IS_BEFORE(time1, time2)                          \
-  ( (time1) == 0 ||                                                     \
-    (XSERVER_TIME_IS_BEFORE_ASSUMING_REAL_TIMESTAMPS(time1, time2) && \
-     (time2) != 0)                                                      \
-  )
+#define XSERVER_TIME_IS_BEFORE(time1, time2) \
+  gr8_xserver_time_is_before ((time1), (time2))
 
 MetaDisplay * meta_display_new (MetaContext  *context,
                                 GVariant     *plugin_options,

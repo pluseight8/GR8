@@ -10,6 +10,10 @@ mod transform;
 mod constraint_geometry;
 
 #[cfg(test)]
+#[path = "../../src/core/focus-activation.rs"]
+mod focus_activation;
+
+#[cfg(test)]
 #[path = "../../src/core/focus-selection.rs"]
 mod focus_selection;
 

@@ -3897,6 +3897,34 @@ unminimize_window_and_all_transient_parents (MetaWindow *window)
   meta_window_foreach_ancestor (window, unminimize_func, NULL);
 }
 
+enum
+{
+  GR8_ACTIVATION_TIMESTAMP_ALLOW_SWITCH,
+  GR8_ACTIVATION_TIMESTAMP_ROUNDTRIP,
+  GR8_ACTIVATION_TIMESTAMP_DEMAND_ATTENTION,
+};
+
+enum
+{
+  GR8_ACTIVATION_WORKSPACE_KEEP,
+  GR8_ACTIVATION_WORKSPACE_MOVE_TRANSIENT,
+  GR8_ACTIVATION_WORKSPACE_DEMAND_ATTENTION,
+};
+
+__attribute__ ((visibility ("hidden")))
+guint gr8_activation_timestamp_policy (guint32 timestamp,
+                                       guint32 last_user_time);
+
+__attribute__ ((visibility ("hidden")))
+guint gr8_activation_workspace_policy (gboolean allow_workspace_switch,
+                                       gboolean is_transient,
+                                       gboolean on_all_workspaces,
+                                       gboolean on_requested_workspace);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_activation_should_raise (gboolean raise_on_click,
+                                      gboolean source_is_pager);
+
 void
 meta_window_activate_full (MetaWindow     *window,
                            guint32         timestamp,
@@ -3917,20 +3945,26 @@ meta_window_activate_full (MetaWindow     *window,
               "by client type %u.",
               window->desc, timestamp, source_indication);
 
-  allow_workspace_switch = (timestamp != 0);
-  if (timestamp != 0 &&
-      XSERVER_TIME_IS_BEFORE (timestamp, window->display->last_user_time))
+  switch (gr8_activation_timestamp_policy (timestamp,
+                                           window->display->last_user_time))
     {
+    case GR8_ACTIVATION_TIMESTAMP_ALLOW_SWITCH:
+      allow_workspace_switch = TRUE;
+      break;
+    case GR8_ACTIVATION_TIMESTAMP_ROUNDTRIP:
+      allow_workspace_switch = FALSE;
+      timestamp = meta_display_get_current_time_roundtrip (window->display);
+      break;
+    case GR8_ACTIVATION_TIMESTAMP_DEMAND_ATTENTION:
       meta_topic (META_DEBUG_FOCUS,
                   "last_user_time (%u) is more recent; ignoring "
                   " _NET_ACTIVE_WINDOW message.",
                   window->display->last_user_time);
       meta_window_set_demands_attention (window);
       return;
+    default:
+      g_assert_not_reached ();
     }
-
-  if (timestamp == 0)
-    timestamp = meta_display_get_current_time_roundtrip (window->display);
 
   meta_window_set_user_time (window, timestamp);
 
@@ -3941,28 +3975,27 @@ meta_window_activate_full (MetaWindow     *window,
   if (workspace == NULL)
     workspace = workspace_manager->active_workspace;
 
-  /* For non-transient windows, we just set up a pulsing indicator,
-     rather than move windows or workspaces.
-     See http://bugzilla.gnome.org/show_bug.cgi?id=482354 */
-  if (window->transient_for == NULL &&
-      !allow_workspace_switch &&
-      !meta_window_located_on_workspace (window, workspace))
+  switch (gr8_activation_workspace_policy (allow_workspace_switch,
+                                           window->transient_for != NULL,
+                                           window->on_all_workspaces,
+                                           meta_window_located_on_workspace (window, workspace)))
     {
-      meta_window_set_demands_attention (window);
-      /* We've marked it as demanding, don't need to do anything else. */
-      return;
-    }
-  else if (window->transient_for != NULL && !window->on_all_workspaces)
-    {
-      /* Move transients to current workspace - preference dialogs should appear over
-         the source window.  */
+    case GR8_ACTIVATION_WORKSPACE_KEEP:
+      break;
+    case GR8_ACTIVATION_WORKSPACE_MOVE_TRANSIENT:
       meta_window_change_workspace (window, workspace);
+      break;
+    case GR8_ACTIVATION_WORKSPACE_DEMAND_ATTENTION:
+      meta_window_set_demands_attention (window);
+      return;
+    default:
+      g_assert_not_reached ();
     }
 
   unminimize_window_and_all_transient_parents (window);
 
-  if (meta_prefs_get_raise_on_click () ||
-      source_indication == META_CLIENT_TYPE_PAGER)
+  if (gr8_activation_should_raise (meta_prefs_get_raise_on_click (),
+                                   source_indication == META_CLIENT_TYPE_PAGER))
     meta_window_raise (window);
 
   meta_topic (META_DEBUG_FOCUS,
