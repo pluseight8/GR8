@@ -23,7 +23,7 @@ jobs:
           git merge-base --is-ancestor "$MUTTER_REFERENCE" HEAD
           git merge-base --is-ancestor "$shell" HEAD
           git diff --exit-code "$shell^{tree}" HEAD:gnome-shell
-          # Only these inherited files contain transitional C changes.
+          # Only these inherited files contain transitional C or test fixture changes.
           git diff --name-only --diff-filter=ACMRT "$MUTTER_REFERENCE^{tree}" HEAD:mutter \
             -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala' \
             | diff -u <(printf '%s\n' mtk/mtk/mtk-rectangle.c src/backends/meta-monitor-manager.c \
@@ -31,6 +31,7 @@ jobs:
                 src/core/boxes-private.h src/core/boxes.c src/core/constraints.c src/core/constraints.h src/core/display.c \
                 src/core/meta-window-config.c src/core/place.c \
                 src/core/window-private.h src/core/window.c src/core/workspace.c \
+                src/tests/test-client.c src/tests/test-runner.c \
                 src/wayland/meta-wayland-xdg-shell.c src/wayland/meta-window-wayland.c src/x11/window-x11.c) -
           test ! -e mutter/mtk/mtk/mtk-monitor-transform.c
           test -z "$(git ls-files -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala' ':!mutter' ':!gnome-shell')"
@@ -94,6 +95,10 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p build/reference
           git archive "$MUTTER_REFERENCE" | tar -x -C build/reference
+          # Run the same GTK test fixture against both compositor builds.
+          for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest; do
+            cp "mutter/src/tests/$fixture" "build/reference/src/tests/$fixture"
+          done
 
           gvdb=$(sed -n 's/^revision = //p' mutter/subprojects/gvdb.wrap)
           test -n "$gvdb"
@@ -156,6 +161,7 @@ jobs:
             diff -u "build/original.$probe" "build/mutter.$probe"
           done
       - name: Compare upstream stacking and protocol tests
+        id: native-scenarios
         env:
           # The outer container isolates the decoder for the packaged GTK icons.
           GLYCIN_DISABLE_SANDBOX: i-know-the-risks
@@ -166,13 +172,25 @@ jobs:
         run: |
           unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
           install -d -m 1777 /tmp/.X11-unix
+          status=0
           for tree in original mutter; do
             meson test --no-rebuild -C "build/$tree" --print-errorlogs \
-              unmaximize-headless map-after-headless maximize-unmaximize-race \
+              --logbase geometry-scenarios \
+              unmaximize-headless maximize-unmaximize-race \
               fullscreen-after-tiled fullscreen-maximize fullscreen-unmaximize \
               move-maximized-to-monitor unmaximize-placement workspace-maximized \
               workspace-unmanaging-window workspace-only-on-primary-focus \
               monitors-changed-position interactive-move keyboard-resize partially-maximized tiling \
+              client-resize-respect-constraints external-constraint window-config \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding \
-              wayland-xdg-shell wayland-x11-interop xwayland
+              wayland-xdg-shell wayland-x11-interop xwayland || status=1
+            WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              --logbase geometry-map-after-headless map-after-headless || status=1
           done
+          exit "$status"
+      - name: Preserve failing native test diagnostics
+        if: ${{ failure() && steps.native-scenarios.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutter-native-test-results-${{ github.run_attempt }}
+          path: build/*/meson-logs/geometry-*.junit.xml

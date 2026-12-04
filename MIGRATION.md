@@ -378,6 +378,18 @@ backtrace shows the check pass passing a null rectangle to
 `mtk_rectangle_could_fit_rect`. GR8's workspace region copies and
 freshness checks already protect that pass.
 
+### Headless test determinism
+
+The original GTK fixture used a resize request before mapping. With no
+size in the first Wayland configure after an output returned, the GTK
+client could acknowledge and commit its 100 × 147 default geometry
+before applying that request. The shared fixture supplies a 200 × 200
+default before mapping. The XWayland test waits for its decorated frame
+to reach the stack tracker. The original size and stack assertions are
+preserved for both builds. The updated case passed 16 consecutive traced
+runs on each build. GitHub Actions preserves JUnit output for failed
+native test attempts, including the Wayland protocol trace.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party

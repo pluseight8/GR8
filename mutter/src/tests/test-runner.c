@@ -1485,7 +1485,8 @@ test_case_do (TestCase    *test,
       meta_wait_for_window_shown (window);
     }
   else if (strcmp (argv[0], "resize") == 0 ||
-           strcmp (argv[0], "resize_ignore_titlebar") == 0)
+           strcmp (argv[0], "resize_ignore_titlebar") == 0 ||
+           strcmp (argv[0], "set_default_size") == 0)
     {
       MetaTestClient *client;
       const char *window_id;

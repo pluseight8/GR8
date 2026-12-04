@@ -5,7 +5,8 @@ wait
 
 new_client w wayland
 create w/1 csd
-resize w/1 200 200
+# The first configure has no size, so set the initial client size before mapping.
+set_default_size w/1 200 200
 show w/1 async
 wait_reconfigure w/1
 assert_stacking_showing
@@ -53,6 +54,7 @@ show x/2 async
 # In X11 windows are mapped as showing, and for SSD we explicitly wait until
 # focused to await the decoration to complete.
 wait_focused x/2
+wait_reconfigure x/2
 assert_stacking_showing x/2
 
 add_monitor default 800 600

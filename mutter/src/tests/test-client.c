@@ -756,7 +756,8 @@ process_line (const char       *line,
       gtk_window_present (GTK_WINDOW (window));
     }
   else if (strcmp (argv[0], "resize") == 0 ||
-           strcmp (argv[0], "resize_ignore_titlebar") == 0)
+           strcmp (argv[0], "resize_ignore_titlebar") == 0 ||
+           strcmp (argv[0], "set_default_size") == 0)
     {
       int titlebar_height;
 
@@ -778,9 +779,14 @@ process_line (const char       *line,
       else
         titlebar_height = calculate_titlebar_height (GTK_WINDOW (window));
 
-      gtk_window_resize (GTK_WINDOW (window),
-                         width,
-                         height - titlebar_height);
+      if (strcmp (argv[0], "set_default_size") == 0)
+        gtk_window_set_default_size (GTK_WINDOW (window),
+                                     width,
+                                     height - titlebar_height);
+      else
+        gtk_window_resize (GTK_WINDOW (window),
+                           width,
+                           height - titlebar_height);
     }
   else if (strcmp (argv[0], "x11_geometry") == 0)
     {

@@ -109,12 +109,19 @@ private mock bus and software rendering. The GNOME Shell session checks below us
 separately staged Mutter and Shell builds. Dependency auditing and the release
 license review require separate verification.
 
-The Wayland part of `map-after-headless` can intermittently fail at
-`assert_size w/1 200 200` with a 100 × 147 window. Paired diagnostics
-reproduced this on Mutter 51.1 and GR8. Both send the initial 0 × 0
-configure and the GTK test client sometimes commits 100 × 147 on that
-configure, before the output returns. The test and its assertion remain
-enabled on both builds.
+The archived Mutter 51.1 `map-after-headless` fixture sometimes failed
+at `assert_size w/1 200 200` on both builds. After the output returned,
+the compositor sent a 0 × 0 configure. The GTK client acknowledged it
+and could commit a 100 × 147 default window before applying the resize
+request. The shared test fixture now sets the GTK default size to
+200 × 200 before mapping. The XWayland leg waits for a client/server
+event barrier after focusing its decorated window. All original
+geometry and stack assertions still run once against each build.
+
+The workflow runs this case with `WAYLAND_DEBUG=client`, runs the other
+geometry tests for both builds even if a case fails, and uploads their
+JUnit logs for the failed attempt. Those logs include client protocol
+messages alongside failed assertions.
 
 The workflow accepts manual dispatch when a GitHub push event does not
 produce a run. Verify the run's head SHA against the revision under test.
