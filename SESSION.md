@@ -4,11 +4,15 @@ This test builds GNOME Shell against the staged GR8 Mutter libraries and opens G
 
 ## Prerequisites
 
+See [GR8 Settings](settings/README.md) for the Rust, GTK and Libadwaita build requirements.
+
 Run the blocks from the repository root in the same Bash shell as an unprivileged user. The recipe was tested on x86-64 Linux with a merged `/usr`, Mesa software rendering, Bubblewrap with overlay support and unprivileged user namespaces. Use a suitably provisioned VM if the host lacks these facilities. Do not loosen host security settings.
 
 Stage the fork of Mutter with `--prefix=/usr --libdir=lib`, GObject introspection and the remote desktop feature enabled, using `meson install -C build/mutter --destdir "$PWD/build/stage"`. Always supply the staging directory. The staged tree must contain `usr/lib/mutter-51`. The [Shell manifest](https://gitlab.gnome.org/GNOME/gnome-build-meta/-/blob/ce9862c8444238838cd0bc8800140c5e9575ea6a/elements/core/gnome-shell.bst) lists the GNOME 51.1 dependencies. The recipe also uses Rust, GTK4 development files, Meson, Ninja, D-Bus, systemd-id128 and Python GObject bindings.
 
 The test can use development and runtime dependencies already present under `/usr`. On the original machine, missing Arch packages were extracted into `build/session/deps` after SHA-256 verification against the local pacman sync database. The private file `build/session/list` records names, hashes and URLs. No package installation hooks were run. The additional packages were evolution-data-server, geoclue, geocode-glib, gnome-autoar, gnome-desktop-4, gnome-desktop-common, gnome-session, gnome-settings-daemon, gweather-locations, libgdm, libgoa, libgweather-4, libical, libnma-common, libnma-gtk4, libphonenumber, libsass and sassc. This list depends on the starting image.
+
+For Libadwaita applications, provide `xdg-desktop-portal` and `xdg-desktop-portal-gnome` in the sandbox. The original test added the GNOME backend (51.0-2) using the same verified package extraction. Without this backend, GSettings reported purple while the settings editor used blue. With the backend, the appearance portal returned the RGB components of `#9141ac`, and the enabled switches and Apply button appeared purple. The application follows the user's accent.
 
 ## Prepare the sandbox
 
@@ -74,6 +78,8 @@ isolate --overlay-src "$PWD/gnome-shell" --tmp-overlay /src \
 
 The test probe uses the private Mutter 51 virtual keyboard API inside the new bus. Its assertions require the test runtime directory, memory settings and the absence of host device and user-runtime directories. The probe shares the settings workspace dependencies through an example target. Do not run it independently on a live desktop.
 
+For an additional visual test of three-finger touchscreen swipes, set `TOUCH_TEST=1` in the same Bash shell before running the block below. This requires PipeWire inside the sandbox. The default is keyboard only.
+
 ```bash
 cargo build --manifest-path settings/Cargo.toml --locked --bins --example super
 overlay=(--overlay-src "$W/fork-stage/usr")
@@ -88,16 +94,22 @@ isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
   --ro-bind "$PWD/settings/target/debug/gr8-settings" /usr/bin/gr8-settings \
   --ro-bind "$PWD/settings/target/debug/examples/super" /super \
   --ro-bind "$M/$lib" /reference.so --bind "$W/run" /output \
-  timeout 45 dbus-run-session bash -ec '
+  timeout 65 dbus-run-session bash -ec '
   export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
   glib-compile-schemas /usr/share/glib-2.0/schemas
   gsettings get org.gnome.desktop.interface accent-color | grep purple
+  if test "$2" = 1; then
+    pipewire >/output/pipewire.log 2>&1 &
+  fi
   gnome-shell --wayland --headless --no-x11 --virtual-monitor 1440x900 >/output/shell.log 2>&1 &
   pid=$!
   gdbus wait --session org.gnome.Shell --timeout 12
   sleep 3
   grep -Fm1 "/usr/$1" /proc/$pid/maps
   cmp /reference.so "/usr/$1"
+  gdbus call --session --dest org.freedesktop.portal.Desktop \
+    --object-path /org/freedesktop/portal/desktop \
+    --method org.freedesktop.portal.Settings.ReadOne org.freedesktop.appearance accent-color
   /super
   for t in 90 180 270 flipped flipped-90 flipped-180 flipped-270 normal; do
     gdctl set --logical-monitor --monitor Meta-0 --primary --transform "$t"
@@ -108,13 +120,32 @@ isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
   client=$!
   sleep 2
   grep -m1 "xdg_toplevel.*configure(" /output/client.log
+  if test "$2" = 1; then
+    /super --touch
+    out=$(mktemp -d /output/swipes.XXXXXX)
+    mapfile -t shots < <(find "$HOME" -name "Screenshot From *.png" | sort)
+    test "${#shots[@]}" -eq 6
+    for i in "${!shots[@]}"; do cp "${shots[$i]}" "$out/$((i+1)).png"; done
+    echo "Review build/session/run/${out##*/}"
+  fi
   kill "$client"
   kill "$pid"
   wait "$pid"
-' bash "$lib"
+' bash "$lib" "${TOUCH_TEST:-0}"
 ```
 
-The run succeeds if the probe sees the overview change twice, `gdctl` reports each requested transform, and the GTK client receives an XDG toplevel configuration. The order of the overview states depends on whether startup opened the overview. Slow software rendering may require longer waits. Shell and Wayland logs are in `build/session/run/`.
+Check that the appearance portal prints RGB values close to `(0.569, 0.255, 0.675)`. The automated input and display checks require the overview to change twice, `gdctl` to report each requested transform, and the GTK client to receive an XDG toplevel configuration. The order of the overview states depends on whether startup opened the overview. Slow software rendering may require longer waits. Shell and Wayland logs are in `build/session/run/`.
+
+### Review the optional swipe test
+
+Mutter maps touch positions using a stream of the private virtual monitor. The probe moves three contacts together, releases them, and invokes Shell's normal Shift+Print shortcut. It asserts the overview state. Confirm workspace changes visually in the six numbered images in the printed directory. A zero exit code alone does not establish a workspace change.
+
+| Images | View | Expected sequence |
+| --- | --- | --- |
+| 1–3 | Desktop | GR8 Settings visible, empty adjacent workspace after swiping left, original window after swiping right |
+| 4–6 | Overview | Original workspace centered, adjacent workspace centered, original workspace centered again |
+
+Check the active workspace indicator at the top left as well. The virtual input indicator and screenshot notifications may be visible. This tests the touchscreen gesture path. Physical touchpad swipes arrive as distinct libinput gesture events and require separate testing.
 
 ## Scope
 
