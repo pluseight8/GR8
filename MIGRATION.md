@@ -432,6 +432,20 @@ backtrace shows the check pass passing a null rectangle to
 `mtk_rectangle_could_fit_rect`. GR8's workspace region copies and
 freshness checks already protect that pass.
 
+Turning off the 200% output inside the same callback leaves the nested
+position on the remaining 100% output, with the 510 × 362 frame and
+buffer through the configure acknowledgment. The archived reference exits
+with a compositor fault in this removal case as well.
+
+The newer-buffer check flushes a second real client commit at 502 × 348
+logical pixels while the first geometry callback is active. The Wayland event source is
+non-recursive, so the second request is queued until the first callback
+returns. The observed frame settles at the newer size at both scales.
+The per-surface FIFO transaction rule also orders application of queued
+surface transactions. The pipeline unit test covers a newer commit that
+has already entered the Rust path, which this live GSource does not allow
+within that callback.
+
 ### Headless test determinism
 
 The original GTK fixture used a resize request before mapping. With no

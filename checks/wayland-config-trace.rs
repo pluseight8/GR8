@@ -243,6 +243,19 @@ impl Window {
         height: i32,
         configure: Option<&Configure>,
     ) -> TestResult {
+        self.submit_size(client, queue, width, height, configure)?;
+        queue.roundtrip(client)?;
+        Ok(())
+    }
+
+    fn submit_size(
+        &mut self,
+        client: &mut Client,
+        queue: &EventQueue<Client>,
+        width: i32,
+        height: i32,
+        configure: Option<&Configure>,
+    ) -> TestResult {
         let size = width * height * 4;
         let path = "/run/test/gr8-config-trace.buffer";
         let file = OpenOptions::new()
@@ -292,7 +305,6 @@ impl Window {
         }
         self.surface.commit();
         self.buffers.push(buffer);
-        queue.roundtrip(client)?;
         Ok(())
     }
 }
@@ -336,8 +348,8 @@ fn display_layout(portrait_scale: Option<&str>) -> TestResult {
 
 fn initial_integer_scale(mode: &str) -> Option<&'static str> {
     match mode {
-        "external-scale-up" => Some("1"),
-        "external-scale-down" => Some("2"),
+        "external-scale-up" | "external-scale-newer-up" => Some("1"),
+        "external-scale-down" | "external-scale-remove" | "external-scale-newer-down" => Some("2"),
         _ => None,
     }
 }
@@ -403,6 +415,36 @@ fn geometry_complete() -> TestResult<bool> {
     }
 }
 
+const FIRST_CLIENT_RESIZE: (i32, i32) = (510, 362);
+const NEXT_CLIENT_RESIZE: (i32, i32) = (502, 348);
+
+fn submit_overlapping_scale_commits(
+    window: &mut Window,
+    client: &mut Client,
+    queue: &mut EventQueue<Client>,
+    deadline: Instant,
+) -> TestResult {
+    let (width, height) = FIRST_CLIENT_RESIZE;
+    window.submit_size(client, queue, width, height, None)?;
+    queue.flush()?;
+    // A roundtrip here would wait for the callback whose progress this
+    // client is meant to test. The observer publishes a marker once the
+    // scale has changed while the first commit is still being handled.
+    while !Path::new("/run/test/gr8-scale-send-next-commit").exists() {
+        if geometry_complete()? || Instant::now() >= deadline {
+            return Err("observer did not request the second buffer commit".into());
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let (width, height) = NEXT_CLIENT_RESIZE;
+    window.submit_size(client, queue, width, height, None)?;
+    queue.flush()?;
+    println!("protocol second buffer flushed during scale callback");
+    fs::write("/run/test/gr8-scale-next-commit-flushed", [])?;
+    queue.roundtrip(client)?;
+    Ok(())
+}
+
 fn run_geometry_probe(
     mode: &str,
     mut window: Window,
@@ -418,12 +460,19 @@ fn run_geometry_probe(
         | "external"
         | "external-protocol"
         | "external-scale-up"
-        | "external-scale-down" => false,
+        | "external-scale-down"
+        | "external-scale-remove"
+        | "external-scale-newer-up"
+        | "external-scale-newer-down" => false,
         _ => return Err(format!("unknown geometry probe mode {mode}").into()),
     };
     fs::write("/run/test/gr8-geometry-ready", [])?;
     let deadline = Instant::now() + Duration::from_secs(8);
     let changes_scale = initial_integer_scale(mode).is_some();
+    let next_buffer = matches!(
+        mode,
+        "external-scale-newer-up" | "external-scale-newer-down"
+    );
     let mut resize_pending = mode == "external-protocol" || changes_scale;
     let mut resize_sent = false;
     loop {
@@ -448,7 +497,12 @@ fn run_geometry_probe(
                 if Path::new("/run/test/gr8-scale-frame-ready").exists() {
                     // This is a floating window. Keep the latest logical
                     // buffer size while acknowledging the monitor configure.
-                    window.commit_size(client, queue, 510, 362, Some(&configure))?;
+                    let (width, height) = if next_buffer {
+                        NEXT_CLIENT_RESIZE
+                    } else {
+                        FIRST_CLIENT_RESIZE
+                    };
+                    window.commit_size(client, queue, width, height, Some(&configure))?;
                     fs::write("/run/test/gr8-scale-client-acked", [])?;
                 }
             } else {
@@ -456,7 +510,12 @@ fn run_geometry_probe(
             }
         }
         if resize_pending && Path::new("/run/test/gr8-external-armed").exists() {
-            window.commit_size(client, queue, 510, 362, None)?;
+            if next_buffer {
+                submit_overlapping_scale_commits(&mut window, client, queue, deadline)?;
+            } else {
+                let (width, height) = FIRST_CLIENT_RESIZE;
+                window.commit_size(client, queue, width, height, None)?;
+            }
             resize_pending = false;
             resize_sent = true;
         }

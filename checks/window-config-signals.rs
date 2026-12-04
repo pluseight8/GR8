@@ -12,7 +12,7 @@ use std::{
     ptr,
     sync::{
         OnceLock,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -28,7 +28,7 @@ struct LibraryInfo {
     address: Object,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 struct Rect {
     x: c_int,
@@ -62,6 +62,10 @@ unsafe extern "C" {
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
     fn g_main_context_iteration(context: Object, may_block: c_int) -> c_int;
+    fn g_main_current_source() -> Object;
+    fn g_source_get_can_recurse(source: Object) -> c_int;
+    fn g_source_get_name(source: Object) -> *const c_char;
+    fn g_idle_add(callback: unsafe extern "C" fn(Object) -> c_int, data: Object) -> c_uint;
     fn g_idle_add_full(
         priority: c_int,
         callback: unsafe extern "C" fn(Object) -> c_int,
@@ -261,6 +265,9 @@ unsafe extern "C" fn signal(window: Object, data: *const c_char) {
             frame.width,
             frame.height,
         );
+        if name == c"size-changed" {
+            observe_overlapping_scale_commits(&frame);
+        }
         observe_geometry(window, name);
     }
 }
@@ -433,6 +440,9 @@ enum GeometryMode {
     ExternalResize,
     ExternalScaleUp,
     ExternalScaleDown,
+    ExternalScaleRemove,
+    ExternalScaleNewerUp,
+    ExternalScaleNewerDown,
 }
 
 impl GeometryMode {
@@ -449,6 +459,9 @@ impl GeometryMode {
                 "external-protocol" => Self::ExternalResize,
                 "external-scale-up" => Self::ExternalScaleUp,
                 "external-scale-down" => Self::ExternalScaleDown,
+                "external-scale-remove" => Self::ExternalScaleRemove,
+                "external-scale-newer-up" => Self::ExternalScaleNewerUp,
+                "external-scale-newer-down" => Self::ExternalScaleNewerDown,
                 _ => return None,
             },
         )
@@ -460,7 +473,10 @@ impl GeometryMode {
             Self::External
             | Self::ExternalResize
             | Self::ExternalScaleUp
-            | Self::ExternalScaleDown => return None,
+            | Self::ExternalScaleDown
+            | Self::ExternalScaleRemove
+            | Self::ExternalScaleNewerUp
+            | Self::ExternalScaleNewerDown => return None,
             Self::Monitor | Self::MonitorDestroy => c"main-monitor",
             _ => c"position-changed",
         })
@@ -468,14 +484,31 @@ impl GeometryMode {
 
     fn scale_transition(self) -> Option<(c_int, c_int)> {
         match self {
-            Self::ExternalScaleUp => Some((1, 2)),
-            Self::ExternalScaleDown => Some((2, 1)),
+            Self::ExternalScaleUp | Self::ExternalScaleNewerUp => Some((1, 2)),
+            Self::ExternalScaleDown | Self::ExternalScaleRemove | Self::ExternalScaleNewerDown => {
+                Some((2, 1))
+            }
             _ => None,
         }
     }
 
     fn external_protocol(self) -> bool {
         self == Self::ExternalResize || self.scale_transition().is_some()
+    }
+
+    fn overlapping_scale_commits(self) -> bool {
+        matches!(
+            self,
+            Self::ExternalScaleNewerUp | Self::ExternalScaleNewerDown
+        )
+    }
+
+    fn final_client_size(self) -> (c_int, c_int) {
+        if self.overlapping_scale_commits() {
+            NEXT_CLIENT_RESIZE
+        } else {
+            FIRST_CLIENT_RESIZE
+        }
     }
 }
 
@@ -581,7 +614,10 @@ unsafe fn observe_geometry(window: Object, signal: &CStr) {
             | GeometryMode::External
             | GeometryMode::ExternalResize
             | GeometryMode::ExternalScaleUp
-            | GeometryMode::ExternalScaleDown => {}
+            | GeometryMode::ExternalScaleDown
+            | GeometryMode::ExternalScaleRemove
+            | GeometryMode::ExternalScaleNewerUp
+            | GeometryMode::ExternalScaleNewerDown => {}
         }
         g_idle_add_full(200, finish_geometry, g_object_ref(window), g_object_unref);
     }
@@ -676,7 +712,10 @@ unsafe extern "C" fn begin_geometry(window: Object) -> c_int {
             GeometryMode::External
             | GeometryMode::ExternalResize
             | GeometryMode::ExternalScaleUp
-            | GeometryMode::ExternalScaleDown => {
+            | GeometryMode::ExternalScaleDown
+            | GeometryMode::ExternalScaleRemove
+            | GeometryMode::ExternalScaleNewerUp
+            | GeometryMode::ExternalScaleNewerDown => {
                 start_external_constraint(api, window, mode.external_protocol());
             }
             GeometryMode::ResizeNested => (api.move_resize_frame)(window, 0, 240, 210, 500, 340),
@@ -875,6 +914,96 @@ unsafe extern "C" {
 
 static EXTERNAL_STATE: AtomicU8 = AtomicU8::new(0);
 const EXTERNAL_CONSTRAINT_RESIZE: c_uint = 1 << 1;
+const FIRST_CLIENT_RESIZE: (c_int, c_int) = (510, 362);
+const NEXT_CLIENT_RESIZE: (c_int, c_int) = (502, 348);
+static SCALE_COMMIT_PROGRESS: AtomicU8 = AtomicU8::new(0);
+static SCALE_NESTED_IDLE_RAN: AtomicBool = AtomicBool::new(false);
+
+fn observe_overlapping_scale_commits(frame: &Rect) {
+    let Some((_, scale)) = GeometryMode::from_env()
+        .filter(|mode| mode.overlapping_scale_commits())
+        .and_then(GeometryMode::scale_transition)
+    else {
+        return;
+    };
+    let published = (frame.width, frame.height);
+    let scaled = |(width, height)| (width * scale, height * scale);
+    let ordinal = if published == scaled(FIRST_CLIENT_RESIZE) {
+        1
+    } else if published == scaled(NEXT_CLIENT_RESIZE) {
+        2
+    } else {
+        return;
+    };
+    let progress = SCALE_COMMIT_PROGRESS.load(Ordering::Relaxed);
+    if progress == u8::MAX {
+        return;
+    }
+    if EXTERNAL_STATE.load(Ordering::Relaxed) != 2
+        || (frame.x, frame.y) != (520, 330)
+        || (progress != ordinal - 1 && progress != ordinal)
+    {
+        SCALE_COMMIT_PROGRESS.store(u8::MAX, Ordering::Relaxed);
+        complete_geometry(&format!(
+            "scale buffer {ordinal} was published out of order or at an unexpected position: {frame:?}"
+        ));
+        return;
+    }
+    if ordinal != progress {
+        SCALE_COMMIT_PROGRESS.store(ordinal, Ordering::Relaxed);
+        println!("geometry external published scale buffer {ordinal}");
+    }
+}
+
+unsafe extern "C" fn mark_scale_nested_idle(_: Object) -> c_int {
+    SCALE_NESTED_IDLE_RAN.store(true, Ordering::Relaxed);
+    0
+}
+
+unsafe fn verify_pending_scale_commit(api: &Mutter, window: Object) -> Result<(), String> {
+    let mut before = Rect::default();
+    // SAFETY: The constraint is executing synchronously on the compositor
+    // thread. GLib borrows its current source and the source's name, while
+    // the constraint keeps the window live for the two frame reads.
+    unsafe {
+        let source = g_main_current_source();
+        if source.is_null() {
+            return Err("client resize was not dispatched by a GLib source".into());
+        }
+        let name = g_source_get_name(source);
+        let recursive = g_source_get_can_recurse(source) != 0;
+        if name.is_null() || CStr::from_ptr(name) != c"[mutter] Wayland events" || recursive {
+            return Err(
+                "client resize did not run under Mutter's non-recursive Wayland source".into(),
+            );
+        }
+        println!("geometry external Wayland event source can-recurse={recursive}");
+        (api.frame)(window, &mut before);
+    }
+    std::fs::write("/run/test/gr8-scale-send-next-commit", [])
+        .map_err(|error| error.to_string())?;
+    if !pump_geometry_callbacks(|| Path::new("/run/test/gr8-scale-next-commit-flushed").exists()) {
+        return Err("second buffer was not flushed during the scale callback".into());
+    }
+
+    // Dispatch a fresh idle after the client flush, while the Wayland
+    // source remains inside its previous dispatch.
+    // SAFETY: The idle callback uses only static state and borrows no object.
+    unsafe { g_idle_add(mark_scale_nested_idle, ptr::null_mut()) };
+    if !pump_geometry_callbacks(|| SCALE_NESTED_IDLE_RAN.load(Ordering::Relaxed)) {
+        return Err("nested main context did not dispatch the observer idle".into());
+    }
+    let mut after = Rect::default();
+    // SAFETY: The callback still borrows the same live MetaWindow.
+    unsafe { (api.frame)(window, &mut after) };
+    if before != after || (after.x, after.y) != (520, 330) {
+        return Err(format!(
+            "frame changed before the scale callback returned: {before:?} to {after:?}"
+        ));
+    }
+    println!("geometry external second buffer remained pending during scale callback");
+    Ok(())
+}
 
 unsafe extern "C" fn initialize_constraint(interface: *mut ExternalInterface, _: Object) {
     // SAFETY: GObject supplies a writable MetaExternalConstraint vtable.
@@ -925,30 +1054,48 @@ unsafe extern "C" fn reenter_constraint(
     }
     if let Some((_, after)) = mode.scale_transition() {
         let scale = after.to_string();
-        let result = apply_nested_display_layout([
-            "set",
-            "--layout-mode",
-            "physical",
-            "--logical-monitor",
-            "--monitor",
-            "Meta-0",
-            "--primary",
-            "--scale",
-            &scale,
-            "--x",
-            "0",
-            "--y",
-            "0",
-            "--logical-monitor",
-            "--monitor",
-            "Meta-1",
-            "--scale",
-            "1",
-            "--x",
-            "1920",
-            "--y",
-            "0",
-        ]);
+        let result = if mode == GeometryMode::ExternalScaleRemove {
+            apply_nested_display_layout([
+                "set",
+                "--layout-mode",
+                "physical",
+                "--logical-monitor",
+                "--monitor",
+                "Meta-1",
+                "--primary",
+                "--scale",
+                "1",
+                "--x",
+                "0",
+                "--y",
+                "0",
+            ])
+        } else {
+            apply_nested_display_layout([
+                "set",
+                "--layout-mode",
+                "physical",
+                "--logical-monitor",
+                "--monitor",
+                "Meta-0",
+                "--primary",
+                "--scale",
+                &scale,
+                "--x",
+                "0",
+                "--y",
+                "0",
+                "--logical-monitor",
+                "--monitor",
+                "Meta-1",
+                "--scale",
+                "1",
+                "--x",
+                "1920",
+                "--y",
+                "0",
+            ])
+        };
         if let Err(error) = result {
             complete_geometry(&error);
             return 0;
@@ -959,6 +1106,13 @@ unsafe extern "C" fn reenter_constraint(
         {
             complete_geometry(&error);
             return 0;
+        }
+        if mode.overlapping_scale_commits() {
+            // SAFETY: The callback still borrows the same native window.
+            if let Err(error) = unsafe { verify_pending_scale_commit(api, window) } {
+                complete_geometry(&error);
+                return 0;
+            }
         }
     }
     EXTERNAL_STATE.store(2, Ordering::Relaxed);
@@ -981,10 +1135,27 @@ unsafe extern "C" fn finish_external_protocol(window: Object) -> c_int {
     let api = MUTTER.get().unwrap();
     // SAFETY: The idle source owns a strong reference to this window.
     unsafe { log_geometry(api, window, "external after client request") };
-    if let Some((_, scale)) = GeometryMode::from_env().and_then(GeometryMode::scale_transition) {
+    if let Some((mode, scale)) = GeometryMode::from_env()
+        .and_then(|mode| mode.scale_transition().map(|(_, scale)| (mode, scale)))
+    {
+        if mode.overlapping_scale_commits() {
+            if !pump_geometry_callbacks(|| SCALE_COMMIT_PROGRESS.load(Ordering::Relaxed) >= 2) {
+                complete_geometry("the compositor did not publish both scale buffers");
+                return 0;
+            }
+            if SCALE_COMMIT_PROGRESS.load(Ordering::Relaxed) != 2 {
+                return 0;
+            }
+        }
         // SAFETY: The idle owns the window and the timeout keeps a separate ref.
         unsafe {
-            if let Err(error) = verify_scaled_geometry(api, window, scale, "after client resize") {
+            if let Err(error) = verify_scaled_geometry(
+                api,
+                window,
+                scale,
+                mode.final_client_size(),
+                "after client resize",
+            ) {
                 complete_geometry(&error);
                 return 0;
             }
@@ -1033,6 +1204,7 @@ unsafe fn verify_scaled_geometry(
     api: &Mutter,
     window: Object,
     scale: c_int,
+    (width, height): (c_int, c_int),
     stage: &str,
 ) -> Result<(), String> {
     let mut frame = Rect::default();
@@ -1055,7 +1227,7 @@ unsafe fn verify_scaled_geometry(
         buffer.width,
         buffer.height,
     );
-    let expected = (520, 330, 510 * scale, 362 * scale);
+    let expected = (520, 330, width * scale, height * scale);
     for (name, rect) in [("frame", frame), ("buffer", buffer)] {
         let actual = (rect.x, rect.y, rect.width, rect.height);
         if actual != expected {
@@ -1071,12 +1243,22 @@ unsafe extern "C" fn finish_scale_ack(window: Object) -> c_int {
     if !Path::new("/run/test/gr8-scale-client-acked").exists() {
         return 1;
     }
-    let (_, scale) = GeometryMode::from_env()
-        .and_then(GeometryMode::scale_transition)
-        .unwrap();
+    let mode = GeometryMode::from_env().unwrap();
+    if mode.overlapping_scale_commits() && SCALE_COMMIT_PROGRESS.load(Ordering::Relaxed) != 2 {
+        return 0;
+    }
+    let (_, scale) = mode.scale_transition().unwrap();
     let api = MUTTER.get().unwrap();
     // SAFETY: The timeout source still owns a strong reference to the window.
-    match unsafe { verify_scaled_geometry(api, window, scale, "after configure acknowledgement") } {
+    match unsafe {
+        verify_scaled_geometry(
+            api,
+            window,
+            scale,
+            mode.final_client_size(),
+            "after configure acknowledgement",
+        )
+    } {
         Ok(()) => complete_geometry("ok"),
         Err(error) => complete_geometry(&error),
     }

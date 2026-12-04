@@ -172,8 +172,9 @@ grep -Fq "geometry external after client request frame=$initial 510x362 " "$orig
 grep -q '^geometry external after client request frame=520,330 510x362 ' \
   "$W/display-geometry-external-protocol-fork/layout.txt"
 
-display_probe fork "$W/placement-fork" geometry-external-scale-up
-display_probe fork "$W/placement-fork" geometry-external-scale-down
+for mode in up down remove newer-up newer-down; do
+  display_probe fork "$W/placement-fork" "geometry-external-scale-$mode"
+done
 ```
 
 Each geometry case starts a separate session. The monitor case disables the
@@ -197,6 +198,18 @@ and size before and after the acknowledgment. Running these cases on
 the initial pipeline revision reproduced the original-scale dimensions.
 Running them on Mutter 51.1 reproduced a compositor crash while using the
 invalidated workspace region during the resize.
+
+The removal case turns off the 200% output inside the callback, places
+the remaining output at the same origin and verifies the nested position
+and 510 × 362 frame and buffer on the remaining output.
+
+The newer-buffer cases flush a second 502 × 348 client commit while the
+first constraint callback is active and runs the compositor main context.
+The observer verifies that the Wayland event source stays non-recursive
+and that the compositor publishes the first size before receiving the
+queued request. It checks the newer frame and buffer through the follow-up
+configure acknowledgment. The transaction queue also applies each surface's
+first committed transaction before the next.
 
 The expected geometry is a 360 × 240 window at scale 1, an 800 × 1280
 fullscreen surface at scale 1.25, then a 1440 × 900 fullscreen surface at
