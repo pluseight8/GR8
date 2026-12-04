@@ -60,6 +60,7 @@ jobs:
             checks/click-focus-parity.rs \
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
+            checks/modal-focus-parity.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/placement-parity.rs checks/window-dispatch-parity.rs \
             checks/window-geometry-parity.rs checks/xwayland-geometry.rs
@@ -159,7 +160,7 @@ jobs:
         run: |
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry focus-activation focus-appearance focus-selection \
-            monitor-selection placement \
+            modal-focus monitor-selection placement \
             window-state window-dispatch window-geometry; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"

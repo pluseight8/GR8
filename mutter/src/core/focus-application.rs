@@ -130,6 +130,45 @@ unsafe extern "C" fn gr8_apply_window_focus(context: *mut c_void, callback: Wind
     });
 }
 
+#[repr(C)]
+struct ModalListNode {
+    data: *mut c_void,
+    next: *const ModalListNode,
+}
+
+/// # Safety
+///
+/// C owns the readable GSList and its live windows, including the non-null
+/// root. The modal-parent relation is acyclic. The synchronous callback only
+/// reads a candidate and must preserve the list and windows.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_modal_transient(
+    window: *mut c_void,
+    list: *const ModalListNode,
+    modal_parent: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+) -> *mut c_void {
+    let mut target = window;
+    let mut cursor = list;
+    while !cursor.is_null() {
+        // SAFETY: C owns the live list. Copy both fields before calling C.
+        let (candidate, next) = unsafe { ((*cursor).data, (*cursor).next) };
+        // SAFETY: C keeps the candidate alive through this read-only query.
+        if unsafe { modal_parent(candidate) } == target {
+            target = candidate;
+            // Select the first matching child of each newly chosen window.
+            cursor = list;
+        } else {
+            cursor = next;
+        }
+    }
+
+    if target == window {
+        core::ptr::null_mut()
+    } else {
+        target
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn gr8_focus_mru_position(
     on_target_workspace: c_uint,
@@ -161,6 +200,52 @@ mod tests {
     extern crate std;
 
     use super::*;
+
+    #[test]
+    fn modal_selection_follows_the_first_branch_and_restarts_at_the_list_head() {
+        struct Candidate {
+            modal_parent: *mut c_void,
+        }
+
+        unsafe extern "C" fn modal_parent(window: *mut c_void) -> *mut c_void {
+            // SAFETY: Each node contains a live test candidate.
+            unsafe { (*window.cast::<Candidate>()).modal_parent }
+        }
+
+        let parent = [0, 0, 1, 2, 3, 0, 5, 0];
+        let mut candidates = parent.map(|_| Candidate {
+            modal_parent: core::ptr::null_mut(),
+        });
+        let base = candidates.as_mut_ptr();
+        for (index, parent) in parent.into_iter().enumerate().skip(1).take(6) {
+            // Non-modal candidate 7 retains its null modal parent.
+            candidates[index].modal_parent = base.wrapping_add(parent).cast();
+        }
+        let order = [7, 3, 1, 4, 2, 5, 6];
+        let mut nodes = order.map(|index| ModalListNode {
+            data: base.wrapping_add(index).cast(),
+            next: core::ptr::null(),
+        });
+        let list = nodes.as_mut_ptr();
+        for index in 0..order.len() - 1 {
+            // SAFETY: The pointers address distinct nodes in this array.
+            unsafe { (*list.add(index)).next = list.add(index + 1) };
+        }
+
+        // SAFETY: All nodes and candidates remain live throughout the call.
+        unsafe {
+            assert_eq!(
+                gr8_modal_transient(base.cast(), list, modal_parent),
+                base.add(4).cast()
+            );
+            assert_eq!(
+                gr8_modal_transient(base.add(5).cast(), list, modal_parent),
+                base.add(6).cast()
+            );
+            assert!(gr8_modal_transient(base.add(6).cast(), list, modal_parent).is_null());
+            assert!(gr8_modal_transient(base.cast(), core::ptr::null(), modal_parent).is_null());
+        }
+    }
 
     #[test]
     fn display_side_effects_end_at_the_superseded_boundary() {

@@ -67,8 +67,9 @@ windows being unmanaged. Those changes are separate from this port.
 
 Rust replaces the sequencing in `meta_window_focus` and
 `meta_display_set_input_focus`, including unset and the former
-`meta_display_update_focus_window` implementation. It also chooses MRU
-insertion policy while `MetaWorkspace` owns its original lists. C adapts
+`meta_display_update_focus_window` implementation. It also selects the
+modal chain and chooses MRU insertion policy while `MetaWorkspace` owns
+its original lists. C adapts
 the GObject, Clutter, cgroup and protocol operations. `MetaDisplay` still
 owns the focused window and timestamps. Its operation generation, active
 signal scope and pending-notification bit track synchronous reentry,
@@ -506,7 +507,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 4139 | 218326 | 1.86% |
+| Mutter core and backends | 4175 | 218317 | 1.88% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

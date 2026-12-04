@@ -343,6 +343,11 @@ The adapter holds the GObjects while the callback runs and checks the
 live ancestry links before continuing. Seven native modal and transient
 scenarios passed on each compositor.
 
+The modal selection probe compares 4,096 generated window trees against
+the pinned C routine. It covers sibling order and deep branches, and
+verifies that each new level is selected in the original list order.
+The native adapter owns the list and reads the backend's readiness.
+
 ## Mutter stacking tests with zero active outputs
 
 The upstream stacking runner uses a test backend that can remove and restore
