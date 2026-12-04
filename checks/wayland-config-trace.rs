@@ -228,17 +228,21 @@ impl Window {
         queue: &mut EventQueue<Client>,
         configure: &Configure,
     ) -> TestResult {
-        let pending = client
-            .pending
-            .iter()
-            .position(|event| {
-                event.serial == configure.serial && event.ordinal == configure.ordinal
-            })
-            .ok_or("commit requires a pending configure for this surface")?;
         let (width, height) = match configure.layout.size() {
             (0, 0) => (420, 280),
             size => size,
         };
+        self.commit_size(client, queue, width, height, Some(configure))
+    }
+
+    fn commit_size(
+        &mut self,
+        client: &mut Client,
+        queue: &mut EventQueue<Client>,
+        width: i32,
+        height: i32,
+        configure: Option<&Configure>,
+    ) -> TestResult {
         let size = width * height * 4;
         let path = "/run/test/gr8-config-trace.buffer";
         let file = OpenOptions::new()
@@ -266,13 +270,26 @@ impl Window {
         );
         pool.destroy();
 
-        println!("protocol ack {}", configure.ordinal);
-        self.xdg.ack_configure(configure.serial);
-        client.pending.drain(..=pending);
+        if let Some(configure) = configure {
+            let pending = client
+                .pending
+                .iter()
+                .position(|event| {
+                    event.serial == configure.serial && event.ordinal == configure.ordinal
+                })
+                .ok_or("commit requires a pending configure for this surface")?;
+            println!("protocol ack {}", configure.ordinal);
+            self.xdg.ack_configure(configure.serial);
+            client.pending.drain(..=pending);
+        }
         self.xdg.set_window_geometry(0, 0, width, height);
         self.surface.attach(Some(&buffer), 0, 0);
         self.surface.damage(0, 0, width, height);
-        println!("protocol commit {} {}x{}", configure.ordinal, width, height);
+        if let Some(configure) = configure {
+            println!("protocol commit {} {width}x{height}", configure.ordinal);
+        } else {
+            println!("protocol commit client {width}x{height}");
+        }
         self.surface.commit();
         self.buffers.push(buffer);
         queue.roundtrip(client)?;
@@ -353,11 +370,14 @@ fn run_geometry_probe(
 ) -> TestResult {
     let expect_destroy = match mode {
         "destroy" | "monitor-destroy" => true,
-        "compare" | "nested" | "resize-nested" | "monitor" => false,
+        "compare" | "nested" | "resize-nested" | "monitor" | "external" | "external-protocol" => {
+            false
+        }
         _ => return Err(format!("unknown geometry probe mode {mode}").into()),
     };
     fs::write("/run/test/gr8-geometry-ready", [])?;
     let deadline = Instant::now() + Duration::from_secs(8);
+    let mut resize_pending = mode == "external-protocol";
     loop {
         queue.roundtrip(client)?;
         if client.close_requested {
@@ -377,6 +397,10 @@ fn run_geometry_probe(
         }
         if let Some(configure) = client.pending.last().cloned() {
             window.present(client, queue, &configure)?;
+        }
+        if resize_pending && Path::new("/run/test/gr8-external-armed").exists() {
+            window.commit_size(client, queue, 510, 362, None)?;
+            resize_pending = false;
         }
         if geometry_complete()? {
             if expect_destroy {

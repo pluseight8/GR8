@@ -28,9 +28,28 @@ struct ClientMessage {
     data: [c_long; 5],
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ConfigureEvent {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut Display,
+    event: Window,
+    window: Window,
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
+    border_width: c_int,
+    above: Window,
+    override_redirect: c_int,
+}
+
 #[repr(C)]
 union Event {
     client_message: ClientMessage,
+    configure: ConfigureEvent,
     pad: [c_long; 24],
 }
 
@@ -114,6 +133,7 @@ unsafe extern "C" {
     fn XSync(display: *mut Display, discard: c_int) -> c_int;
     fn XPending(display: *mut Display) -> c_int;
     fn XNextEvent(display: *mut Display, event: *mut Event) -> c_int;
+    fn XSelectInput(display: *mut Display, window: Window, mask: c_long) -> c_int;
     fn XGetGeometry(
         display: *mut Display,
         window: Window,
@@ -800,7 +820,9 @@ fn check_initial_iconic_state(connection: &Connection) {
 fn check_geometry_reentry(connection: &Connection, mode: &str) {
     let expect_destroy = match mode {
         "destroy" | "monitor-destroy" => true,
-        "compare" | "nested" | "resize-nested" | "monitor" => false,
+        "compare" | "nested" | "resize-nested" | "monitor" | "external" | "external-protocol" => {
+            false
+        }
         _ => panic!("unknown XWayland geometry probe mode {mode}"),
     };
     let keyboard = VirtualKeyboard::start();
@@ -824,22 +846,54 @@ fn check_geometry_reentry(connection: &Connection, mode: &str) {
     std::fs::write("/run/test/gr8-geometry-ready", []).expect("geometry ready marker");
 
     let target = subject.id;
+    let external = mode == "external-protocol";
+    if external {
+        // SAFETY: Both the connection and the test window are live. Select
+        // StructureNotify and discard startup events before the resize.
+        unsafe {
+            XSelectInput(connection.0, target, 1 << 17);
+            XSync(connection.0, 1);
+        }
+        until("external constraint armed", || {
+            Path::new("/run/test/gr8-external-armed").exists()
+        });
+        // SAFETY: The armed probe still owns its window and connection.
+        unsafe {
+            XResizeWindow(connection.0, target, 500, 300);
+            XSync(connection.0, 0);
+        }
+    }
+    let mut configure_notifies = Vec::new();
     let mut subject = Some(subject);
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         // SAFETY: Events are read from the live private X11 connection.
-        // Only a ClientMessage with matching type and format is interpreted.
+        // Check the event tag before reading its corresponding union member.
         let close_requested = unsafe {
             let mut close = false;
             while XPending(connection.0) > 0 {
                 let mut event = Event { pad: [0; 24] };
                 XNextEvent(connection.0, &mut event);
-                let event = event.client_message;
-                close |= event.kind == 33
-                    && event.message_type == wm_protocols
-                    && event.format == 32
-                    && event.window == target
-                    && event.data[0] as c_ulong == wm_delete;
+                let kind = event.client_message.kind;
+                if external && kind == 22 && event.configure.window == target {
+                    let configure = event.configure;
+                    println!(
+                        "geometry configure notify synthetic={} {},{} {}x{}",
+                        configure.send_event,
+                        configure.x,
+                        configure.y,
+                        configure.width,
+                        configure.height
+                    );
+                    configure_notifies.push(configure);
+                }
+                if kind == 33 {
+                    let event = event.client_message;
+                    close |= event.message_type == wm_protocols
+                        && event.format == 32
+                        && event.window == target
+                        && event.data[0] as c_ulong == wm_delete;
+                }
             }
             close
         };
@@ -855,6 +909,40 @@ fn check_geometry_reentry(connection: &Connection, mode: &str) {
         match std::fs::read_to_string("/run/test/gr8-geometry-complete") {
             Ok(result) => {
                 assert_eq!(result, "ok");
+                if external {
+                    if configure_notifies.len() < 2 {
+                        assert!(Instant::now() < deadline, "ConfigureNotify reply missing");
+                        thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    let nested = configure_notifies[0];
+                    let reply = configure_notifies[1];
+                    assert_eq!(
+                        (nested.send_event, nested.width, nested.height),
+                        (1, 420, 280)
+                    );
+                    let bounds = subject.as_ref().unwrap().bounds();
+                    match std::env::var("GR8_EXPECT_EXTERNAL_REPLY").as_deref() {
+                        Ok("fork") => {
+                            assert_eq!(
+                                (reply.send_event, reply.width, reply.height),
+                                (1, 420, 280)
+                            );
+                            assert_eq!((reply.x, reply.y), (nested.x, nested.y));
+                            assert_eq!((bounds.x, bounds.y), (reply.x, reply.y));
+                            assert_eq!((bounds.width, bounds.height), (420, 280));
+                        }
+                        Ok("original") => {
+                            assert_eq!(
+                                (reply.send_event, reply.width, reply.height),
+                                (0, 500, 300)
+                            );
+                            assert_eq!((bounds.width, bounds.height), (500, 300));
+                        }
+                        _ => panic!("missing expected external constraint reply variant"),
+                    }
+                    println!("geometry configure external reply verified");
+                }
                 assert_eq!(subject.is_none(), expect_destroy);
                 if let Some(subject) = &subject {
                     println!("geometry XWayland client {:?}", subject.bounds());

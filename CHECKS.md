@@ -218,7 +218,10 @@ Wayland commit.
 Run the staged [Wayland](DISPLAY-CHECKS.md) and [XWayland](XWAYLAND-CHECKS.md)
 geometry checks for nested moves from both geometry signals, client close
 and output removal inside monitor notification. Compare the ordinary event
-traces independently from the expected fixes. The existing upstream
+traces independently from the expected fixes. The external constraint checks
+trigger nested moves before backend dispatch. They include a client buffer
+commit on Wayland and verify the actual ConfigureNotify reply on XWayland.
+The existing upstream
 fractional-scale and stable-rounding protocol tests exercise configure and
 acknowledgment across scale changes. Pointer edge resizing and both sides of
 a tile match are covered by `partially-maximized` and `tiling`.

@@ -152,6 +152,19 @@ for mode in destroy monitor-destroy; do
   display_probe fork "$W/placement-fork" "geometry-$mode"
   grep -q '^geometry end .*monitor=-1$' "$W/display-geometry-$mode-fork/layout.txt"
 done
+
+for tree in original fork; do
+  for mode in external external-protocol; do
+    display_probe "$tree" "$W/placement-$tree" "geometry-$mode"
+  done
+done
+grep -q '^geometry external after outer frame=240,210 ' "$W/display-geometry-external-original/layout.txt"
+grep -q '^geometry external after outer frame=520,330 ' "$W/display-geometry-external-fork/layout.txt"
+original="$W/display-geometry-external-protocol-original/layout.txt"
+initial=$(sed -nE 's/^geometry start frame=([^ ]+).*/\1/p' "$original")
+grep -Fq "geometry external after client request frame=$initial 510x362 " "$original"
+grep -q '^geometry external after client request frame=520,330 510x362 ' \
+  "$W/display-geometry-external-protocol-fork/layout.txt"
 ```
 
 Each geometry case starts a separate session. The monitor case disables the
@@ -159,6 +172,12 @@ secondary output via `gdctl` during `notify::main-monitor`. The resize case
 uses the native Wayland configure, ack and buffer commit to trigger
 `size-changed`. Running the two destruction cases against the staged
 reference produced a compositor exit during synchronous unmanage.
+
+The external constraint cases register a one-shot `MetaExternalConstraint`.
+The callback moves the window before the outer constraint finishes. In the
+client-driven case the client commits a new buffer without a pending resize
+request from the compositor. GR8 applies the 510 × 362 buffer and publishes
+the nested move. The reference applies the buffer at the older position.
 
 The expected geometry is a 360 × 240 window at scale 1, an 800 × 1280
 fullscreen surface at scale 1.25, then a 1440 × 900 fullscreen surface at

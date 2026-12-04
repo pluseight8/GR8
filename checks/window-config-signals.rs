@@ -424,6 +424,8 @@ enum GeometryMode {
     Destroy,
     Monitor,
     MonitorDestroy,
+    External,
+    ExternalResize,
 }
 
 impl GeometryMode {
@@ -436,17 +438,20 @@ impl GeometryMode {
                 "destroy" => Self::Destroy,
                 "monitor" => Self::Monitor,
                 "monitor-destroy" => Self::MonitorDestroy,
+                "external" => Self::External,
+                "external-protocol" => Self::ExternalResize,
                 _ => return None,
             },
         )
     }
 
-    fn signal(self) -> &'static CStr {
-        match self {
+    fn signal(self) -> Option<&'static CStr> {
+        Some(match self {
             Self::ResizeNested => c"size-changed",
+            Self::External | Self::ExternalResize => return None,
             Self::Monitor | Self::MonitorDestroy => c"main-monitor",
             _ => c"position-changed",
-        }
+        })
     }
 }
 
@@ -512,7 +517,7 @@ unsafe fn observe_geometry(window: Object, signal: &CStr) {
             );
             return;
         }
-        if progress != 2 || signal != mode.signal() {
+        if progress != 2 || Some(signal) != mode.signal() {
             return;
         }
         let api = MUTTER.get().unwrap();
@@ -548,7 +553,7 @@ unsafe fn observe_geometry(window: Object, signal: &CStr) {
                 }
                 log_geometry(api, window, "reconfigured");
             }
-            GeometryMode::Compare => {}
+            GeometryMode::Compare | GeometryMode::External | GeometryMode::ExternalResize => {}
         }
         g_idle_add_full(200, finish_geometry, g_object_ref(window), g_object_unref);
     }
@@ -636,6 +641,9 @@ unsafe extern "C" fn begin_geometry(window: Object) -> c_int {
     unsafe {
         log_geometry(api, window, "start");
         match mode {
+            GeometryMode::External | GeometryMode::ExternalResize => {
+                start_external_constraint(api, window, mode == GeometryMode::ExternalResize);
+            }
             GeometryMode::ResizeNested => (api.move_resize_frame)(window, 0, 240, 210, 500, 340),
             GeometryMode::Monitor | GeometryMode::MonitorDestroy => {
                 (api.move_frame)(window, 1, 1540, 350);
@@ -670,7 +678,11 @@ unsafe extern "C" fn finish_geometry(window: Object) -> c_int {
 }
 
 fn complete_geometry(result: &str) {
-    if let Err(error) = std::fs::write("/run/test/gr8-geometry-complete", result) {
+    let path = Path::new("/run/test/gr8-geometry-complete");
+    let temporary = path.with_extension("tmp");
+    if let Err(error) =
+        std::fs::write(&temporary, result).and_then(|()| std::fs::rename(temporary, path))
+    {
         eprintln!("geometry completion marker: {error}");
     }
 }
@@ -778,4 +790,170 @@ pub unsafe extern "C" fn meta_context_start(context: Object, error: *mut Object)
         }
         result
     }
+}
+
+#[repr(C)]
+struct TypeQuery {
+    type_id: usize,
+    type_name: *const c_char,
+    class_size: c_uint,
+    instance_size: c_uint,
+}
+
+#[repr(C)]
+struct ExternalInterface {
+    interface_type: usize,
+    instance_type: usize,
+    constrain: Option<unsafe extern "C" fn(Object, Object, *mut ExternalInfo) -> c_int>,
+}
+
+#[repr(C)]
+struct ExternalInfo {
+    proposed: *mut Rect,
+    flags: c_uint,
+    gravity: c_uint,
+}
+
+#[repr(C)]
+struct InterfaceInfo {
+    init: Option<unsafe extern "C" fn(*mut ExternalInterface, Object)>,
+    finalize: Option<unsafe extern "C" fn(Object, Object)>,
+    data: Object,
+}
+
+#[link(name = "gobject-2.0")]
+unsafe extern "C" {
+    fn g_object_get_type() -> usize;
+    fn g_type_query(type_id: usize, query: *mut TypeQuery);
+    fn g_type_register_static_simple(
+        parent: usize,
+        name: *const c_char,
+        class_size: c_uint,
+        class_init: Option<unsafe extern "C" fn(Object, Object)>,
+        instance_size: c_uint,
+        instance_init: Option<unsafe extern "C" fn(Object, Object)>,
+        flags: c_uint,
+    ) -> usize;
+    fn g_type_add_interface_static(type_id: usize, interface_id: usize, info: *const InterfaceInfo);
+    fn g_object_new(type_id: usize, first_property_name: *const c_char, ...) -> Object;
+}
+
+static EXTERNAL_STATE: AtomicU8 = AtomicU8::new(0);
+const EXTERNAL_CONSTRAINT_RESIZE: c_uint = 1 << 1;
+
+unsafe extern "C" fn initialize_constraint(interface: *mut ExternalInterface, _: Object) {
+    // SAFETY: GObject supplies a writable MetaExternalConstraint vtable.
+    unsafe { (*interface).constrain = Some(reenter_constraint) };
+}
+
+unsafe extern "C" fn reenter_constraint(
+    _: Object,
+    window: Object,
+    info: *mut ExternalInfo,
+) -> c_int {
+    // SAFETY: Mutter lends both parameters for the synchronous callback.
+    // Copy the proposal before recursive entry can run the solver again.
+    let (x, y, flags) = unsafe {
+        let info = &*info;
+        let rect = &*info.proposed;
+        (rect.x, rect.y, info.flags)
+    };
+    let protocol = GeometryMode::from_env() == Some(GeometryMode::ExternalResize);
+    let matches_request = if protocol {
+        flags & EXTERNAL_CONSTRAINT_RESIZE != 0
+    } else {
+        (x, y) == (240, 210)
+    };
+    if !matches_request
+        || EXTERNAL_STATE
+            .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return 0;
+    }
+    let api = MUTTER.get().unwrap();
+    println!("geometry external receives {x},{y}");
+    // SAFETY: Mutter keeps the window live throughout this callback.
+    unsafe {
+        (api.move_frame)(window, 0, 520, 330);
+        log_geometry(api, window, "external after nested");
+    }
+    EXTERNAL_STATE.store(2, Ordering::Relaxed);
+    if protocol {
+        // SAFETY: The idle owns one strong reference which its destroy
+        // callback releases, independent of the constraint object.
+        unsafe {
+            g_idle_add_full(
+                200,
+                finish_external_protocol,
+                g_object_ref(window),
+                g_object_unref,
+            );
+        }
+    }
+    0
+}
+
+unsafe extern "C" fn finish_external_protocol(window: Object) -> c_int {
+    let api = MUTTER.get().unwrap();
+    // SAFETY: The idle source owns a strong reference to this window.
+    unsafe { log_geometry(api, window, "external after client request") };
+    complete_geometry("ok");
+    0
+}
+
+unsafe fn start_external_constraint(api: &Mutter, window: Object, protocol: bool) {
+    type ConstraintType = unsafe extern "C" fn() -> usize;
+    type ChangeConstraint = unsafe extern "C" fn(Object, Object);
+    // SAFETY: These public ABI entries match Mutter's declarations. The
+    // caller pins the window and GObject supplies the parent type sizes.
+    unsafe {
+        let type_symbol = next_symbol(c"meta_external_constraint_get_type");
+        let add_symbol = next_symbol(c"meta_window_add_external_constraint");
+        let remove_symbol = next_symbol(c"meta_window_remove_external_constraint");
+        if type_symbol.is_null() || add_symbol.is_null() || remove_symbol.is_null() {
+            complete_geometry("MetaExternalConstraint ABI unavailable");
+            return;
+        }
+        let external_type = mem::transmute::<Object, ConstraintType>(type_symbol)();
+        let add = mem::transmute::<Object, ChangeConstraint>(add_symbol);
+        let remove = mem::transmute::<Object, ChangeConstraint>(remove_symbol);
+        let parent = g_object_get_type();
+        let mut query = mem::MaybeUninit::uninit();
+        g_type_query(parent, query.as_mut_ptr());
+        let query = query.assume_init();
+        let child_type = g_type_register_static_simple(
+            parent,
+            c"Gr8ExternalConstraintAudit".as_ptr(),
+            query.class_size,
+            None,
+            query.instance_size,
+            None,
+            0,
+        );
+        let interface = InterfaceInfo {
+            init: Some(initialize_constraint),
+            finalize: None,
+            data: ptr::null_mut(),
+        };
+        g_type_add_interface_static(child_type, external_type, &interface);
+        let constraint = g_object_new(child_type, ptr::null());
+        add(window, constraint);
+        if protocol {
+            g_object_unref(constraint);
+            if let Err(error) = std::fs::write("/run/test/gr8-external-armed", []) {
+                complete_geometry(&format!("external constraint ready marker: {error}"));
+            }
+            return;
+        }
+        (api.move_frame)(window, 0, 240, 210);
+        log_geometry(api, window, "external after outer");
+        remove(window, constraint);
+        g_object_unref(constraint);
+        if EXTERNAL_STATE.load(Ordering::Relaxed) != 2 {
+            complete_geometry("external constraint did not complete");
+            return;
+        }
+    }
+    complete_geometry("ok");
 }

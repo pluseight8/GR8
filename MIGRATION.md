@@ -324,10 +324,13 @@ from Wayland configure serials. The GObject remains the geometry owner.
 
 The C boundary still supplies live GObject values and invokes Mutter's
 Wayland/X11 virtual methods, workspace and compositor effects. The display
-runs use virtual outputs. The exact branch that rebuilds a required response
-after a nested request in an external constraint has deterministic test
-coverage. It needs a dedicated compositor trace, including configurations
-that change the Wayland backend's integer geometry scale during that callback.
+runs use virtual outputs. A real external constraint reproduced the nested
+move in both protocols. For a live Wayland commit, GR8 applied the new
+510 × 362 buffer at the nested position. On XWayland it answered the stale
+500 × 300 resize with a synthetic ConfigureNotify reporting the current
+420 × 280 bounds. The reference applied the older positions. The tests
+record these intentional differences. Changing the backend's integer
+geometry scale inside the same callback has deterministic test coverage.
 
 ## Rust source by component
 

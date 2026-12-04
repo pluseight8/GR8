@@ -26,6 +26,9 @@ xwayland_probe() {
   if [[ "$scenario" == geometry-* ]]; then
     observer=(--setenv GR8_WINDOW_GEOMETRY_TEST "${scenario#geometry-}")
   fi
+  if [[ "$scenario" == geometry-external-protocol ]]; then
+    observer+=(--setenv GR8_EXPECT_EXTERNAL_REPLY "$tree")
+  fi
   mkdir -p "$out"
   isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
     --setenv WAYLAND_DISPLAY wayland-0 --setenv GDK_BACKEND wayland \
@@ -140,12 +143,32 @@ for mode in destroy monitor-destroy; do
   xwayland_probe fork 1440x900 "$W/placement-fork" "geometry-$mode"
   grep -q '^geometry end .*monitor=-1$' "$W/xwayland-fork-1440x900-geometry-$mode/coordinates.txt"
 done
+
+for tree in original fork; do
+  for mode in external external-protocol; do
+    xwayland_probe "$tree" 1440x900 "$W/placement-$tree" "geometry-$mode"
+  done
+  grep -qx 'geometry configure external reply verified' \
+    "$W/xwayland-$tree-1440x900-geometry-external-protocol/result.log"
+done
+grep -q '^geometry external after outer frame=240,210 ' \
+  "$W/xwayland-original-1440x900-geometry-external/coordinates.txt"
+grep -q '^geometry external after outer frame=520,330 ' \
+  "$W/xwayland-fork-1440x900-geometry-external/coordinates.txt"
+grep -q '^geometry external after client request frame=520,330 ' \
+  "$W/xwayland-fork-1440x900-geometry-external-protocol/coordinates.txt"
 ```
 
 The geometry cases use an X11 client on the same mixed-scale virtual
 layout. The client handles `WM_DELETE_WINDOW` in the destruction cases.
 On the staged reference these cases produced an assertion failure during
 the position signal and a compositor crash during monitor notification.
+
+The client-driven external constraint case requests 500 × 300 with
+`XResizeWindow`. After the constraint moves the window, GR8 answers the
+superseded client request with a synthetic `ConfigureNotify` carrying the
+current 420 × 280 geometry. The reference applies the earlier resize and
+the client receives a real 500 × 300 notification.
 
 The probe maps X11 clients with standard `WM_NORMAL_HINTS`. It waits for
 Mutter to report `WM_STATE` as Normal and checks dimensions from the X server

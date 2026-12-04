@@ -139,6 +139,7 @@ jobs:
         env:
           GSETTINGS_BACKEND: memory
         run: |
+          rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in constraint constraint-geometry monitor-selection window-state window-dispatch window-geometry; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
