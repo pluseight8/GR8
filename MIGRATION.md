@@ -69,7 +69,7 @@ windows being unmanaged. Those changes are separate from this port.
   while actual XWayland clients exercised size limits, resize increments
   and aspect ratio. After removal, [XWayland checks](XWAYLAND-CHECKS.md)
   cover the same client geometry, including an offscreen move, at two
-  desktop resolutions. C still applies gravity and frame conversion.
+  desktop resolutions. C still handles frame conversion.
 - The Rust solver replaces `do_all_constraints` and the priority loop in
   `meta_window_constrain`. The original table of 13 constraints, individual
   priority thresholds and window setup remain in C. The Rust loop preserves
@@ -108,6 +108,14 @@ windows being unmanaged. Those changes are separate from this port.
   Eleven stacking scenarios passed with each build, including
   popup chains, resize and flip. The Wayland trace and XWayland
   geometry matched.
+- The titlebar and partial-visibility constraints now expand, solve and
+  contract their usable region in Rust. Both passes re-evaluate the
+  original thresholds, including cases with negative bottom margins.
+  The exact-source probe matched 4,096 traces with seed
+  `0xc13f571c64b29abd`, including the intermediate region, diagnostics
+  and callback count. Eleven stacking scenarios passed with each build.
+  The unused C region-expansion function was removed. C still decides
+  applicability and queries X11 frame borders.
 - Monitor selection matched 64,260 queries against the original C functions
   using empty, offset, negative-origin, equal-scale and multi-output layouts.
   The compositor also evaluated both versions on live window transitions.
@@ -262,7 +270,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2233 | 217947 | 1.01% |
+| Mutter core and backends | 2301 | 217839 | 1.05% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

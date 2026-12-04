@@ -1441,6 +1441,56 @@ constrain_fully_onscreen (MetaWindow         *window,
                                                      check_only);
 }
 
+typedef struct
+{
+  int horizontal, top, bottom, min_width, min_height;
+} Gr8VisibilityMargin;
+
+typedef gboolean (*Gr8VisibilitySolver) (MetaWindow     *window,
+                                         GList          *region,
+                                         ConstraintInfo *info,
+                                         gboolean        check_only);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constrain_visibility (MetaWindow                *window,
+                                   GList                     *region,
+                                   ConstraintInfo            *info,
+                                   gboolean                   check_only,
+                                   const Gr8VisibilityMargin *margin,
+                                   Gr8VisibilitySolver        resolve);
+
+static gboolean
+constrain_visible_region (MetaWindow     *window,
+                          ConstraintInfo *info,
+                          gboolean        check_only,
+                          gboolean        titlebar_only)
+{
+  Gr8VisibilityMargin margin;
+#ifdef HAVE_XWAYLAND
+  MetaFrameBorders borders;
+#endif
+
+  gr8_constraint_visibility_margin (info->current.width,
+                                    &margin.min_width, &margin.horizontal);
+  gr8_constraint_visibility_margin (info->current.height,
+                                    &margin.min_height, &margin.bottom);
+  margin.top = titlebar_only ? 0 : margin.bottom;
+
+  /* A server-side titlebar may touch the bottom panel. */
+#ifdef HAVE_XWAYLAND
+  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
+      meta_window_x11_get_frame_borders (window, &borders))
+    {
+      margin.min_height = borders.visible.top;
+      margin.bottom = info->current.height - borders.visible.top;
+    }
+#endif
+
+  return gr8_constrain_visibility (window, info->usable_screen_region, info,
+                                   check_only, &margin,
+                                   do_screen_and_monitor_relative_constraints);
+}
+
 static gboolean
 constrain_titlebar_visible (MetaWindow         *window,
                             ConstraintInfo     *info,
@@ -1449,14 +1499,7 @@ constrain_titlebar_visible (MetaWindow         *window,
 {
   gboolean unconstrained_user_action;
   gboolean user_nonnorthern_resize;
-  gboolean retval;
-  int bottom_amount;
-  int horiz_amount_offscreen, vert_amount_offscreen;
-  int horiz_amount_onscreen,  vert_amount_onscreen;
   MetaWindowDrag *window_drag;
-#ifdef HAVE_XWAYLAND
-  MetaFrameBorders borders;
-#endif
 
   if (priority > PRIORITY_TITLEBAR_VISIBLE)
     return TRUE;
@@ -1499,56 +1542,7 @@ constrain_titlebar_visible (MetaWindow         *window,
       meta_window_get_placement_rule (window))
     return TRUE;
 
-  /* Determine how much offscreen things are allowed.  We first need to
-   * figure out how much must remain on the screen.  For that, we use 25%
-   * window width/height but clamp to the range of (10,75) pixels.  This is
-   * somewhat of a seat of my pants random guess at what might look good.
-   * Then, the amount that is allowed off is just the window size minus
-   * this amount (but no less than 0 for tiny windows).
-   */
-  gr8_constraint_visibility_margin (info->current.width,
-                                    &horiz_amount_onscreen,
-                                    &horiz_amount_offscreen);
-  gr8_constraint_visibility_margin (info->current.height,
-                                    &vert_amount_onscreen,
-                                    &vert_amount_offscreen);
-  bottom_amount = vert_amount_offscreen;
-  /* Allow the titlebar to touch the bottom panel;  If there is no titlebar,
-   * require vert_amount to remain on the screen.
-   */
-#ifdef HAVE_XWAYLAND
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
-      meta_window_x11_get_frame_borders (window, &borders))
-    {
-      bottom_amount = info->current.height - borders.visible.top;
-      vert_amount_onscreen = borders.visible.top;
-    }
-#endif
-
-  /* Extend the region, have a helper function handle the constraint,
-   * then return the region to its original size.
-   */
-  meta_rectangle_expand_region_conditionally (info->usable_screen_region,
-                                              horiz_amount_offscreen,
-                                              horiz_amount_offscreen,
-                                              0, /* Don't let titlebar off */
-                                              bottom_amount,
-                                              horiz_amount_onscreen,
-                                              vert_amount_onscreen);
-  retval =
-    do_screen_and_monitor_relative_constraints (window,
-                                                info->usable_screen_region,
-                                                info,
-                                                check_only);
-  meta_rectangle_expand_region_conditionally (info->usable_screen_region,
-                                              -horiz_amount_offscreen,
-                                              -horiz_amount_offscreen,
-                                              0, /* Don't let titlebar off */
-                                              -bottom_amount,
-                                              horiz_amount_onscreen,
-                                              vert_amount_onscreen);
-
-  return retval;
+  return constrain_visible_region (window, info, check_only, TRUE);
 }
 
 static gboolean
@@ -1557,14 +1551,6 @@ constrain_partially_onscreen (MetaWindow         *window,
                               ConstraintPriority  priority,
                               gboolean            check_only)
 {
-  gboolean retval;
-  int top_amount, bottom_amount;
-  int horiz_amount_offscreen, vert_amount_offscreen;
-  int horiz_amount_onscreen,  vert_amount_onscreen;
-#ifdef HAVE_XWAYLAND
-  MetaFrameBorders borders;
-#endif
-
   if (priority > PRIORITY_PARTIALLY_VISIBLE_ON_WORKAREA)
     return TRUE;
 
@@ -1578,55 +1564,5 @@ constrain_partially_onscreen (MetaWindow         *window,
       meta_window_get_placement_rule (window))
     return TRUE;
 
-  /* Determine how much offscreen things are allowed.  We first need to
-   * figure out how much must remain on the screen.  For that, we use 25%
-   * window width/height but clamp to the range of (10,75) pixels.  This is
-   * somewhat of a seat of my pants random guess at what might look good.
-   * Then, the amount that is allowed off is just the window size minus
-   * this amount (but no less than 0 for tiny windows).
-   */
-  gr8_constraint_visibility_margin (info->current.width,
-                                    &horiz_amount_onscreen,
-                                    &horiz_amount_offscreen);
-  gr8_constraint_visibility_margin (info->current.height,
-                                    &vert_amount_onscreen,
-                                    &vert_amount_offscreen);
-  top_amount = vert_amount_offscreen;
-  bottom_amount = vert_amount_offscreen;
-  /* Allow the titlebar to touch the bottom panel;  If there is no titlebar,
-   * require vert_amount to remain on the screen.
-   */
-#ifdef HAVE_XWAYLAND
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
-      meta_window_x11_get_frame_borders (window, &borders))
-    {
-      bottom_amount = info->current.height - borders.visible.top;
-      vert_amount_onscreen = borders.visible.top;
-    }
-#endif
-
-  /* Extend the region, have a helper function handle the constraint,
-   * then return the region to its original size.
-   */
-  meta_rectangle_expand_region_conditionally (info->usable_screen_region,
-                                              horiz_amount_offscreen,
-                                              horiz_amount_offscreen,
-                                              top_amount,
-                                              bottom_amount,
-                                              horiz_amount_onscreen,
-                                              vert_amount_onscreen);
-  retval =
-    do_screen_and_monitor_relative_constraints (window,
-                                                info->usable_screen_region,
-                                                info,
-                                                check_only);
-  meta_rectangle_expand_region_conditionally (info->usable_screen_region,
-                                              -horiz_amount_offscreen,
-                                              -horiz_amount_offscreen,
-                                              -top_amount,
-                                              -bottom_amount,
-                                              horiz_amount_onscreen,
-                                              vert_amount_onscreen);
-
-  return retval;
+  return constrain_visible_region (window, info, check_only, FALSE);
 }

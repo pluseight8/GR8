@@ -52,6 +52,22 @@ fn region_nodes(rects: &[Rect]) -> Vec<RegionNode> {
     nodes
 }
 
+fn writable_region_nodes(rects: &mut [Rect]) -> Vec<RegionNode> {
+    let mut nodes: Vec<_> = rects
+        .iter_mut()
+        .map(|data| RegionNode {
+            data: data as *mut Rect,
+            next: null(),
+            prev: null(),
+        })
+        .collect();
+    for index in 1..nodes.len() {
+        nodes[index - 1].next = &raw const nodes[index];
+        nodes[index].prev = &raw const nodes[index - 1];
+    }
+    nodes
+}
+
 fn source_file(path: &str) -> String {
     let output = Command::new("git")
         .args(["show", &format!("{REFERENCE}:{path}")])
@@ -160,6 +176,7 @@ unsigned take_reference_warning_sequence (void) {
         "meta_rectangle_clamp_to_fit_into_region",
         "meta_rectangle_clip_to_region",
         "meta_rectangle_shove_into_region",
+        "meta_rectangle_expand_region_conditionally",
     ] {
         source.push_str(definition(&boxes, symbol));
     }
@@ -420,6 +437,84 @@ type RegionConstraint = unsafe extern "C" fn(
     extern "C" fn(c_uint),
 ) -> c_int;
 type CenterModal = unsafe extern "C" fn(*const Rect, *mut Rect, c_int) -> c_int;
+type ExpandRegion = unsafe extern "C" fn(
+    *const RegionNode,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+) -> *const RegionNode;
+type SolveVisibility =
+    unsafe extern "C" fn(*mut c_void, *const RegionNode, *mut VisibilityProbe, c_int) -> c_int;
+type ConstrainVisibility = unsafe extern "C" fn(
+    *mut c_void,
+    *const RegionNode,
+    *mut VisibilityProbe,
+    c_int,
+    *const VisibilityMargin,
+    SolveVisibility,
+) -> c_int;
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+struct VisibilityMargin {
+    horizontal: c_int,
+    top: c_int,
+    bottom: c_int,
+    min_width: c_int,
+    min_height: c_int,
+}
+
+struct VisibilityProbe {
+    region_solver: RegionConstraint,
+    current: Rect,
+    minimum: Rect,
+    fixed: c_uint,
+    action: c_uint,
+    user: c_int,
+    expanded: Vec<Rect>,
+    calls: usize,
+}
+
+// SAFETY: Each node and its rectangle are readable for this traversal.
+unsafe fn snapshot_region(mut region: *const RegionNode) -> Vec<Rect> {
+    let mut snapshot = Vec::new();
+    // SAFETY: The caller guarantees readable initialized nodes and spans.
+    unsafe {
+        while let Some(node) = region.as_ref() {
+            snapshot.push(node.data.read());
+            region = node.next;
+        }
+    }
+    snapshot
+}
+
+unsafe extern "C" fn visibility_solver(
+    _: *mut c_void,
+    region: *const RegionNode,
+    probe: *mut VisibilityProbe,
+    check_only: c_int,
+) -> c_int {
+    // SAFETY: The synchronous probe owns the live context and mutable
+    // region. Each node and its rectangle can be read during this call.
+    unsafe {
+        let probe = &mut *probe;
+        probe.calls += 1;
+        probe.expanded = snapshot_region(region);
+        (probe.region_solver)(
+            region,
+            probe.fixed,
+            probe.action,
+            probe.user,
+            check_only,
+            &probe.minimum,
+            &mut probe.current,
+            warn_region,
+        )
+    }
+}
 type AnchorConstraint = unsafe extern "C" fn(
     *const PlacementRule,
     *const Rect,
@@ -645,6 +740,138 @@ extern "C" fn warn_region(kind: c_uint) {
     WARN_SEQUENCE.with(|sequence| sequence.set((sequence.get() << 2) | (kind + 1)));
 }
 
+fn check_visibility(lib: &Library, sample: &mut Sample) {
+    let expand = symbol!(
+        lib,
+        c"meta_rectangle_expand_region_conditionally",
+        ExpandRegion
+    );
+    let reference = symbol!(
+        lib,
+        c"constrain_region_reference",
+        RegionConstraintReference
+    );
+    let port = symbol!(lib, c"gr8_constrain_visibility", ConstrainVisibility);
+    let solver = symbol!(lib, c"gr8_constrain_to_region", RegionConstraint);
+    let warnings = symbol!(lib, c"take_reference_warning_sequence", Warnings);
+    for index in 0..4_096 {
+        let current = sample.rect();
+        let minimum = Rect::new(0, 0, sample.integer(1, 200), sample.integer(1, 200));
+        let fixed = (index % 4) as c_uint;
+        let action = ((index / 4) % 3) as c_uint;
+        let user = ((index / 12) % 2) as c_int;
+        let check_only = ((index / 24) % 2) as c_int;
+        let mut dims = [sample.rect(), sample.rect(), sample.rect(), sample.rect()];
+        let mut margin = VisibilityMargin {
+            horizontal: sample.integer(0, 100),
+            top: if index % 2 == 0 {
+                0
+            } else {
+                sample.integer(0, 100)
+            },
+            bottom: sample.integer(-100, 100),
+            min_width: sample.integer(0, 100),
+            min_height: sample.integer(0, 100),
+        };
+        if index % 17 == 0 {
+            // A frame whose titlebar is higher than the window can shrink
+            // a span below the minimum, changing eligibility on reversal.
+            dims[0].height = 40;
+            margin.min_height = 40;
+            margin.top = 0;
+            margin.bottom = -1;
+        }
+        let count = if index % 17 == 0 { 1 } else { index % 5 };
+        let (mut original, mut rust) = (dims, dims);
+        let original_nodes = writable_region_nodes(&mut original[..count]);
+        let rust_nodes = writable_region_nodes(&mut rust[..count]);
+        let nodes = |list: &[RegionNode]| {
+            if list.is_empty() {
+                null()
+            } else {
+                list.as_ptr()
+            }
+        };
+        let original_region = nodes(&original_nodes);
+        let rust_region = nodes(&rust_nodes);
+        let mut original_current = current;
+        let mut probe = VisibilityProbe {
+            region_solver: solver,
+            current,
+            minimum,
+            fixed,
+            action,
+            user,
+            expanded: Vec::new(),
+            calls: 0,
+        };
+        // SAFETY: The two lists have disjoint writable rectangles that
+        // outlive both solvers. The synchronous callback borrows the probe.
+        let (expected, actual, expanded, reference_warnings) = unsafe {
+            expand(
+                original_region,
+                margin.horizontal,
+                margin.horizontal,
+                margin.top,
+                margin.bottom,
+                margin.min_width,
+                margin.min_height,
+            );
+            let expanded = snapshot_region(original_region);
+            let expected = reference(
+                original_region,
+                fixed,
+                action,
+                user,
+                check_only,
+                &minimum,
+                &mut original_current,
+                null(),
+            );
+            expand(
+                original_region,
+                -margin.horizontal,
+                -margin.horizontal,
+                -margin.top,
+                -margin.bottom,
+                margin.min_width,
+                margin.min_height,
+            );
+            let reference_warnings = warnings();
+            let actual = port(
+                std::ptr::null_mut(),
+                rust_region,
+                &mut probe,
+                check_only,
+                &margin,
+                visibility_solver,
+            );
+            (expected, actual, expanded, reference_warnings)
+        };
+        let actual_warnings = WARN_SEQUENCE.with(|sequence| sequence.replace(0));
+        assert_eq!(
+            (
+                expected,
+                original_current,
+                expanded,
+                original,
+                reference_warnings,
+                1
+            ),
+            (
+                actual,
+                probe.current,
+                probe.expanded,
+                rust,
+                actual_warnings,
+                probe.calls
+            ),
+            "visibility seed={SEED:#x} case={index} margin={margin:?}"
+        );
+    }
+    println!("seed={SEED:#x}: 4096 visibility region phases match Mutter 51.1");
+}
+
 fn check_region_constraints(lib: &Library, sample: &mut Sample) {
     let reference = symbol!(
         lib,
@@ -827,4 +1054,5 @@ fn main() {
         "seed={SEED:#x}: 4096 gravity cases, 4096 anchored positions, 49152 region operations and 8192 screen, monitor and modal constraints match Mutter 51.1"
     );
     check_anchor_constraints(&library, &mut sample);
+    check_visibility(&library, &mut sample);
 }

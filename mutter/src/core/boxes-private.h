@@ -91,18 +91,6 @@ GList*   meta_rectangle_get_minimal_spanning_set_for_region (
                                          const MtkRectangle *basic_rect,
                                          const GSList       *all_struts);
 
-/* Same as for meta_rectangle_expand_region except that rectangles not at
- * least min_x or min_y in size are not expanded in that direction
- */
-GList*   meta_rectangle_expand_region_conditionally (
-                                         GList                *region,
-                                         const int            left_expand,
-                                         const int            right_expand,
-                                         const int            top_expand,
-                                         const int            bottom_expand,
-                                         const int            min_x,
-                                         const int            min_y);
-
 /* Expand rect in direction to the size of expand_to, and then clip out any
  * overlapping struts oriented orthogonal to the expansion direction.  (Think
  * horizontal or vertical maximization)

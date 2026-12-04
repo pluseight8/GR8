@@ -473,39 +473,6 @@ meta_rectangle_get_minimal_spanning_set_for_region (
   return ret;
 }
 
-/**
- * meta_rectangle_expand_region_conditionally: (skip)
- *
- */
-GList*
-meta_rectangle_expand_region_conditionally (GList     *region,
-                                            const int  left_expand,
-                                            const int  right_expand,
-                                            const int  top_expand,
-                                            const int  bottom_expand,
-                                            const int  min_x,
-                                            const int  min_y)
-{
-  GList *tmp_list = region;
-  while (tmp_list)
-    {
-      MtkRectangle *rect = (MtkRectangle*) tmp_list->data;
-      if (rect->width >= min_x)
-        {
-          rect->x      -= left_expand;
-          rect->width  += (left_expand + right_expand);
-        }
-      if (rect->height >= min_y)
-        {
-          rect->y      -= top_expand;
-          rect->height += (top_expand + bottom_expand);
-        }
-      tmp_list = tmp_list->next;
-    }
-
-  return region;
-}
-
 void
 meta_rectangle_expand_to_avoiding_struts (MtkRectangle        *rect,
                                           const MtkRectangle  *expand_to,

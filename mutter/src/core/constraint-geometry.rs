@@ -3,7 +3,7 @@
 // The upstream notices remain in boxes.c and place.c.
 
 use crate::geometry::Rectangle;
-use core::ffi::{c_int, c_uint};
+use core::ffi::{c_int, c_uint, c_void};
 
 const FIXED_X: c_uint = 1 << 0;
 const FIXED_Y: c_uint = 1 << 1;
@@ -374,6 +374,78 @@ unsafe fn region_rectangles(mut node: *const RegionNode) -> impl Iterator<Item =
             Some(entry.rectangle.read())
         }
     })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VisibilityMargin {
+    horizontal: c_int,
+    top: c_int,
+    bottom: c_int,
+    min_width: c_int,
+    min_height: c_int,
+}
+
+/// # Safety
+///
+/// The GList links are readable and their rectangle payloads are exclusive
+/// writable storage on the compositor thread.
+unsafe fn expand_visibility(
+    mut region: *const RegionNode,
+    margin: VisibilityMargin,
+    direction: i64,
+) {
+    let horizontal = i64::from(margin.horizontal) * direction;
+    let top = i64::from(margin.top) * direction;
+    let bottom = i64::from(margin.bottom) * direction;
+    // SAFETY: The caller guarantees that each visited node and rectangle
+    // remain live. Traversal copies fields and does not call into C.
+    unsafe {
+        while let Some(node) = region.as_ref() {
+            let data = node.rectangle.cast_mut();
+            let mut rect = data.read();
+            if rect.width >= margin.min_width {
+                rect.x = narrow(i64::from(rect.x) - horizontal);
+                rect.width = narrow(i64::from(rect.width) + 2 * horizontal);
+            }
+            if rect.height >= margin.min_height {
+                rect.y = narrow(i64::from(rect.y) - top);
+                rect.height = narrow(i64::from(rect.height) + top + bottom);
+            }
+            data.write(rect);
+            region = node.next;
+        }
+    }
+}
+
+type VisibilitySolver =
+    unsafe extern "C" fn(*mut c_void, *const RegionNode, *mut c_void, c_int) -> c_int;
+
+/// # Safety
+///
+/// The margin is initialized and readable. The region may be empty; its
+/// nodes and writable rectangles remain valid across the synchronous
+/// solver, which borrows the live window and constraint info without
+/// retaining pointers. Rust borrows none of the C objects across the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_constrain_visibility(
+    window: *mut c_void,
+    region: *const RegionNode,
+    info: *mut c_void,
+    check_only: c_int,
+    margin: *const VisibilityMargin,
+    solve: VisibilitySolver,
+) -> c_int {
+    // SAFETY: The margin is readable and the region is stable and mutable.
+    let margin = unsafe { margin.read() };
+    // SAFETY: The caller supplies live region nodes and writable rectangles.
+    unsafe { expand_visibility(region, margin, 1) };
+    // SAFETY: The C solver accepts the same live window, list and info.
+    let result = unsafe { solve(window, region, info, check_only) };
+    // Re-evaluate the thresholds on the expanded region as in Mutter.
+    // SAFETY: The caller keeps all region storage live through the callback.
+    unsafe { expand_visibility(region, margin, -1) };
+    result
 }
 
 fn fits_dimensions(span: Rectangle, rect: Rectangle) -> bool {

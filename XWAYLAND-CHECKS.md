@@ -137,5 +137,12 @@ coordinates, property values and workspace indices without X11 window
 IDs or timestamps. XWayland's internal Wayland messages and X11 request
 serials are outside this trace.
 
+Repeated reference and fork runs can report different counts of adjacent
+identical position and size notifications on the portrait fullscreen and
+restored frames. Keep the raw traces for count comparisons. Projecting
+only the repeated pairs for those frames to one pair yielded matching
+107-line traces in the geometry port checks. The state and geometry
+snapshots matched in all of those runs.
+
 Hardware acceleration, clipboard and broader X11 input behavior require
 separate checks.
