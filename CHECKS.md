@@ -253,6 +253,11 @@ The existing upstream
 fractional-scale and stable-rounding protocol tests exercise configure and
 acknowledgment across scale changes. Pointer edge resizing and both sides of
 a tile match are covered by `partially-maximized` and `tiling`.
+`interactive-resize-mixed-scale` uses a private monitor inventory with
+100% and 200% outputs. It crosses the output boundary during an active
+resize, removes the second output and completes the same grab on the
+remaining output. CI supplies the same fixture and registration to both
+compositor builds.
 
 ## Mutter stacking tests with zero active outputs
 

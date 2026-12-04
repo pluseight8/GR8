@@ -99,8 +99,10 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p build/reference
           git archive "$MUTTER_REFERENCE" | tar -x -C build/reference
-          # Run the same GTK test fixture against both compositor builds.
-          for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest; do
+          # Run the same GTK and virtual-output fixtures against both compositors.
+          for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest meson.build \
+            gr8/mixed-scale-resize/interactive-resize.metatest gr8/mixed-scale-resize/monitors.xml; do
+            mkdir -p "build/reference/src/tests/$(dirname "$fixture")"
             cp "mutter/src/tests/$fixture" "build/reference/src/tests/$fixture"
           done
 
@@ -185,7 +187,7 @@ jobs:
               move-maximized-to-monitor unmaximize-placement workspace-maximized \
               workspace-unmanaging-window workspace-only-on-primary-focus \
               monitors-changed-position interactive-move keyboard-resize partially-maximized tiling \
-              client-resize-respect-constraints external-constraint window-config \
+              client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding \
               wayland-xdg-shell wayland-x11-interop xwayland || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \

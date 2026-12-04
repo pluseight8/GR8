@@ -444,6 +444,14 @@ preserved for both builds. The updated case passed 16 consecutive traced
 runs on each build. GitHub Actions preserves JUnit output for failed
 native test attempts, including the Wayland protocol trace.
 
+The mixed-scale interactive resize fixture uses a private monitor
+configuration for virtual outputs at 100% and 200%. On both builds the
+right-edge resize reached 600 × 200 with the second output as the main
+monitor. Removing it during the grab restored the first output and
+recomputed the frame to (0, 177) and 349 × 200. Further pointer motion
+and grab completion left the frame at (0, 177) and 250 × 200. Protocol
+traces show the client buffer scale sequence 1, 2 and 1.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party

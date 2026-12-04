@@ -1,0 +1,56 @@
+add_monitor secondary 1920 1080
+assert_primary_monitor default
+
+new_client w wayland
+create w/1 csd
+resize w/1 200 200
+show w/1
+wait_reconfigure w/1
+
+# The 1920x1080 output uses 960x540 logical pixels at 200%.
+move_to_monitor w/1 secondary
+fullscreen w/1
+wait_reconfigure w/1
+assert_window_main_monitor w/1 secondary
+assert_position w/1 800 0
+assert_size w/1 960 540
+unfullscreen w/1
+wait_reconfigure w/1
+
+move w/1 550 150
+wait_reconfigure w/1
+assert_window_main_monitor w/1 default
+assert_position w/1 550 150
+assert_size w/1 200 200
+
+# Drag across the output boundary while keeping the left edge fixed.
+begin_resize w/1 right
+update_resize w/1 100 0
+wait_reconfigure w/1
+assert_window_main_monitor w/1 default
+assert_position w/1 550 150
+assert_size w/1 300 200
+
+update_resize w/1 400 0
+wait_reconfigure w/1
+assert_window_main_monitor w/1 secondary
+assert_position w/1 550 150
+assert_size w/1 600 200
+
+# Hotplug moves the window and clamps the pointer to x=799. The pointer
+# started at x=650, so the active resize now adds 149 logical pixels.
+remove_monitor secondary
+wait_reconfigure w/1
+assert_window_main_monitor w/1 default
+assert_position w/1 0 177
+assert_size w/1 349 200
+
+# The original grab can still resize and complete on the remaining output.
+update_resize w/1 50 0
+wait_reconfigure w/1
+assert_size w/1 250 200
+end_resize w/1
+wait_reconfigure w/1
+assert_window_main_monitor w/1 default
+assert_position w/1 0 177
+assert_size w/1 250 200

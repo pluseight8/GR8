@@ -1429,6 +1429,17 @@ foreach stacking_test: stacking_tests
   )
 endforeach
 
+mixed_scale_resize_dir = 'gr8/mixed-scale-resize'
+test('interactive-resize-mixed-scale', test_runner,
+  suite: ['core', 'mutter/stacking'],
+  env: test_env_variables + sanitizer_variables + {
+    'XDG_CONFIG_DIRS': meson.current_source_dir() / mixed_scale_resize_dir,
+  },
+  args: [files(mixed_scale_resize_dir / 'interactive-resize.metatest')],
+  is_parallel: false,
+  timeout: default_test_timeout,
+)
+
 if have_kvm_tests or have_tty_tests
   privileged_tests = []
   foreach test_case: privileged_test_cases
