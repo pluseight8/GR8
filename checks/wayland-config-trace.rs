@@ -13,7 +13,10 @@ use std::{
 
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
-    protocol::{wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{
+        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
+    },
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
@@ -53,6 +56,9 @@ struct Client {
     received: usize,
     pending: Vec<Configure>,
     close_requested: bool,
+    focus_label: Option<&'static str>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    keyboard_focused: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -76,11 +82,51 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wl_output" if version >= 4 => {
                     registry.bind::<wl_output::WlOutput, _, _>(name, 4, queue, ());
                 }
+                "wl_seat" if client.focus_label.is_some() => {
+                    registry.bind::<wl_seat::WlSeat, _, _>(name, 1, queue, ());
+                }
                 "xdg_wm_base" => {
                     client.shell = Some(registry.bind(name, version.min(6), queue, ()))
                 }
                 _ => {}
             }
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for Client {
+    fn event(
+        client: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: wayland_client::WEnum::Value(capabilities),
+        } = event
+            && capabilities.contains(wl_seat::Capability::Keyboard)
+            && client.keyboard.is_none()
+        {
+            client.keyboard = Some(seat.get_keyboard(queue, ()));
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { .. } => client.keyboard_focused = true,
+            wl_keyboard::Event::Leave { .. } => client.keyboard_focused = false,
+            _ => {}
         }
     }
 }
@@ -537,8 +583,91 @@ fn run_geometry_probe(
     }
 }
 
+fn create_window(client: &Client, handle: &QueueHandle<Client>, title: &str) -> TestResult<Window> {
+    let surface = client
+        .compositor
+        .as_ref()
+        .ok_or("missing wl_compositor")?
+        .create_surface(handle, ());
+    let xdg = client
+        .shell
+        .as_ref()
+        .ok_or("missing xdg_wm_base")?
+        .get_xdg_surface(&surface, handle, ());
+    let toplevel = xdg.get_toplevel(handle, ());
+    toplevel.set_title(title.into());
+    Ok(Window {
+        surface,
+        xdg,
+        toplevel,
+        buffers: Vec::new(),
+    })
+}
+
+fn run_focus_probe() -> TestResult {
+    let mut windows = Vec::new();
+    for label in ["A", "B", "C"] {
+        let connection = Connection::connect_to_env()?;
+        let mut queue = connection.new_event_queue();
+        let handle = queue.handle();
+        let mut client = Client {
+            focus_label: Some(label),
+            ..Client::default()
+        };
+        connection.display().get_registry(&handle, ());
+        queue.roundtrip(&mut client)?;
+        let mut window = create_window(&client, &handle, &format!("GR8 Focus {label}"))?;
+        window.surface.commit();
+        let initial = wait_for_configure(&mut queue, &mut client, 0, "initial", |_| true)?;
+        window.present(&mut client, &mut queue, &initial)?;
+        wait_for_configure(
+            &mut queue,
+            &mut client,
+            initial.ordinal,
+            "activation",
+            |layout| layout.contains(xdg_toplevel::State::Activated),
+        )?;
+        windows.push((client, queue, Some(window)));
+    }
+    fs::write("/run/test/gr8-focus-ready", [])?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        for (client, queue, window) in &mut windows {
+            queue.roundtrip(client)?;
+            if client.close_requested {
+                if let Some(window) = window.take() {
+                    window.destroy();
+                    queue.flush()?;
+                }
+            } else if let Some(window) = window
+                && let Some(configure) = client.pending.last().cloned()
+            {
+                window.present(client, queue, &configure)?;
+            }
+        }
+        if Path::new("/run/test/gr8-focus-finished").exists() {
+            for (client, queue, window) in &mut windows {
+                queue.roundtrip(client)?;
+                println!(
+                    "focus seat {} {}",
+                    client.focus_label.unwrap(),
+                    window.is_some() && client.keyboard_focused
+                );
+            }
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("missing focus probe result".into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn run() -> TestResult {
     check_sandbox()?;
+    if env::var_os("GR8_FOCUS_TRACE").is_some() {
+        return run_focus_probe();
+    }
     let mode = env::var("GR8_WINDOW_GEOMETRY_TEST").ok();
     if let Some(scale) = mode.as_deref().and_then(initial_integer_scale) {
         integer_display_layout(scale)?;
@@ -559,25 +688,7 @@ fn run() -> TestResult {
         .ok_or("missing rotated virtual output Meta-1")?
         .1
         .clone();
-
-    let surface = client
-        .compositor
-        .as_ref()
-        .ok_or("missing wl_compositor")?
-        .create_surface(&handle, ());
-    let xdg = client
-        .shell
-        .as_ref()
-        .ok_or("missing xdg_wm_base")?
-        .get_xdg_surface(&surface, &handle, ());
-    let toplevel = xdg.get_toplevel(&handle, ());
-    toplevel.set_title("GR8 Config Trace".into());
-    let mut window = Window {
-        surface,
-        xdg,
-        toplevel,
-        buffers: Vec::new(),
-    };
+    let mut window = create_window(&client, &handle, "GR8 Config Trace")?;
 
     let maximized = |layout: &Layout| layout.contains(xdg_toplevel::State::Maximized);
     let fullscreen = |layout: &Layout| layout.contains(xdg_toplevel::State::Fullscreen);

@@ -239,8 +239,12 @@ void meta_display_accelerator_deactivate (MetaDisplay           *display,
                                           const ClutterEvent    *event);
 void meta_display_modifiers_accelerator_activate (MetaDisplay *display);
 
-void meta_display_update_focus_window (MetaDisplay *display,
-                                       MetaWindow  *window);
+guint64 meta_display_get_focus_operation (MetaDisplay *display);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_focus_request_owns_effects (guint64  before,
+                                          guint64  after,
+                                          gboolean committed_expected_target);
 
 void meta_display_sanity_check_timestamps (MetaDisplay *display,
                                            guint32      timestamp);

@@ -14,6 +14,10 @@ mod constraint_geometry;
 mod focus_activation;
 
 #[cfg(test)]
+#[path = "../../src/core/focus-application.rs"]
+mod focus_application;
+
+#[cfg(test)]
 #[path = "../../src/core/focus-selection.rs"]
 mod focus_selection;
 

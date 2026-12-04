@@ -5189,11 +5189,23 @@ meta_window_transient_can_focus (MetaWindow *window)
   if (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND)
     {
       MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
-      return meta_wayland_surface_get_buffer (surface) != NULL;
+      return surface && meta_wayland_surface_get_buffer (surface) != NULL;
     }
 
   return TRUE;
 }
+
+enum
+{
+  GR8_FOCUS_MRU_KEEP,
+  GR8_FOCUS_MRU_FRONT,
+  GR8_FOCUS_MRU_BEFORE_STICKY,
+};
+
+__attribute__ ((visibility ("hidden")))
+guint gr8_focus_mru_position (gboolean on_target_workspace,
+                              gboolean explicitly_sticky,
+                              gboolean sticky);
 
 static void
 meta_window_make_most_recent (MetaWindow    *window,
@@ -5217,22 +5229,23 @@ meta_window_make_most_recent (MetaWindow    *window,
       if (!self)
         continue;
 
-      /*
-       * Move to the front of the MRU list if the window is on the
-       * target_workspace or was explicitly made sticky
-       */
-      if (workspace == target_workspace || window->on_all_workspaces_requested)
+      switch (gr8_focus_mru_position (workspace == target_workspace,
+                                      window->on_all_workspaces_requested,
+                                      window->on_all_workspaces))
         {
+        case GR8_FOCUS_MRU_KEEP:
+          continue;
+        case GR8_FOCUS_MRU_FRONT:
           workspace->mru_list = g_list_delete_link (workspace->mru_list, self);
           workspace->mru_list = g_list_prepend (workspace->mru_list, window);
           continue;
+        case GR8_FOCUS_MRU_BEFORE_STICKY:
+          break;
+        default:
+          g_assert_not_reached ();
         }
 
-      /* Not sticky and not on the target workspace: we're done here */
-      if (!window->on_all_workspaces)
-        continue;
-
-      /* Otherwise insert it before other sticky windows, or at the end */
+      /* Insert it before other sticky windows, or at the end. */
       workspace->mru_list = g_list_delete_link (workspace->mru_list, self);
 
       for (link = workspace->mru_list; link; link = link->next)
@@ -5247,102 +5260,180 @@ meta_window_make_most_recent (MetaWindow    *window,
     }
 }
 
-/* XXX META_EFFECT_FOCUS */
-void
-meta_window_focus (MetaWindow  *window,
-                   guint32      timestamp)
+typedef enum
 {
-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-  MetaWindow *modal_transient;
-  MetaBackend *backend;
-  ClutterStage *stage;
-  MetaWindowDrag *window_drag;
-  MetaWindow *grab_window = NULL;
+  GR8_WINDOW_FOCUS_BEGIN,
+  GR8_WINDOW_FOCUS_RESOLVE_MODAL,
+  GR8_WINDOW_FOCUS_USE_MODAL,
+  GR8_WINDOW_FOCUS_FLUSH_SHOWING,
+  GR8_WINDOW_FOCUS_BACKEND,
+  GR8_WINDOW_FOCUS_UPDATE_MRU,
+  GR8_WINDOW_FOCUS_CLEAR_STAGE,
+  GR8_WINDOW_FOCUS_CLOSE_DIALOG,
+  GR8_WINDOW_FOCUS_CLEAR_ATTENTION,
+} Gr8WindowFocusEffect;
+
+enum
+{
+  GR8_WINDOW_FOCUS_CURRENT = 1 << 0,
+  GR8_WINDOW_FOCUS_CHANGING_WORKSPACE = 1 << 1,
+  GR8_WINDOW_FOCUS_OTHER_WINDOW_HAS_DRAG = 1 << 2,
+  GR8_WINDOW_FOCUS_HAS_MODAL = 1 << 3,
+  GR8_WINDOW_FOCUS_SHOWING = 1 << 4,
+};
+
+typedef struct
+{
+  MetaWindow *window;
+  MetaWindow *modal;
+  MetaDisplay *display;
+  guint32 timestamp;
+  guint64 generation;
+  int closing;
+} Gr8WindowFocus;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_apply_window_focus (gpointer context,
+                             guint (* effect) (gpointer, Gr8WindowFocusEffect));
+
+static guint
+apply_window_focus_effect (gpointer             data,
+                           Gr8WindowFocusEffect effect)
+{
+  Gr8WindowFocus *focus = data;
+  MetaDisplay *display = focus->display;
+  MetaWindow *window = focus->window;
+  guint status = 0;
+
+  switch (effect)
+    {
+    case GR8_WINDOW_FOCUS_BEGIN:
+      {
+        MetaWindowDrag *drag;
+        MetaWindow *grab_window;
+
+        window->restore_focus_on_map = FALSE;
+        if (window->unmanaging)
+          return 0;
+
+        meta_topic (META_DEBUG_FOCUS,
+                    "Setting input focus to window %s, input: %d focusable: %d",
+                    window->desc, window->input, meta_window_is_focusable (window));
+        if (window->in_workspace_change)
+          status |= GR8_WINDOW_FOCUS_CHANGING_WORKSPACE;
+
+        drag = meta_compositor_get_current_window_drag (display->compositor);
+        grab_window = drag ? meta_window_drag_get_window (drag) : NULL;
+        if (grab_window && grab_window != window && !grab_window->unmanaging)
+          status |= GR8_WINDOW_FOCUS_OTHER_WINDOW_HAS_DRAG;
+        break;
+      }
+    case GR8_WINDOW_FOCUS_RESOLVE_MODAL:
+      {
+        MetaWindow *modal = get_modal_transient (window);
+
+        if (modal && !modal->unmanaging && meta_window_transient_can_focus (modal))
+          {
+            focus->modal = g_object_ref (modal);
+            status |= GR8_WINDOW_FOCUS_HAS_MODAL;
+          }
+        break;
+      }
+    case GR8_WINDOW_FOCUS_USE_MODAL:
+      {
+        MetaWorkspace *workspace = display->workspace_manager->active_workspace;
+
+        window = focus->window = focus->modal;
+        if (workspace && !meta_window_located_on_workspace (window, workspace))
+          meta_window_change_workspace (window, workspace);
+        break;
+      }
+    case GR8_WINDOW_FOCUS_FLUSH_SHOWING:
+      meta_window_flush_calc_showing (window);
+      break;
+    case GR8_WINDOW_FOCUS_BACKEND:
+      {
+        gboolean expects_async_clear =
+          display->focus_window && display->focus_window->unmanaging &&
+          meta_window_is_focus_async (window);
+        guint64 generation;
+
+        META_WINDOW_GET_CLASS (window)->focus (window, focus->timestamp);
+        generation = meta_display_get_focus_operation (display);
+        /* X11 can clear an unmanaging window while it waits for an
+         * asynchronous WM_TAKE_FOCUS reply. */
+        if (gr8_focus_request_owns_effects (focus->generation, generation,
+                                            display->focus_window == window ||
+                                            (expects_async_clear && !display->focus_window)))
+          focus->generation = generation;
+        break;
+      }
+    case GR8_WINDOW_FOCUS_UPDATE_MRU:
+      {
+        MetaWorkspace *workspace = display->workspace_manager->active_workspace;
+
+        if (workspace && meta_window_located_on_workspace (window, workspace))
+          meta_window_make_most_recent (window, workspace);
+        break;
+      }
+    case GR8_WINDOW_FOCUS_CLEAR_STAGE:
+      {
+        MetaBackend *backend = backend_from_window (window);
+        ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
+
+        if (!clutter_stage_get_grab_actor (stage))
+          clutter_stage_set_key_focus (stage, NULL);
+        break;
+      }
+    case GR8_WINDOW_FOCUS_CLOSE_DIALOG:
+      {
+        g_autoptr (MetaCloseDialog) dialog =
+          window->close_dialog ? g_object_ref (window->close_dialog) : NULL;
+
+        if (dialog && meta_close_dialog_is_visible (dialog) &&
+            !window->unmanaging && display->closing == focus->closing &&
+            focus->generation == meta_display_get_focus_operation (display) &&
+            window->close_dialog == dialog)
+          meta_close_dialog_focus (dialog);
+        break;
+      }
+    case GR8_WINDOW_FOCUS_CLEAR_ATTENTION:
+      if (window->wm_state_demands_attention)
+        meta_window_unset_demands_attention (window);
+      break;
+    }
+
+  if (!window->unmanaging && display->closing == focus->closing &&
+      focus->generation == meta_display_get_focus_operation (display))
+    status |= GR8_WINDOW_FOCUS_CURRENT;
+  if (window->mapped && !window->hidden)
+    status |= GR8_WINDOW_FOCUS_SHOWING;
+  else if (effect >= GR8_WINDOW_FOCUS_BACKEND)
+    status &= ~GR8_WINDOW_FOCUS_CURRENT;
+  return status;
+}
+
+void
+meta_window_focus (MetaWindow *window,
+                   guint32     timestamp)
+{
+  g_autoptr (MetaWindow) hold_window = NULL;
+  g_autoptr (GObject) hold_display = NULL;
+  Gr8WindowFocus focus;
 
   g_return_if_fail (!window->override_redirect);
 
-  /* This is a oneshot flag */
-  window->restore_focus_on_map = FALSE;
-
-  meta_topic (META_DEBUG_FOCUS,
-              "Setting input focus to window %s, input: %d focusable: %d",
-              window->desc, window->input, meta_window_is_focusable (window));
-
-  if (window->in_workspace_change)
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "Window %s is currently changing workspaces, not focusing it after all",
-                  window->desc);
-      return;
-    }
-
-  window_drag =
-    meta_compositor_get_current_window_drag (window->display->compositor);
-  if (window_drag)
-    grab_window = meta_window_drag_get_window (window_drag);
-
-  if (grab_window &&
-      grab_window != window &&
-      !grab_window->unmanaging)
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "Current focus window %s has global keygrab, not focusing window %s after all",
-                  grab_window->desc, window->desc);
-      return;
-    }
-
-  modal_transient = get_modal_transient (window);
-  if (modal_transient != NULL &&
-      !modal_transient->unmanaging &&
-      meta_window_transient_can_focus (modal_transient))
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "%s has %s as a modal transient, so focusing it instead.",
-                  window->desc, modal_transient->desc);
-      if (!meta_window_located_on_workspace (modal_transient, workspace_manager->active_workspace))
-        meta_window_change_workspace (modal_transient, workspace_manager->active_workspace);
-      window = modal_transient;
-    }
-
-  meta_window_flush_calc_showing (window);
-
-  if (!window->mapped || window->hidden)
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "Window %s is not showing, not focusing after all",
-                  window->desc);
-      return;
-    }
-
-  META_WINDOW_GET_CLASS (window)->focus (window, timestamp);
-
-  /* Move to the front of all workspaces' MRU lists the window
-   * is on. We should only be "removing" it from the MRU list if
-   * it's already there.  Note that it's possible that we might
-   * be processing this FocusIn after we've changed to a
-   * different workspace; we should therefore update the MRU
-   * list only if the window is actually on the active
-   * workspace.
-   */
-  if (workspace_manager->active_workspace &&
-      meta_window_located_on_workspace (window,
-                                        workspace_manager->active_workspace))
-    meta_window_make_most_recent (window, workspace_manager->active_workspace);
-
-  backend = backend_from_window (window);
-  stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
-
-  if (clutter_stage_get_grab_actor (stage) == NULL)
-    clutter_stage_set_key_focus (stage, NULL);
-
-  if (window->close_dialog &&
-      meta_close_dialog_is_visible (window->close_dialog))
-    meta_close_dialog_focus (window->close_dialog);
-
-  if (window->wm_state_demands_attention)
-    meta_window_unset_demands_attention (window);
-
-/*  meta_effect_run_focus(window, NULL, NULL); */
+  hold_window = g_object_ref (window);
+  hold_display = g_object_ref (G_OBJECT (window->display));
+  focus = (Gr8WindowFocus) {
+    .window = hold_window,
+    .display = META_DISPLAY (hold_display),
+    .timestamp = timestamp,
+    .generation = meta_display_get_focus_operation (window->display),
+    .closing = window->display->closing,
+  };
+  gr8_apply_window_focus (&focus, apply_window_focus_effect);
+  g_clear_object (&focus.modal);
 }
 
 /* Workspace management. Invariants:
@@ -5949,10 +6040,14 @@ meta_window_set_focused_internal (MetaWindow *window,
 
       g_signal_emit (window, window_signals[FOCUS], 0);
 
+      if (window->unmanaging || window->display->focus_window != window)
+        return;
+
       if (!window->attached_focus_window)
         meta_window_update_appears_focused (window);
 
-      meta_window_propagate_focus_appearance (window, TRUE);
+      if (!window->unmanaging && window->display->focus_window == window)
+        meta_window_propagate_focus_appearance (window, TRUE);
     }
   else
     {
@@ -5962,7 +6057,7 @@ meta_window_set_focused_internal (MetaWindow *window,
 
       meta_window_propagate_focus_appearance (window, FALSE);
 
-      if (!window->attached_focus_window)
+      if (!window->has_focus && !window->attached_focus_window)
         meta_window_update_appears_focused (window);
     }
 }

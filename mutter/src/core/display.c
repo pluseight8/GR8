@@ -128,6 +128,9 @@ typedef struct _MetaDisplayPrivate
 
   gboolean enable_input_capture;
 
+  guint64 focus_operation;
+  gboolean focus_window_needs_notify;
+
   MetaWindow *pointer_window;
   gulong pointer_window_unmanaging_handler_id;
 
@@ -1308,53 +1311,6 @@ meta_window_set_inactive_since (MetaWindow  *window,
     return;
 }
 
-void
-meta_display_update_focus_window (MetaDisplay *display,
-                                  MetaWindow  *window)
-{
-  MetaWindow *previous = NULL;
-
-  if (display->focus_window == window)
-    return;
-
-  if (display->focus_window)
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "%s is now the previous focus window due to being focused out or unmapped",
-                  display->focus_window->desc);
-
-      /* Make sure that signals handlers invoked by
-       * meta_window_set_focused_internal() don't see
-       * display->focus_window->has_focus == FALSE
-       */
-      previous = g_steal_pointer (&display->focus_window);
-
-      meta_window_set_focused_internal (previous, FALSE);
-    }
-
-  display->focus_window = window;
-
-  if (display->focus_window)
-    {
-      meta_topic (META_DEBUG_FOCUS, "* Focus --> %s",
-                  display->focus_window->desc);
-      meta_window_set_focused_internal (display->focus_window, TRUE);
-    }
-  else
-    meta_topic (META_DEBUG_FOCUS, "* Focus --> NULL");
-
-  if (!previous || !display->focus_window ||
-      !meta_window_unit_cgroup_equal (previous, display->focus_window))
-    {
-      if (previous)
-        meta_window_set_inactive_since (previous, g_get_monotonic_time ());
-      if (display->focus_window)
-        meta_window_set_inactive_since (display->focus_window, -1);
-    }
-
-  g_object_notify_by_pspec (G_OBJECT (display), obj_props[PROP_FOCUS_WINDOW]);
-}
-
 enum
 {
   GR8_FOCUS_TIMESTAMP_ACCEPT,
@@ -1397,26 +1353,191 @@ meta_display_timestamp_too_old (MetaDisplay *display,
     }
 }
 
+typedef enum
+{
+  GR8_DISPLAY_FOCUS_BEGIN,
+  GR8_DISPLAY_FOCUS_REQUEST_BACKEND,
+  GR8_DISPLAY_FOCUS_BLUR,
+  GR8_DISPLAY_FOCUS_INSTALL,
+  GR8_DISPLAY_FOCUS_PUBLISH,
+  GR8_DISPLAY_FOCUS_COMPLETE,
+  GR8_DISPLAY_FOCUS_RECOVER,
+} Gr8DisplayFocusEffect;
+
+enum
+{
+  GR8_DISPLAY_FOCUS_CURRENT = 1 << 0,
+  GR8_DISPLAY_FOCUS_AVAILABLE = 1 << 1,
+  GR8_DISPLAY_FOCUS_SAME_TARGET = 1 << 2,
+};
+
+typedef struct
+{
+  MetaDisplay *display;
+  MetaWindow *target;
+  MetaWindow *previous;
+  guint32 timestamp;
+  guint64 generation;
+  int closing;
+  gboolean was_showing;
+  gboolean previous_accounted;
+} Gr8DisplayFocus;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_apply_display_focus (gpointer context,
+                              guint (* effect) (gpointer, Gr8DisplayFocusEffect));
+
+guint64
+meta_display_get_focus_operation (MetaDisplay *display)
+{
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  return priv->focus_operation;
+}
+
+static gboolean
+focus_window_is_showing (MetaWindow *window)
+{
+  return window && !window->unmanaging && window->mapped && !window->hidden;
+}
+
+static gboolean
+focus_target_is_available (Gr8DisplayFocus *focus)
+{
+  return !focus->target ||
+    (!focus->target->unmanaging &&
+     (!focus->was_showing || focus_window_is_showing (focus->target)));
+}
+
+static void
+finish_previous_focus (Gr8DisplayFocus *focus,
+                       gboolean         publish)
+{
+  MetaWindow *current = focus->display->focus_window;
+
+  if (!focus->previous || !current ||
+      !meta_window_unit_cgroup_equal (focus->previous, current))
+    {
+      if (focus->previous)
+        meta_window_set_inactive_since (focus->previous, g_get_monotonic_time ());
+      if (publish && current)
+        meta_window_set_inactive_since (current, -1);
+    }
+
+  focus->previous_accounted = TRUE;
+}
+
+static guint
+apply_display_focus_effect (gpointer              data,
+                            Gr8DisplayFocusEffect effect)
+{
+  Gr8DisplayFocus *focus = data;
+  MetaDisplay *display = focus->display;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+  MetaWindow *target = focus->target;
+  guint status = 0;
+
+  switch (effect)
+    {
+    case GR8_DISPLAY_FOCUS_BEGIN:
+      {
+        GSignalInvocationHint *emission;
+
+        if (!focus_target_is_available (focus))
+          return 0;
+
+        /* Timestamp validation can roundtrip. Reserve the operation only
+         * after that roundtrip and publish its time before reentrant effects. */
+        if (meta_display_timestamp_too_old (display, &focus->timestamp) ||
+            display->closing != focus->closing ||
+            focus->generation != priv->focus_operation ||
+            !focus_target_is_available (focus))
+          return 0;
+
+        /* A backend can connect after another listener, e.g. when Xwayland
+         * starts on demand. Do not deliver a superseded request to it. */
+        emission = g_signal_get_invocation_hint (display);
+        if (emission && emission->signal_id == display_signals[FOCUS_WINDOW])
+          g_signal_stop_emission (display, display_signals[FOCUS_WINDOW], 0);
+
+        focus->generation = ++priv->focus_operation;
+        display->last_focus_time = focus->timestamp;
+        g_clear_handle_id (&priv->mouse_focus.idle_handle_id, mtk_source_remove);
+        break;
+      }
+    case GR8_DISPLAY_FOCUS_REQUEST_BACKEND:
+      g_signal_emit (display, display_signals[FOCUS_WINDOW], 0,
+                     target, ms2us (focus->timestamp));
+      break;
+    case GR8_DISPLAY_FOCUS_BLUR:
+      if (display->focus_window)
+        {
+          focus->previous = g_object_ref (display->focus_window);
+          display->focus_window = NULL;
+          priv->focus_window_needs_notify = TRUE;
+          meta_window_set_focused_internal (focus->previous, FALSE);
+        }
+      break;
+    case GR8_DISPLAY_FOCUS_INSTALL:
+      display->focus_window = target;
+      priv->focus_window_needs_notify = TRUE;
+      meta_topic (META_DEBUG_FOCUS, "* Focus --> %s", target ? target->desc : "NULL");
+      if (target)
+        meta_window_set_focused_internal (target, TRUE);
+      break;
+    case GR8_DISPLAY_FOCUS_PUBLISH:
+      if (priv->focus_window_needs_notify)
+        {
+          priv->focus_window_needs_notify = FALSE;
+          finish_previous_focus (focus, TRUE);
+          g_object_notify_by_pspec (G_OBJECT (display), obj_props[PROP_FOCUS_WINDOW]);
+        }
+      break;
+    case GR8_DISPLAY_FOCUS_COMPLETE:
+      if (!target || target != display->autoraise_window)
+        meta_display_remove_autoraise_callback (display);
+      break;
+    case GR8_DISPLAY_FOCUS_RECOVER:
+      /* The backend has already seen the rejected target. Resend the live
+       * previous window or explicitly clear backend focus. */
+      if (focus_window_is_showing (display->focus_window))
+        meta_display_set_input_focus (display, display->focus_window, focus->timestamp);
+      else if (focus_window_is_showing (focus->previous))
+        meta_display_set_input_focus (display, focus->previous, focus->timestamp);
+      else
+        meta_display_unset_input_focus (display, focus->timestamp);
+      break;
+    }
+
+  if (display->closing == focus->closing && focus->generation == priv->focus_operation)
+    status |= GR8_DISPLAY_FOCUS_CURRENT;
+  if (focus_target_is_available (focus))
+    status |= GR8_DISPLAY_FOCUS_AVAILABLE;
+  if (display->focus_window == target)
+    status |= GR8_DISPLAY_FOCUS_SAME_TARGET;
+  return status;
+}
+
 void
 meta_display_set_input_focus (MetaDisplay *display,
                               MetaWindow  *window,
                               guint32      timestamp)
 {
-  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
+  g_autoptr (MetaWindow) hold_target = window ? g_object_ref (window) : NULL;
+  Gr8DisplayFocus focus = {
+    .display = META_DISPLAY (hold_display),
+    .target = hold_target,
+    .timestamp = timestamp,
+    .generation = meta_display_get_focus_operation (display),
+    .closing = display->closing,
+    .was_showing = focus_window_is_showing (window),
+  };
 
-  if (meta_display_timestamp_too_old (display, &timestamp))
-    return;
-
-  g_clear_handle_id (&priv->mouse_focus.idle_handle_id, mtk_source_remove);
-
-  g_signal_emit (display, display_signals[FOCUS_WINDOW], 0, window, ms2us (timestamp));
-
-  meta_display_update_focus_window (display, window);
-
-  display->last_focus_time = timestamp;
-
-  if (window == NULL || window != display->autoraise_window)
-    meta_display_remove_autoraise_callback (display);
+  gr8_apply_display_focus (&focus, apply_display_focus_effect);
+  if (focus.previous && !focus.previous_accounted && display->closing == focus.closing)
+    finish_previous_focus (&focus, FALSE);
+  g_clear_object (&focus.previous);
 }
 
 void

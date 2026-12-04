@@ -31,7 +31,7 @@ ownership or new non-Rust implementation code.
 | Window constraints | Rust prepares geometry, chooses constraint monitors, handles initial placement and anchored popup lifecycles, and computes constraint applicability and onscreen requirements | Port the remaining providers for live workspace regions, size hints and protocol effects as their object owners move |
 | Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
-| Focus | Rust selects the default window by focus mode, pointer hit testing, transient ancestry and MRU. It decides pointer-enter, pointer-rest and autoraise behavior, X server timestamp ordering and common activation | Port modal redirection and the focus application sequence |
+| Focus | Rust selects the default target, applies pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Complete click and grab adapters, then retain cross-backend regression coverage |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
@@ -64,6 +64,24 @@ The same constraint, monitor selection and focus routines were checked in
 the maintained `gnome-51` branch at `5d5d68da8a6146d6c7d419567ef7cfa2baf4e210`.
 That branch also contains changes to display power timing and guards for
 windows being unmanaged. Those changes are separate from this port.
+
+Rust replaces the sequencing in `meta_window_focus` and
+`meta_display_set_input_focus`, including unset and the former
+`meta_display_update_focus_window` implementation. It also chooses MRU
+insertion policy while `MetaWorkspace` owns its original lists. C adapts
+the GObject, Clutter, cgroup and protocol operations. `MetaDisplay` still
+owns the focused window and timestamps. Its operation generation and
+pending-notification bit track synchronous reentry, without holding another
+focused window or sharing counters with either protocol.
+
+The [focus comparison](CHECKS.md#focus-in-the-native-comparative-ci)
+reproduces three inherited failures on pinned 51.1. GR8 lets nested
+focus requests complete without publishing the superseded target and
+preserves the prior live target when a handler closes the new one. The
+backend receives a corrected target, or a clear if the prior target is
+unavailable. The normal transition preserves notification and Wayland
+keyboard order. XWayland retains asynchronous ICCCM handoff and delayed
+fallback for globally active input clients.
 
 - Constraint arithmetic matched 10,647 cases against extracted upstream
   functions. The intermediate comparison build checked both C and Rust
@@ -488,7 +506,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 3914 | 217973 | 1.76% |
+| Mutter core and backends | 4056 | 218194 | 1.82% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

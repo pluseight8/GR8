@@ -57,12 +57,15 @@ jobs:
           done
           rustfmt +stable --edition 2024 --check \
             checks/{constraint,constraint-geometry,monitor-selection,rectangle,transform,window-state}-parity.rs \
-            checks/focus-activation-parity.rs checks/focus-selection-parity.rs checks/migration-inventory.rs \
+            checks/focus-activation-parity.rs checks/focus-reentry-parity.rs \
+            checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/placement-parity.rs checks/window-dispatch-parity.rs \
             checks/window-geometry-parity.rs checks/xwayland-geometry.rs
           rustc +stable --edition 2024 -D warnings --crate-type cdylib checks/window-config-signals.rs \
             -o "$RUNNER_TEMP/window-config-signals.so"
+          rustc +stable --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs \
+            -o "$RUNNER_TEMP/focus-signals.so"
       - name: Verify the Rust source inventory
         run: |
           rustc +stable --edition 2024 -D warnings checks/migration-inventory.rs -o "$RUNNER_TEMP/gr8-inventory"
@@ -212,11 +215,57 @@ jobs:
               --logbase focus-activation wayland-xdg-activation || status=1
           done
           exit "$status"
+      - name: Compare native focus reentry and Wayland seat events
+        id: focus-reentry
+        if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
+        env:
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          rustc --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs -o build/focus-signals.so
+          rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
+          cargo build --locked --manifest-path settings/Cargo.toml --target-dir build/focus-client \
+            --example wayland-config-trace
+          install -d -m 700 /run/test /home/test
+          export XDG_RUNTIME_DIR=/run/test WAYLAND_DISPLAY=wayland-0 HOME=/home/test
+          status=0
+          for tree in original mutter; do
+            mkdir -p "build/focus-reentry/$tree"
+            for mode in normal signal blur destroy; do
+              rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
+              timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" <<'SESSION' || status=1
+          set -euo pipefail
+          export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+          export GSETTINGS_SCHEMA_DIR="$PWD/build/$1/data" GR8_FOCUS_TRACE="$2"
+          log="build/focus-reentry/$1/$2"
+          LD_PRELOAD="$PWD/build/focus-signals.so" "build/$1/src/mutter" \
+            --mutter-plugin "$PWD/build/$1/src/compositor/plugins/libdefault.so" \
+            --wayland --headless --no-x11 --virtual-monitor 800x600 > "$log-observer.log" 2>&1 &
+          compositor=$!
+          cleanup() {
+            kill "$compositor" 2>/dev/null || true
+            wait "$compositor" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in {1..80}; do
+            if [[ -S /run/test/wayland-0 ]]; then break; fi
+            kill -0 "$compositor"
+            sleep .1
+          done
+          test -S /run/test/wayland-0
+          build/focus-client/debug/examples/wayland-config-trace > "$log-wire.log" 2>&1
+          SESSION
+            done
+          done
+          build/probe-focus-reentry || status=1
+          exit "$status"
       - name: Preserve failing native test diagnostics
-        if: ${{ failure() && steps.native-scenarios.outcome == 'failure' }}
+        if: ${{ failure() && (steps.native-scenarios.outcome == 'failure' || steps.focus-reentry.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutter-native-test-results-${{ github.run_attempt }}
           path: |
             build/*/meson-logs/geometry-*.junit.xml
             build/*/meson-logs/focus-*.junit.xml
+            build/focus-reentry/*/*.log

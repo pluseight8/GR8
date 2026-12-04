@@ -38,6 +38,7 @@
 #include "compositor/compositor-private.h"
 #include "compositor/meta-window-actor-private.h"
 #include "core/boxes-private.h"
+#include "core/display-private.h"
 #include "core/meta-window-config-private.h"
 #include "core/meta-workspace-manager-private.h"
 #include "core/window-private.h"
@@ -862,16 +863,20 @@ meta_window_x11_focus (MetaWindow *window,
                        guint32     timestamp)
 {
   MetaWindowX11 *window_x11 = META_WINDOW_X11 (window);
+  MetaDisplay *display = window->display;
   MetaWindowX11Private *priv =
     meta_window_x11_get_instance_private (window_x11);
   gboolean is_output_only_with_frame;
-  MetaWindow *previous_focus_window = window->display->focus_window;
+  gboolean was_focused = display->focus_window == window;
+  int closing = display->closing;
 
   is_output_only_with_frame =
     priv->frame && !meta_window_is_focusable (window);
 
   if (window->input || is_output_only_with_frame)
     {
+      guint64 generation = meta_display_get_focus_operation (display);
+
       if (window->input)
         {
           meta_topic (META_DEBUG_FOCUS,
@@ -884,9 +889,12 @@ meta_window_x11_focus (MetaWindow *window,
                       "Focusing frame of %s", window->desc);
         }
 
-      meta_display_set_input_focus (window->display,
-                                    window,
-                                    timestamp);
+      meta_display_set_input_focus (display, window, timestamp);
+      if (window->unmanaging || display->closing != closing || !display->x11_display ||
+          !gr8_focus_request_owns_effects (generation,
+                                           meta_display_get_focus_operation (display),
+                                           display->focus_window == window))
+        return;
     }
 
   if (priv->wm_take_focus)
@@ -904,16 +912,22 @@ meta_window_x11_focus (MetaWindow *window,
            * and eventually the default focus window excluding this one,
            * if meanwhile we don't get any focus request.
            */
-          if (window->display->focus_window != NULL &&
-              window->display->focus_window->unmanaging)
+          if (display->focus_window && display->focus_window->unmanaging)
             {
-              meta_display_unset_input_focus (window->display, timestamp);
-              maybe_focus_default_window (window->display, window,
-                                          timestamp);
+              guint64 generation = meta_display_get_focus_operation (display);
+
+              meta_display_unset_input_focus (display, timestamp);
+              if (window->unmanaging || display->closing != closing || !display->x11_display ||
+                  !gr8_focus_request_owns_effects (generation,
+                                                   meta_display_get_focus_operation (display),
+                                                   !display->focus_window))
+                return;
+
+              maybe_focus_default_window (display, window, timestamp);
             }
         }
 
-      if (previous_focus_window != window)
+      if (!was_focused)
         {
           meta_topic (META_DEBUG_FOCUS,
                       "Sending WM_TAKE_FOCUS to %s since take_focus = true",

@@ -298,6 +298,21 @@ pointer adapter preserves a replacement timeout queued by a focus
 callback. Ten strict native focus cases passed with the pointer port,
 and exported ELF symbols and metadata matched for all four libraries.
 
+The Rust observer and client run a normal transition and three synchronous
+reentry probes in both native compositors. The validator checks the
+display and window notification order, all three `has_focus` flags,
+MRU order and the actual `wl_keyboard` target. The same normal and
+reentrant traces also ran in isolated GNOME Shell with 100% and 125%
+virtual outputs. The nested losing-focus handler calls the public window
+activation API. The final state is captured before the clients disconnect.
+
+| Case | Pinned Mutter 51.1 | GR8 |
+| --- | --- | --- |
+| A → B | Display, only focus flag, MRU and seat agree on B | Same causal trace |
+| B request invokes C in `focus-window` | Display and MRU report B, seat reports C, late handlers also receive B | Display, only focus flag, MRU and seat agree on C. Late handlers receive C |
+| A loses focus and activates C | Display and MRU report B, both B and C have focus, seat reports C | Display, only focus flag, MRU and seat agree on C |
+| B closes during `focus-window` | Display retains closed B and seat has no focus | Display, only focus flag, MRU and seat agree on A |
+
 ## Mutter stacking tests with zero active outputs
 
 The upstream stacking runner uses a test backend that can remove and restore
