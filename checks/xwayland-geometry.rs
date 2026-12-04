@@ -110,6 +110,7 @@ unsafe extern "C" {
     fn XOpenDisplay(name: *const c_char) -> *mut Display;
     fn XCloseDisplay(display: *mut Display) -> c_int;
     fn XDefaultRootWindow(display: *mut Display) -> Window;
+    fn XGetInputFocus(display: *mut Display, focus: *mut Window, revert: *mut c_int) -> c_int;
     fn XCreateSimpleWindow(
         display: *mut Display,
         parent: Window,
@@ -148,7 +149,6 @@ unsafe extern "C" {
     fn XPending(display: *mut Display) -> c_int;
     fn XNextEvent(display: *mut Display, event: *mut Event) -> c_int;
     fn XSelectInput(display: *mut Display, window: Window, mask: c_long) -> c_int;
-    fn XGetGeometry(
     fn XChangeProperty(
         display: *mut Display,
         window: Window,
@@ -165,6 +165,7 @@ unsafe extern "C" {
         mask: c_long,
         event: *mut Event,
     ) -> c_int;
+    fn XGetGeometry(
         display: *mut Display,
         window: Window,
         root: *mut Window,
@@ -274,7 +275,6 @@ impl Connection {
             XSync(self.0, 0);
         }
     }
-}
 
     fn set_cardinal(&self, window: Window, property: c_ulong, value: u32) {
         let value = c_ulong::from(value);
@@ -320,6 +320,7 @@ impl Connection {
         assert_ne!(timestamp, 0, "X server time must differ from CurrentTime");
         timestamp
     }
+}
 
 impl Drop for Connection {
     fn drop(&mut self) {
@@ -698,7 +699,6 @@ const MAX_H: &CStr = c"_NET_WM_STATE_MAXIMIZED_HORZ";
 const MAX_V: &CStr = c"_NET_WM_STATE_MAXIMIZED_VERT";
 const FULLSCREEN: &CStr = c"_NET_WM_STATE_FULLSCREEN";
 const HIDDEN: &CStr = c"_NET_WM_STATE_HIDDEN";
-
 const DEMANDS_ATTENTION: &CStr = c"_NET_WM_STATE_DEMANDS_ATTENTION";
 
 fn check_stale_activation(connection: &Connection) {
@@ -741,6 +741,7 @@ fn check_stale_activation(connection: &Connection) {
     });
     println!("activation fresh: target focused and restored, demands-attention cleared");
 }
+
 fn state_observation(name: &str, client: &Client<'_>) {
     println!(
         "state {name} {:?} wm={} active={} max_h={} max_v={} fullscreen={} hidden={}",
@@ -1077,6 +1078,72 @@ fn check_geometry_reentry(connection: &Connection, mode: &str) {
     }
 }
 
+fn check_focus_reentry(connection: &Connection) {
+    let titles = [c"GR8 Focus A", c"GR8 Focus B", c"GR8 Focus C"];
+    let mut windows = titles.map(|title| {
+        let client = Client::open(connection, SizeHints::default(), 300, 240);
+        let mut delete = connection.atom(c"WM_DELETE_WINDOW");
+        // SAFETY: Xlib copies the title and protocol from storage valid for
+        // these calls. The window belongs to the live local connection.
+        unsafe {
+            XStoreName(connection.0, client.id, title.as_ptr());
+            assert_ne!(XSetWMProtocols(connection.0, client.id, &mut delete, 1), 0);
+            XSync(connection.0, 0);
+        }
+        client.wait_for("focus candidate mapped", |_| true);
+        Some(client)
+    });
+
+    let protocols = connection.atom(c"WM_PROTOCOLS");
+    let delete = connection.atom(c"WM_DELETE_WINDOW");
+    std::fs::write("/run/test/gr8-focus-ready", []).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !Path::new("/run/test/gr8-focus-finished").exists() {
+        // SAFETY: XPending and XNextEvent use a live connection. Only
+        // ClientMessage events are read through that union member.
+        unsafe {
+            while XPending(connection.0) > 0 {
+                let mut event = Event { pad: [0; 24] };
+                XNextEvent(connection.0, &mut event);
+                if event.client_message.kind != 33 {
+                    continue;
+                }
+                let message = event.client_message;
+                if message.message_type == protocols
+                    && message.format == 32
+                    && message.data[0] == delete as c_long
+                {
+                    let target = windows
+                        .iter_mut()
+                        .find(|window| {
+                            window
+                                .as_ref()
+                                .is_some_and(|window| window.id == message.window)
+                        })
+                        .expect("delete request for a test window");
+                    drop(target.take());
+                    XSync(connection.0, 0);
+                }
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "missing XWayland focus probe result"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    let mut focused = 0;
+    let mut revert = 0;
+    // SAFETY: Xlib fills exactly one window ID and one integer on the live connection.
+    unsafe { XGetInputFocus(connection.0, &mut focused, &mut revert) };
+    for (label, client) in ["A", "B", "C"].into_iter().zip(&windows) {
+        let has_input = client.as_ref().is_some_and(|window| window.id == focused);
+        let is_active = client.as_ref().is_some_and(Client::active);
+        println!("focus X11 {label} input={has_input} active={is_active}");
+    }
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -1104,6 +1171,11 @@ fn main() {
     let display = unsafe { XOpenDisplay(ptr::null()) };
     assert!(!display.is_null(), "cannot open private XWayland display");
     let connection = Connection(display);
+
+    if std::env::var_os("GR8_FOCUS_TRACE").is_some() {
+        check_focus_reentry(&connection);
+        return;
+    }
 
     if let Ok(mode) = std::env::var("GR8_WINDOW_GEOMETRY_TEST") {
         check_geometry_reentry(&connection, &mode);

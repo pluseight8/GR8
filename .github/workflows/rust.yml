@@ -215,33 +215,44 @@ jobs:
               --logbase focus-activation wayland-xdg-activation || status=1
           done
           exit "$status"
-      - name: Compare native focus reentry and Wayland seat events
+      - name: Compare native focus reentry on Wayland and XWayland
         id: focus-reentry
         if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
         env:
           GSETTINGS_BACKEND: memory
           GSK_RENDERER: cairo
           LIBGL_ALWAYS_SOFTWARE: 1
+          __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
         run: |
           rustc --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs -o build/focus-signals.so
           rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
           cargo build --locked --manifest-path settings/Cargo.toml --target-dir build/focus-client \
             --example wayland-config-trace
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY XAUTHORITY
           install -d -m 700 /run/test /home/test
+          install -d -m 1777 /tmp/.X11-unix
           export XDG_RUNTIME_DIR=/run/test WAYLAND_DISPLAY=wayland-0 HOME=/home/test
           status=0
           for tree in original mutter; do
             mkdir -p "build/focus-reentry/$tree"
-            for mode in normal signal blur destroy; do
-              rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
-              timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" <<'SESSION' || status=1
+            for backend in wayland xwayland; do
+              for mode in normal signal cross-signal blur destroy; do
+                rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
+                rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
+                timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
           set -euo pipefail
+          workspace="$PWD"
+          native_build="$workspace/build/$1"
           export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
-          export GSETTINGS_SCHEMA_DIR="$PWD/build/$1/data" GR8_FOCUS_TRACE="$2"
-          log="build/focus-reentry/$1/$2"
-          LD_PRELOAD="$PWD/build/focus-signals.so" "build/$1/src/mutter" \
-            --mutter-plugin "$PWD/build/$1/src/compositor/plugins/libdefault.so" \
-            --wayland --headless --no-x11 --virtual-monitor 800x600 > "$log-observer.log" 2>&1 &
+          export GSETTINGS_SCHEMA_DIR="$native_build/data" GR8_FOCUS_TRACE="$2"
+          log="$workspace/build/focus-reentry/$1/$3-$2"
+          options=(--wayland --headless --virtual-monitor 800x600)
+          if [[ "$3" == wayland ]]; then options+=(--no-x11); fi
+          (
+            cd "$native_build"
+            exec env LD_PRELOAD="$workspace/build/focus-signals.so" ./src/mutter \
+              --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" "${options[@]}"
+          ) > "$log-observer.log" 2>&1 &
           compositor=$!
           cleanup() {
             kill "$compositor" 2>/dev/null || true
@@ -254,8 +265,18 @@ jobs:
             sleep .1
           done
           test -S /run/test/wayland-0
-          build/focus-client/debug/examples/wayland-config-trace > "$log-wire.log" 2>&1
+          if [[ "$3" == wayland ]]; then
+            build/focus-client/debug/examples/wayland-config-trace > "$log-wire.log" 2>&1
+          else
+            DISPLAY=$(sed -nE 's/.*Using public X11 display (:[[:digit:]]+),.*/\1/p' "$log-observer.log")
+            XAUTHORITY=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type f -name '.mutter-Xwaylandauth.*')
+            test -S "/tmp/.X11-unix/X${DISPLAY#:}"
+            test -s "$XAUTHORITY"
+            export DISPLAY XAUTHORITY
+            build/probe-xwayland-geometry > "$log-wire.log" 2>&1
+          fi
           SESSION
+              done
             done
           done
           build/probe-focus-reentry || status=1
@@ -327,11 +348,13 @@ jobs:
           done
           exit "$status"
       - name: Preserve failing native test diagnostics
-        if: ${{ failure() && (steps.native-scenarios.outcome == 'failure' || steps.focus-reentry.outcome == 'failure' || steps.focus-activation-live.outcome == 'failure') }}
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutter-native-test-results-${{ github.run_attempt }}
           path: |
+            build/*.exports
+            build/*.gir
             build/*/meson-logs/geometry-*.junit.xml
             build/*/meson-logs/focus-*.junit.xml
             build/focus-reentry/*/*.log

@@ -129,6 +129,7 @@ typedef struct _MetaDisplayPrivate
   gboolean enable_input_capture;
 
   guint64 focus_operation;
+  gboolean emitting_focus_window;
   gboolean focus_window_needs_notify;
 
   MetaWindow *pointer_window;
@@ -1441,8 +1442,6 @@ apply_display_focus_effect (gpointer              data,
     {
     case GR8_DISPLAY_FOCUS_BEGIN:
       {
-        GSignalInvocationHint *emission;
-
         if (!focus_target_is_available (focus))
           return 0;
 
@@ -1455,9 +1454,9 @@ apply_display_focus_effect (gpointer              data,
           return 0;
 
         /* A backend can connect after another listener, e.g. when Xwayland
-         * starts on demand. Do not deliver a superseded request to it. */
-        emission = g_signal_get_invocation_hint (display);
-        if (emission && emission->signal_id == display_signals[FOCUS_WINDOW])
+         * starts on demand. The outstanding focus signal can be underneath
+         * another display signal in the current call stack. */
+        if (priv->emitting_focus_window)
           g_signal_stop_emission (display, display_signals[FOCUS_WINDOW], 0);
 
         focus->generation = ++priv->focus_operation;
@@ -1466,9 +1465,15 @@ apply_display_focus_effect (gpointer              data,
         break;
       }
     case GR8_DISPLAY_FOCUS_REQUEST_BACKEND:
-      g_signal_emit (display, display_signals[FOCUS_WINDOW], 0,
-                     target, ms2us (focus->timestamp));
-      break;
+      {
+        gboolean was_emitting = priv->emitting_focus_window;
+
+        priv->emitting_focus_window = TRUE;
+        g_signal_emit (display, display_signals[FOCUS_WINDOW], 0,
+                       target, ms2us (focus->timestamp));
+        priv->emitting_focus_window = was_emitting;
+        break;
+      }
     case GR8_DISPLAY_FOCUS_BLUR:
       if (display->focus_window)
         {

@@ -43,6 +43,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn g_object_ref(object: Object) -> Object;
     fn g_object_unref(object: Object);
+    fn g_object_notify(object: Object, property: *const c_char);
     fn g_object_set_data_full(
         object: Object,
         key: *const c_char,
@@ -103,6 +104,7 @@ struct Probe {
 thread_local! {
     static PROBE: Cell<Option<Probe>> = const { Cell::new(None) };
     static TRIGGERED: Cell<bool> = const { Cell::new(false) };
+    static BRIDGING_SIGNAL: Cell<bool> = const { Cell::new(false) };
     static UNMANAGED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -147,21 +149,27 @@ unsafe fn label(window: Object) -> &'static str {
     }
 }
 
-unsafe extern "C" fn focus_signal(_: Object, target: Object, _: i64, _: Object) {
+unsafe extern "C" fn focus_signal(display: Object, target: Object, _: i64, _: Object) {
     let Some(probe) = PROBE.get() else {
         return;
     };
     unsafe {
         println!("focus signal {}", label(target));
         if target != probe.windows[1]
-            || !matches!(mode(), "signal" | "destroy")
+            || !matches!(mode(), "signal" | "cross-signal" | "destroy")
             || TRIGGERED.replace(true)
         {
             return;
         }
         if mode() == "signal" {
             println!("focus nested C");
-            (api().window_focus)(probe.windows[2], probe.timestamp.wrapping_add(1));
+            (api().window_focus)(probe.windows[2], probe.timestamp);
+            return;
+        }
+        if mode() == "cross-signal" {
+            println!("focus bridge through display notify");
+            BRIDGING_SIGNAL.set(true);
+            g_object_notify(display, c"focus-window".as_ptr());
             return;
         }
         println!("focus close B");
@@ -178,18 +186,22 @@ unsafe extern "C" fn focus_signal(_: Object, target: Object, _: i64, _: Object) 
 }
 
 unsafe extern "C" fn display_notify(display: Object, _: Object, _: Object) {
-    if PROBE.get().is_some() {
+    if let Some(probe) = PROBE.get() {
         unsafe {
             println!(
                 "focus notify display {}",
                 label((api().display_get_focus_window)(display))
             );
+            if BRIDGING_SIGNAL.replace(false) {
+                println!("focus nested C");
+                (api().window_focus)(probe.windows[2], probe.timestamp);
+            }
         }
     }
 }
 
 unsafe extern "C" fn late_focus_signal(_: Object, target: Object, _: i64, _: Object) {
-    if PROBE.get().is_some() && mode() == "signal" {
+    if PROBE.get().is_some() && matches!(mode(), "signal" | "cross-signal") {
         unsafe { println!("focus late listener {}", label(target)) };
     }
 }
@@ -203,7 +215,7 @@ unsafe extern "C" fn appearance_notify(window: Object, _: Object, _: Object) {
         println!("focus notify window {} {focused}", label(window));
         if mode() == "blur" && window == probe.windows[0] && !focused && !TRIGGERED.replace(true) {
             println!("focus nested C");
-            (api().window_activate)(probe.windows[2], probe.timestamp.wrapping_add(1));
+            (api().window_activate)(probe.windows[2], probe.timestamp);
         }
     }
 }

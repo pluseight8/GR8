@@ -70,12 +70,14 @@ Rust replaces the sequencing in `meta_window_focus` and
 `meta_display_update_focus_window` implementation. It also chooses MRU
 insertion policy while `MetaWorkspace` owns its original lists. C adapts
 the GObject, Clutter, cgroup and protocol operations. `MetaDisplay` still
-owns the focused window and timestamps. Its operation generation and
-pending-notification bit track synchronous reentry, without holding another
-focused window or sharing counters with either protocol.
+owns the focused window and timestamps. Its operation generation, active
+signal scope and pending-notification bit track synchronous reentry,
+without holding another focused window or sharing counters with either
+protocol.
 
 The [focus comparison](CHECKS.md#focus-in-the-native-comparative-ci)
-reproduces three inherited failures on pinned 51.1. GR8 lets nested
+reproduces three inherited failures on pinned 51.1 and covers nested
+focus routed through a second display signal. GR8 lets nested
 focus requests complete without publishing the superseded target and
 preserves the prior live target when a handler closes the new one. The
 backend receives a corrected target, or a clear if the prior target is
@@ -506,7 +508,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 4056 | 218210 | 1.82% |
+| Mutter core and backends | 4056 | 218215 | 1.82% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
