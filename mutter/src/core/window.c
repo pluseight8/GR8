@@ -215,6 +215,7 @@ typedef struct _MetaWindowPrivate
   guint64 pending_config_serial;
   guint64 geometry_serial;
   guint64 layout_serial;
+  guint64 monitor_transition_serial;
 
   gboolean is_ready;
 } MetaWindowPrivate;
@@ -4148,9 +4149,15 @@ meta_window_update_for_monitors_changed (MetaWindow *window)
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
 #endif
+  g_autoptr (MetaWindow) held_window = NULL;
   MetaLogicalMonitor *old, *new;
+  guint64 layout_serial;
 
-  priv->layout_serial++;
+  if (window->unmanaging)
+    return;
+
+  held_window = g_object_ref (window);
+  layout_serial = ++priv->layout_serial;
 
   if (meta_window_has_fullscreen_monitors (window))
     meta_window_clear_fullscreen_monitors (window);
@@ -4159,7 +4166,8 @@ meta_window_update_for_monitors_changed (MetaWindow *window)
     {
       meta_window_update_monitor (window,
                                   META_WINDOW_UPDATE_MONITOR_FLAGS_FORCE);
-      g_set_object (&window->target_monitor, window->monitor);
+      if (!window->unmanaging && layout_serial == priv->layout_serial)
+        g_set_object (&window->target_monitor, window->monitor);
       goto out;
     }
 
@@ -4202,6 +4210,9 @@ meta_window_update_for_monitors_changed (MetaWindow *window)
     }
 
 out:
+  if (window->unmanaging || layout_serial != priv->layout_serial)
+    return;
+
   g_assert (!window->monitor ||
             g_list_find (meta_monitor_manager_get_logical_monitors (monitor_manager),
                          window->monitor));
@@ -4217,53 +4228,181 @@ out:
   meta_window_on_all_workspaces_changed (window);
 }
 
+typedef struct
+{
+  MetaWindow *window;
+  MetaLogicalMonitor *old;
+  MetaLogicalMonitor *selected;
+  MetaWindowUpdateMonitorFlags flags;
+  guint64 layout_serial;
+  guint64 transition_serial;
+} Gr8MonitorTransition;
+
+enum
+{
+  GR8_MONITOR_SELECT_MAIN,
+  GR8_MONITOR_UPDATE_STICKY,
+  GR8_MONITOR_JOIN_ACTIVE_WORKSPACE,
+  GR8_MONITOR_UPDATE_BACKEND_SCALE,
+  GR8_MONITOR_LEAVE_OLD,
+  GR8_MONITOR_ENTER_NEW,
+  GR8_MONITOR_NOTIFY_MAIN,
+  GR8_MONITOR_RECALCULATE_FEATURES,
+  GR8_MONITOR_CHECK_FULLSCREEN,
+  GR8_MONITOR_SELECT_HIGHEST_SCALE,
+  GR8_MONITOR_NOTIFY_HIGHEST_SCALE,
+};
+
+enum
+{
+  GR8_MONITOR_CURRENT = 1 << 0,
+  GR8_MONITOR_MAIN_CHANGED = 1 << 1,
+  GR8_MONITOR_HAS_OLD = 1 << 2,
+  GR8_MONITOR_HAS_NEW = 1 << 3,
+  GR8_MONITOR_ACTIVE_WORKSPACE_REQUIRED = 1 << 4,
+  GR8_MONITOR_HIGHEST_SCALE_CHANGED = 1 << 5,
+};
+
+__attribute__ ((visibility ("hidden")))
+void gr8_update_window_monitor (gpointer  context,
+                                guint     flags,
+                                guint   (*apply) (gpointer, guint));
+
+static gboolean
+gr8_monitor_transition_is_current (const Gr8MonitorTransition *transition)
+{
+  MetaWindow *window = transition->window;
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return !window->unmanaging &&
+         transition->layout_serial == priv->layout_serial &&
+         transition->transition_serial == priv->monitor_transition_serial;
+}
+
+static guint
+gr8_apply_monitor_effect (gpointer context,
+                          guint    effect)
+{
+  Gr8MonitorTransition *transition = context;
+  MetaWindow *window = transition->window;
+  guint status = 0;
+
+  switch (effect)
+    {
+    case GR8_MONITOR_SELECT_MAIN:
+      {
+        MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+        META_WINDOW_GET_CLASS (window)->update_main_monitor (window, transition->flags);
+        if (!gr8_monitor_transition_is_current (transition))
+          return 0;
+
+        g_set_object (&transition->selected, window->monitor);
+        if (transition->old != transition->selected)
+          {
+            transition->transition_serial = ++priv->monitor_transition_serial;
+            status |= GR8_MONITOR_MAIN_CHANGED;
+          }
+        if (transition->old)
+          status |= GR8_MONITOR_HAS_OLD;
+        if (transition->selected)
+          status |= GR8_MONITOR_HAS_NEW;
+      }
+      break;
+    case GR8_MONITOR_UPDATE_STICKY:
+      {
+        MetaWorkspaceManager *manager;
+
+        meta_window_on_all_workspaces_changed (window);
+        if (!gr8_monitor_transition_is_current (transition))
+          return 0;
+
+        manager = window->display->workspace_manager;
+        if (meta_prefs_get_workspaces_only_on_primary () &&
+            window->monitor && meta_window_is_on_primary_monitor (window) &&
+            manager->active_workspace && manager->active_workspace != window->workspace)
+          status |= GR8_MONITOR_ACTIVE_WORKSPACE_REQUIRED;
+      }
+      break;
+    case GR8_MONITOR_JOIN_ACTIVE_WORKSPACE:
+      {
+        /* Keep a visible user-moved window on the active workspace when it
+         * returns to the primary monitor. Hold the workspace during signals. */
+        MetaWorkspace *workspace = g_object_ref (window->display->workspace_manager->active_workspace);
+
+        meta_window_change_workspace (window, workspace);
+        g_object_unref (workspace);
+      }
+      break;
+    case GR8_MONITOR_UPDATE_BACKEND_SCALE:
+      META_WINDOW_GET_CLASS (window)->main_monitor_changed (window, transition->old);
+      break;
+    case GR8_MONITOR_LEAVE_OLD:
+      g_signal_emit_by_name (window->display, "window-left-monitor",
+                             transition->old->number, window);
+      break;
+    case GR8_MONITOR_ENTER_NEW:
+      g_signal_emit_by_name (window->display, "window-entered-monitor",
+                             transition->selected->number, window);
+      break;
+    case GR8_MONITOR_NOTIFY_MAIN:
+      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_MAIN_MONITOR]);
+      break;
+    case GR8_MONITOR_RECALCULATE_FEATURES:
+      /* The work area changes the maximize capability. */
+      meta_window_recalc_features (window);
+      break;
+    case GR8_MONITOR_CHECK_FULLSCREEN:
+      meta_display_queue_check_fullscreen (window->display);
+      break;
+    case GR8_MONITOR_SELECT_HIGHEST_SCALE:
+      {
+        MetaLogicalMonitor *monitor;
+        int width, height;
+
+        meta_window_config_get_size (window->config, &width, &height);
+        monitor = width > 0 && height > 0
+          ? meta_window_find_highest_scale_monitor_from_frame_rect (window)
+          : window->monitor;
+        if (g_set_object (&window->highest_scale_monitor, monitor))
+          status |= GR8_MONITOR_HIGHEST_SCALE_CHANGED;
+      }
+      break;
+    case GR8_MONITOR_NOTIFY_HIGHEST_SCALE:
+      g_signal_emit (window, window_signals[HIGHEST_SCALE_MONITOR_CHANGED], 0);
+      break;
+    default:
+      g_assert_not_reached ();
+    }
+
+  if (!gr8_monitor_transition_is_current (transition) ||
+      transition->selected != window->monitor)
+    return 0;
+
+  return GR8_MONITOR_CURRENT | status;
+}
+
 void
 meta_window_update_monitor (MetaWindow                   *window,
                             MetaWindowUpdateMonitorFlags  flags)
 {
-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-  g_autoptr (MetaLogicalMonitor) old = NULL;
-  MetaLogicalMonitor *new_highest_scale_monitor;
-  int frame_width, frame_height;
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  g_autoptr (MetaWindow) held_window = NULL;
+  Gr8MonitorTransition transition = {
+    .window = window,
+    .flags = flags,
+    .layout_serial = priv->layout_serial,
+    .transition_serial = priv->monitor_transition_serial,
+  };
 
-  g_set_object (&old, window->monitor);
-  META_WINDOW_GET_CLASS (window)->update_main_monitor (window, flags);
-  if (old != window->monitor)
-    {
-      meta_window_on_all_workspaces_changed (window);
+  if (window->unmanaging)
+    return;
 
-      /* If workspaces only on primary and we moved back to primary due to a user action,
-       * ensure that the window is now in that workspace. We do this because while
-       * the window is on a non-primary monitor it is always visible, so it would be
-       * very jarring if it disappeared when it crossed the monitor border.
-       * The one time we want it to both change to the primary monitor and a non-active
-       * workspace is when dropping the window on some other workspace thumbnail directly.
-       * That should be handled by explicitly moving the window before changing the
-       * workspace.
-       */
-      if (meta_prefs_get_workspaces_only_on_primary () &&
-          flags & META_WINDOW_UPDATE_MONITOR_FLAGS_USER_OP &&
-          window->monitor && meta_window_is_on_primary_monitor (window) &&
-          workspace_manager->active_workspace != window->workspace)
-        meta_window_change_workspace (window, workspace_manager->active_workspace);
-
-      meta_window_main_monitor_changed (window, old);
-
-      /* If we're changing monitors, we need to update the has_maximize_func flag,
-       * as the working area has changed. */
-      meta_window_recalc_features (window);
-
-      meta_display_queue_check_fullscreen (window->display);
-    }
-
-  meta_window_config_get_size (window->config, &frame_width, &frame_height);
-
-  new_highest_scale_monitor = frame_width > 0 && frame_height > 0
-    ? meta_window_find_highest_scale_monitor_from_frame_rect (window)
-    : window->monitor;
-
-  if (g_set_object (&window->highest_scale_monitor, new_highest_scale_monitor))
-    g_signal_emit (window, window_signals[HIGHEST_SCALE_MONITOR_CHANGED], 0);
+  held_window = g_object_ref (window);
+  g_set_object (&transition.old, window->monitor);
+  gr8_update_window_monitor (&transition, flags, gr8_apply_monitor_effect);
+  g_clear_object (&transition.selected);
+  g_clear_object (&transition.old);
 }
 
 typedef struct

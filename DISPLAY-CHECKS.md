@@ -42,7 +42,7 @@ display_probe() {
     state_test=1
   elif [[ "$scenario" == trace || "$scenario" == axis-* || "$scenario" == geometry-* ]]; then
     probe=wayland-config-trace
-    observer=(--setenv GR8_WINDOW_CONFIG_TRACE 1
+    observer=(--setenv GR8_WINDOW_CONFIG_TRACE 1 --setenv GR8_MONITOR_TRACE 1
       --ro-bind "$W/window-config-signals.so" /window-config-signals.so)
     if [[ "$scenario" == axis-* ]]; then
       observer+=(--setenv GR8_WINDOW_AXIS_TEST "${scenario#axis-}")
@@ -98,6 +98,7 @@ display_probe() {
       "$out/shell.log" >"$out/disposed.txt"
   elif [[ "$scenario" == trace ]]; then
     grep -E '^(protocol|gobject) ' "$out/shell.log" >"$out/layout.txt"
+    grep '^monitor ' "$out/shell.log" >"$out/monitors.txt"
     grep -q '^protocol complete$' "$out/layout.txt"
     grep -q '^gobject configure ' "$out/layout.txt"
     grep -q '^gobject unmanaged ' "$out/layout.txt"
@@ -119,6 +120,7 @@ for scenario in layout state trace; do
   done
 done
 cmp "$W/display-state-original/disposed.txt" "$W/display-state-fork/disposed.txt"
+cmp "$W/display-trace-original/monitors.txt" "$W/display-trace-fork/monitors.txt"
 
 display_probe original "$W/placement-original" axis-compare
 display_probe fork "$W/placement-fork" axis-compare
@@ -144,6 +146,8 @@ for mode in compare monitor nested resize-nested; do
     *) diff <(grep '^geometry end ' "$original") <(grep '^geometry end ' "$fork") ;;
   esac
 done
+diff <(grep '^monitor ' "$W/display-geometry-monitor-original/shell.log") \
+     <(grep '^monitor ' "$W/display-geometry-monitor-fork/shell.log")
 for mode in destroy monitor-destroy; do
   display_probe fork "$W/placement-fork" "geometry-$mode"
   grep -q '^geometry end .*monitor=-1$' "$W/display-geometry-$mode-fork/layout.txt"

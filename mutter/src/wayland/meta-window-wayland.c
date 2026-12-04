@@ -710,6 +710,7 @@ meta_window_wayland_update_main_monitor (MetaWindow                   *window,
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
+  MetaWaylandSurface *surface = wl_window->surface;
   MetaWindow *toplevel_window;
   MetaLogicalMonitor *from;
   MetaLogicalMonitor *to;
@@ -718,15 +719,38 @@ meta_window_wayland_update_main_monitor (MetaWindow                   *window,
   float scale;
   MtkRectangle frame_rect;
 
+  if (window->unmanaging || !surface)
+    return;
+
   from = window->monitor;
 
   /* If the window is not a toplevel window (i.e. it's a popup window) just use
    * the monitor of the toplevel. */
-  toplevel_window = meta_wayland_surface_get_toplevel_window (wl_window->surface);
+  toplevel_window = meta_wayland_surface_get_toplevel_window (surface);
   if (toplevel_window != window)
     {
-      meta_window_update_monitor (toplevel_window, flags);
-      g_set_object (&window->monitor, toplevel_window->monitor);
+      g_autoptr (MetaWindow) held_window = NULL;
+      g_autoptr (MetaWindow) held_toplevel = NULL;
+      g_autoptr (MetaWaylandSurface) held_surface = NULL;
+      g_autoptr (MetaLogicalMonitor) old_monitor = NULL;
+
+      if (!toplevel_window || toplevel_window->unmanaging)
+        return;
+
+      held_window = g_object_ref (window);
+      held_toplevel = g_object_ref (toplevel_window);
+      held_surface = g_object_ref (surface);
+      g_set_object (&old_monitor, from);
+
+      meta_window_update_monitor (held_toplevel, flags);
+      /* Parent notifications can change the popup before this update resumes. */
+      if (held_window->unmanaging || held_toplevel->unmanaging ||
+          wl_window->surface != held_surface ||
+          held_window->monitor != old_monitor ||
+          meta_wayland_surface_get_toplevel_window (held_surface) != held_toplevel)
+        return;
+
+      g_set_object (&held_window->monitor, held_toplevel->monitor);
       return;
     }
 
@@ -787,25 +811,52 @@ meta_window_wayland_update_main_monitor (MetaWindow                   *window,
   g_set_object (&window->monitor, to);
 }
 
+static gboolean
+geometry_scale_update_is_current (MetaWindowWayland     *wl_window,
+                                  MetaLogicalMonitor    *monitor,
+                                  MetaWaylandSurface    *surface,
+                                  MetaWaylandSurfaceRole *role,
+                                  int                     applied_scale)
+{
+  MetaWindow *window = META_WINDOW (wl_window);
+
+  return !window->unmanaging &&
+         window->monitor == monitor &&
+         wl_window->geometry_scale == applied_scale &&
+         wl_window->surface == surface &&
+         (!surface || surface->role == role);
+}
+
 static void
 meta_window_wayland_main_monitor_changed (MetaWindow               *window,
                                           const MetaLogicalMonitor *old)
 {
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
+  g_autoptr (MetaWindow) held_window = NULL;
+  g_autoptr (MetaLogicalMonitor) monitor = NULL;
+  g_autoptr (MetaWaylandSurface) surface = NULL;
+  g_autoptr (MetaWaylandSurfaceRole) role = NULL;
   int old_geometry_scale = wl_window->geometry_scale;
   int geometry_scale;
   float scale_factor;
-  MetaWaylandSurface *surface;
   MtkRectangle frame_rect;
 
-  if (!window->monitor)
+  if (window->unmanaging || !window->monitor)
     return;
 
   geometry_scale = meta_window_wayland_get_geometry_scale (window);
-
-  if (!window->monitor ||
-      old_geometry_scale == geometry_scale)
+  if (old_geometry_scale == geometry_scale)
     return;
+
+  held_window = g_object_ref (window);
+  monitor = g_object_ref (window->monitor);
+  g_set_object (&surface, wl_window->surface);
+  if (surface)
+    {
+      g_set_object (&role, surface->role);
+      if (!role)
+        return;
+    }
 
   /* MetaWindow keeps its rectangles in the physical pixel coordinate space.
    * When the main monitor of a window changes, it can cause the corresponding
@@ -844,17 +895,25 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
                                         window,
                                         TRUE);
 
-  surface = wl_window->surface;
-  if (surface)
+  if (!geometry_scale_update_is_current (wl_window, monitor, surface, role,
+                                         old_geometry_scale))
+    return;
+
+  if (role)
     {
       MetaWaylandActorSurface *actor_surface =
-        META_WAYLAND_ACTOR_SURFACE (surface->role);
+        META_WAYLAND_ACTOR_SURFACE (role);
 
       meta_wayland_actor_surface_sync_actor_state (actor_surface);
+      if (!geometry_scale_update_is_current (wl_window, monitor, surface, role,
+                                             old_geometry_scale))
+        return;
     }
 
   set_geometry_scale_for_window (wl_window, geometry_scale);
-  meta_window_emit_size_changed (window);
+  if (geometry_scale_update_is_current (wl_window, monitor, surface, role,
+                                        geometry_scale))
+    meta_window_emit_size_changed (window);
 }
 
 static pid_t
@@ -1787,7 +1846,8 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
 
   meta_window_move_resize_internal (window, flags, place_flags, rect, NULL);
 
-  if (place_flags & META_PLACE_FLAG_CALCULATE)
+  /* The surface role holds the window across the move/resize signals. */
+  if (!window->unmanaging && (place_flags & META_PLACE_FLAG_CALCULATE))
     window->placed = TRUE;
 }
 

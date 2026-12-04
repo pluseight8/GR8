@@ -454,8 +454,36 @@ unsafe extern "C" fn monitor_notify(window: Object, _: Object, _: Object) {
     // The notify signal borrows the window. The staged test only observes the
     // property name here, so it does not fetch or retain the monitor object.
     unsafe {
-        if matches_window(MUTTER.get().unwrap(), window) {
+        let api = MUTTER.get().unwrap();
+        if matches_window(api, window) {
+            if monitor_trace_enabled() {
+                println!("monitor notify main={}", (api.monitor)(window));
+            }
             observe_geometry(window, c"main-monitor");
+        }
+    }
+}
+
+fn monitor_trace_enabled() -> bool {
+    env::var_os("GR8_MONITOR_TRACE").as_deref() == Some(OsStr::new("1"))
+}
+
+unsafe extern "C" fn display_monitor_signal(
+    _: Object,
+    number: c_int,
+    window: Object,
+    data: *const c_char,
+) {
+    // SAFETY: Display signals supply a live window and borrow the static
+    // label passed when connecting. No object pointers are retained.
+    unsafe {
+        let api = MUTTER.get().unwrap();
+        if matches_window(api, window) {
+            let event = CStr::from_ptr(data).to_string_lossy();
+            println!(
+                "monitor {event} output={number} main={}",
+                (api.monitor)(window)
+            );
         }
     }
 }
@@ -733,6 +761,19 @@ pub unsafe extern "C" fn meta_context_start(context: Object, error: *mut Object)
                     window_created as *const c_void,
                     ptr::null(),
                 );
+                if monitor_trace_enabled() {
+                    for (signal, label) in [
+                        (c"window-left-monitor", c"leave"),
+                        (c"window-entered-monitor", c"enter"),
+                    ] {
+                        connect(
+                            display,
+                            signal,
+                            display_monitor_signal as *const c_void,
+                            label.as_ptr(),
+                        );
+                    }
+                }
             }
         }
         result

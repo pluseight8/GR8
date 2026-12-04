@@ -1036,14 +1036,14 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
   MetaWaylandSurface *surface =
     meta_wayland_surface_role_get_surface (surface_role);
   MetaWaylandSurfaceRoleClass *surface_role_class;
-  MetaWindow *window;
+  g_autoptr (MetaWindow) window = NULL;
   MtkRectangle old_geometry;
   MtkRectangle window_geometry;
   gboolean update_min_size = FALSE;
   gboolean update_max_size = FALSE;
   gboolean geometry_changed;
 
-  window = meta_wayland_surface_get_window (surface);
+  g_set_object (&window, meta_wayland_surface_get_window (surface));
   if (!window)
     return;
 
@@ -1069,6 +1069,8 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
        pending->has_acked_configure_serial))
     {
       meta_window_wayland_finish_move_resize (window, window_geometry, pending);
+      if (window->unmanaging)
+        return;
     }
   else if (pending->dx != 0 || pending->dy != 0)
     {
@@ -1561,14 +1563,14 @@ meta_wayland_xdg_popup_post_apply_state (MetaWaylandSurfaceRole  *surface_role,
     meta_wayland_xdg_surface_get_instance_private (xdg_surface);
   MetaWaylandSurfaceRoleClass *surface_role_class =
     META_WAYLAND_SURFACE_ROLE_CLASS (meta_wayland_xdg_popup_parent_class);
-  MetaWindow *window;
+  g_autoptr (MetaWindow) window = NULL;
   MetaWindow *parent_window;
   MtkRectangle old_geometry;
   MtkRectangle window_geometry;
   MtkRectangle buffer_rect;
   MtkRectangle parent_buffer_rect;
 
-  window = meta_wayland_surface_get_window (surface);
+  g_set_object (&window, meta_wayland_surface_get_window (surface));
   if (!window)
     return;
 
@@ -1584,7 +1586,13 @@ meta_wayland_xdg_popup_post_apply_state (MetaWaylandSurfaceRole  *surface_role,
       pending->has_acked_configure_serial)
     meta_window_wayland_finish_move_resize (window, window_geometry, pending);
 
+  if (window->unmanaging || !xdg_popup->parent_surface)
+    return;
+
   parent_window = meta_wayland_surface_get_window (xdg_popup->parent_surface);
+  if (!parent_window)
+    return;
+
   meta_window_get_buffer_rect (window, &buffer_rect);
   meta_window_get_buffer_rect (parent_window, &parent_buffer_rect);
   if (!mtk_rectangle_overlap (&buffer_rect, &parent_buffer_rect) &&

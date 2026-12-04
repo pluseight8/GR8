@@ -2574,9 +2574,19 @@ meta_display_foreach_window (MetaDisplay           *display,
 
   windows = meta_display_list_windows (display, flags);
 
-  g_slist_foreach (windows, (GFunc) func, data);
+  /* Updating one window can emit signals that unmanage another window. */
+  for (GSList *l = windows; l; l = l->next)
+    g_object_ref (l->data);
 
-  g_slist_free (windows);
+  for (GSList *l = windows; l; l = l->next)
+    {
+      MetaWindow *window = l->data;
+
+      if (!window->unmanaging)
+        func (window, data);
+    }
+
+  g_slist_free_full (windows, g_object_unref);
 }
 
 static void

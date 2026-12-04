@@ -29,8 +29,8 @@ ownership or new non-Rust implementation code.
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
 | Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
 | Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, region operations and anchored popup geometry | Port the remaining placement lifecycle, frame integrations and window-specific constraints |
-| Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
-| Move and resize | Rust publishes backend results, checks operation freshness between effects and controls the interactive result rectangle | Move geometry preparation and monitor transitions into the same Rust pipeline |
+| Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order. Rust sequences window monitor transitions and effects | Port native monitor-selection hooks and directional neighbors. Verify physical hotplug and scale |
+| Move and resize | Rust publishes backend results, checks operation freshness between effects and controls the interactive result rectangle | Move geometry preparation into the same Rust pipeline |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
@@ -279,9 +279,27 @@ from Wayland configure serials. The GObject remains the geometry owner.
   and 1.5, stable rounding, fullscreen, tile matches and loss of all outputs.
   Four ELF symbol lists and four normalized GIR files matched the reference.
 
-The display runs use virtual outputs. Backend-specific configure handling,
-geometry preparation and main-monitor notification sequencing remain in C
-at this stage.
+- Rust now applies the monitor transition order from `meta_window_update_monitor`.
+  The backend still selects the main monitor using its protocol-specific
+  rules. During publication, Rust sequences stickiness and workspace effects,
+  backend scaling, leave and enter signals, the main-monitor property
+  notification, feature recalculation, fullscreen detection and highest-scale
+  notification. A same-monitor nested move keeps the transition current.
+  A replacement monitor, unmanage or layout change stops obsolete effects.
+  The deterministic test covers all 144 combinations of monitor identities,
+  flags, workspace policy and scale changes, and interruptions at every
+  effect. The isolated candidate passed 29 stacking and seven protocol
+  targets, with four ELF and four normalized GIR matches.
+- The monitor observer matched 11 Wayland and 15 XWayland events during
+  ordinary transitions and matched both protocols during nested removal
+  of the secondary output. It includes a Wayland transition where the
+  old and new monitors share a numeric index. The display walk holds its
+  window references across notifications. Wayland keeps the popup and parent
+  alive across recursive monitor selection and holds the commit window
+  across geometry publication.
+
+The display runs use virtual outputs. Backend-specific configure handling
+and geometry preparation remain in C at this stage.
 
 ## Rust source by component
 
@@ -305,7 +323,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2381 | 217911 | 1.08% |
+| Mutter core and backends | 2448 | 218104 | 1.11% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

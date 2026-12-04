@@ -49,7 +49,7 @@ xwayland_probe() {
       fi
       trace=()
       if [[ "$mixed" == 1 ]]; then
-        trace=(GR8_WINDOW_CONFIG_TRACE=xwayland LD_PRELOAD=/window-config-signals.so)
+        trace=(GR8_WINDOW_CONFIG_TRACE=xwayland GR8_MONITOR_TRACE=1 LD_PRELOAD=/window-config-signals.so)
       fi
       env "${trace[@]}" gnome-shell --wayland --headless "${monitors[@]}" \
         >/output/shell.log 2>&1 &
@@ -115,9 +115,12 @@ done
 for tree in original fork; do
   out="$W/xwayland-$tree-1440x900-mixed"
   grep '^gobject ' "$out/shell.log" >"$out/gobject.txt"
+  grep '^monitor ' "$out/shell.log" >"$out/monitors.txt"
 done
 cmp "$W/xwayland-original-1440x900-mixed/gobject.txt" \
     "$W/xwayland-fork-1440x900-mixed/gobject.txt"
+cmp "$W/xwayland-original-1440x900-mixed/monitors.txt" \
+    "$W/xwayland-fork-1440x900-mixed/monitors.txt"
 
 for mode in compare monitor nested resize-nested; do
   xwayland_probe original 1440x900 "$W/placement-original" "geometry-$mode"
@@ -131,6 +134,8 @@ for mode in compare monitor nested resize-nested; do
     *) diff <(grep '^geometry end ' "$original") <(grep '^geometry end ' "$fork") ;;
   esac
 done
+diff <(grep '^monitor ' "$W/xwayland-original-1440x900-geometry-monitor/shell.log") \
+     <(grep '^monitor ' "$W/xwayland-fork-1440x900-geometry-monitor/shell.log")
 for mode in destroy monitor-destroy; do
   xwayland_probe fork 1440x900 "$W/placement-fork" "geometry-$mode"
   grep -q '^geometry end .*monitor=-1$' "$W/xwayland-fork-1440x900-geometry-$mode/coordinates.txt"

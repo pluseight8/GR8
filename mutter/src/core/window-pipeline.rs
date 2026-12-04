@@ -83,10 +83,87 @@ unsafe extern "C" fn gr8_finish_move_resize(
     )
 }
 
+const CURRENT: c_uint = 1 << 0;
+const MAIN_CHANGED: c_uint = 1 << 1;
+const HAS_OLD_MONITOR: c_uint = 1 << 2;
+const HAS_NEW_MONITOR: c_uint = 1 << 3;
+const ACTIVE_WORKSPACE_REQUIRED: c_uint = 1 << 4;
+const HIGHEST_SCALE_CHANGED: c_uint = 1 << 5;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+enum MonitorEffect {
+    SelectMain = 0,
+    UpdateSticky = 1,
+    JoinActiveWorkspace = 2,
+    UpdateBackendScale = 3,
+    LeaveOldMonitor = 4,
+    EnterNewMonitor = 5,
+    NotifyMain = 6,
+    RecalculateFeatures = 7,
+    CheckFullscreen = 8,
+    SelectHighestScale = 9,
+    NotifyHighestScale = 10,
+}
+
+fn update_monitor(flags: c_uint, mut apply: impl FnMut(MonitorEffect) -> c_uint) {
+    use MonitorEffect::*;
+
+    let selected = apply(SelectMain);
+    if selected & CURRENT == 0 {
+        return;
+    }
+
+    if selected & MAIN_CHANGED != 0 {
+        let sticky = apply(UpdateSticky);
+        if sticky & CURRENT == 0 {
+            return;
+        }
+        let user_operation = flags & 1 != 0;
+        if user_operation
+            && sticky & ACTIVE_WORKSPACE_REQUIRED != 0
+            && apply(JoinActiveWorkspace) & CURRENT == 0
+        {
+            return;
+        }
+        if apply(UpdateBackendScale) & CURRENT == 0
+            || (selected & HAS_OLD_MONITOR != 0 && apply(LeaveOldMonitor) & CURRENT == 0)
+            || (selected & HAS_NEW_MONITOR != 0 && apply(EnterNewMonitor) & CURRENT == 0)
+            || apply(NotifyMain) & CURRENT == 0
+            || apply(RecalculateFeatures) & CURRENT == 0
+            || apply(CheckFullscreen) & CURRENT == 0
+        {
+            return;
+        }
+    }
+
+    if apply(SelectHighestScale) & (CURRENT | HIGHEST_SCALE_CHANGED)
+        == CURRENT | HIGHEST_SCALE_CHANGED
+    {
+        apply(NotifyHighestScale);
+    }
+}
+
+/// # Safety
+/// The synchronous callback owns the object references and reports whether
+/// its monitor transition is still current after every reentrant effect.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_update_window_monitor(
+    context: *mut c_void,
+    flags: c_uint,
+    apply: unsafe extern "C" fn(*mut c_void, c_uint) -> c_uint,
+) {
+    // SAFETY: The caller keeps context and its GObjects alive throughout the call.
+    update_monitor(flags, |effect| unsafe { apply(context, effect as c_uint) });
+}
+
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
     use GeometryEffect::*;
+    use std::{vec, vec::Vec};
 
     #[test]
     fn completion_preserves_effect_order() {
@@ -136,6 +213,66 @@ mod tests {
                 }
             ));
             assert_eq!(last_effect, Some(signal));
+        }
+    }
+
+    #[test]
+    fn monitor_effect_order_and_invalidation() {
+        use MonitorEffect::*;
+
+        for old in 0..3 {
+            for new in 0..3 {
+                for flags in 0..4 {
+                    for join in [false, true] {
+                        for rescale in [false, true] {
+                            let mut expected = vec![SelectMain];
+                            if old != new {
+                                expected.push(UpdateSticky);
+                                if flags & 1 != 0 && join {
+                                    expected.push(JoinActiveWorkspace);
+                                }
+                                expected.push(UpdateBackendScale);
+                                if old != 0 {
+                                    expected.push(LeaveOldMonitor);
+                                }
+                                if new != 0 {
+                                    expected.push(EnterNewMonitor);
+                                }
+                                expected.extend([NotifyMain, RecalculateFeatures, CheckFullscreen]);
+                            }
+                            expected.push(SelectHighestScale);
+                            if rescale {
+                                expected.push(NotifyHighestScale);
+                            }
+                            for stop_after in 1..=expected.len() + 1 {
+                                let mut actual = Vec::new();
+                                update_monitor(flags, |effect| {
+                                    actual.push(effect);
+                                    if actual.len() == stop_after {
+                                        return 0;
+                                    }
+                                    CURRENT
+                                        | match effect {
+                                            SelectMain => {
+                                                (c_uint::from(old != new) * MAIN_CHANGED)
+                                                    | (c_uint::from(old != 0) * HAS_OLD_MONITOR)
+                                                    | (c_uint::from(new != 0) * HAS_NEW_MONITOR)
+                                            }
+                                            UpdateSticky => {
+                                                c_uint::from(join) * ACTIVE_WORKSPACE_REQUIRED
+                                            }
+                                            SelectHighestScale => {
+                                                c_uint::from(rescale) * HIGHEST_SCALE_CHANGED
+                                            }
+                                            _ => 0,
+                                        }
+                                });
+                                assert_eq!(actual, expected[..stop_after.min(expected.len())]);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
