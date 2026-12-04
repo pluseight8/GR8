@@ -52,6 +52,7 @@ struct Client {
     staged_layout: Layout,
     received: usize,
     pending: Vec<Configure>,
+    close_requested: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -123,6 +124,9 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if matches!(event, xdg_toplevel::Event::Close) {
+            client.close_requested = true;
+        }
         if let xdg_toplevel::Event::Configure {
             width,
             height,
@@ -209,6 +213,15 @@ struct Window {
 }
 
 impl Window {
+    fn destroy(self) {
+        self.toplevel.destroy();
+        self.xdg.destroy();
+        self.surface.destroy();
+        for buffer in self.buffers {
+            buffer.destroy();
+        }
+    }
+
     fn present(
         &mut self,
         client: &mut Client,
@@ -379,6 +392,33 @@ fn run() -> TestResult {
     )?;
     window.present(&mut client, &mut queue, &activated)?;
 
+    if let Ok(mode) = env::var("GR8_WINDOW_AXIS_TEST") {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        window.toplevel.set_maximized();
+        loop {
+            queue.roundtrip(&mut client)?;
+            if client.close_requested {
+                println!("axis client destroys window");
+                window.destroy();
+                queue.roundtrip(&mut client)?;
+                break;
+            }
+            if Path::new("/run/test/gr8-axis-complete").exists() {
+                window.destroy();
+                queue.roundtrip(&mut client)?;
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("missing axis test result or close request".into());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        if mode == "destroy" && !client.close_requested {
+            return Err("destruction case did not request client close".into());
+        }
+        return Ok(());
+    }
+
     let after = request(&client, "maximize without acknowledgement");
     window.toplevel.set_maximized();
     let maximize = wait_for_configure(&mut queue, &mut client, after, "maximize", maximized)?;
@@ -514,12 +554,7 @@ fn run() -> TestResult {
         "protocol destroy with pending configure {}",
         closing.ordinal
     );
-    window.toplevel.destroy();
-    window.xdg.destroy();
-    window.surface.destroy();
-    for buffer in window.buffers {
-        buffer.destroy();
-    }
+    window.destroy();
     queue.roundtrip(&mut client)?;
     println!("protocol complete");
     io::stdout().flush()?;

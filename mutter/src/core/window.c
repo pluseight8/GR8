@@ -150,12 +150,26 @@ static void unminimize_window_and_all_transient_parents (MetaWindow *window);
 
 static void reset_pending_auto_maximize (MetaWindow *window);
 
-static void apply_maximize_config (MetaWindow       *window,
-                                   MetaWindowConfig *config);
+typedef enum
+{
+  GR8_CONFIG_REQUEST = 0,
+  GR8_CONFIG_CONTINUE_FULLSCREEN = 1,
+  GR8_CONFIG_CONTINUE_MAXIMIZE = 2,
+} Gr8ConfigPhase;
+
+typedef struct
+{
+  MetaWindow *window;
+  MetaWindowConfig *config;
+  Gr8ConfigPhase phase;
+  guint64 serial;
+} Gr8ConfigDispatch;
+
+static void apply_maximize_config (Gr8ConfigDispatch *dispatch);
 
 static void meta_window_dispatch_config (MetaWindow       *window,
                                          MetaWindowConfig *config,
-                                         gboolean          fullscreen_only);
+                                         Gr8ConfigPhase    phase);
 
 static void meta_window_propagate_focus_appearance (MetaWindow *window,
                                                     gboolean    focused);
@@ -195,7 +209,9 @@ typedef struct _MetaWindowPrivate
   GHashTable *external_constraints;
 
   MetaWindowConfig *pending_config;
-  gboolean pending_config_fullscreen_only;
+  Gr8ConfigPhase pending_config_phase;
+  guint64 config_serial;
+  guint64 pending_config_serial;
 
   gboolean is_ready;
 } MetaWindowPrivate;
@@ -2869,16 +2885,6 @@ G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.bottom) -
 G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.left) -
                  G_STRUCT_OFFSET (MetaWindow, edge_constraints.top) == 3 * sizeof (guint));
 
-enum
-{
-  GR8_WINDOW_UNMAXIMIZE = 1,
-  GR8_WINDOW_MAXIMIZE = 2,
-};
-
-__attribute__ ((visibility ("hidden")))
-guint gr8_maximize_config_actions (guint old_flags,
-                                   guint new_flags);
-
 __attribute__ ((visibility ("hidden")))
 gboolean gr8_window_restore_uses_unconstrained (gboolean            placed,
                                                  const MtkRectangle *unconstrained);
@@ -3391,22 +3397,22 @@ tile_window (MetaWindow       *window,
 }
 
 static void
-untile_window (MetaWindow       *window,
-               MetaWindowConfig *config)
+untile_window (Gr8ConfigDispatch *dispatch)
 {
+  MetaWindow *window = dispatch->window;
+
   meta_window_config_set_tile_monitor_number (window->config, -1);
   meta_window_config_set_tile_mode (window->config, META_TILE_NONE);
-  apply_maximize_config (window, config);
+  apply_maximize_config (dispatch);
 }
 
 static void
-apply_tile_config (MetaWindow       *window,
-                   MetaWindowConfig *config)
+apply_tile_config (Gr8ConfigDispatch *dispatch)
 {
-  if (meta_window_config_get_tile_mode (config) != META_TILE_NONE)
-    tile_window (window, config);
+  if (meta_window_config_get_tile_mode (dispatch->config) != META_TILE_NONE)
+    tile_window (dispatch->window, dispatch->config);
   else
-    untile_window (window, config);
+    untile_window (dispatch);
 }
 
 void
@@ -3665,22 +3671,6 @@ meta_window_unmaximize (MetaWindow *window)
   g_return_if_fail (!window->override_redirect);
 
   meta_window_set_unmaximize_flags (window, META_MAXIMIZE_BOTH);
-}
-
-static void
-apply_maximize_config (MetaWindow       *window,
-                       MetaWindowConfig *config)
-{
-  MetaMaximizeFlags old_flags =
-    meta_window_config_get_maximize_flags (window->config);
-  MetaMaximizeFlags new_flags =
-    meta_window_config_get_maximize_flags (config);
-  guint actions = gr8_maximize_config_actions (old_flags, new_flags);
-
-  if (actions & GR8_WINDOW_UNMAXIMIZE)
-    unmaximize_window (window, config);
-  if (actions & GR8_WINDOW_MAXIMIZE)
-    maximize_window (window, config);
 }
 
 void
@@ -4772,7 +4762,8 @@ meta_window_idle_move_resize (MetaWindow *window)
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
   g_autoptr (MetaWindowConfig) pending = NULL;
-  gboolean fullscreen_only;
+  Gr8ConfigPhase phase;
+  gboolean pending_is_current;
   MetaMoveResizeFlags flags;
 
   meta_window_unqueue (window, META_QUEUE_MOVE_RESIZE);
@@ -4783,11 +4774,12 @@ meta_window_idle_move_resize (MetaWindow *window)
   if (!meta_window_is_ready (window))
     return;
 
-  fullscreen_only = priv->pending_config_fullscreen_only;
+  phase = priv->pending_config_phase;
+  pending_is_current = priv->pending_config_serial == priv->config_serial;
   pending = meta_window_take_pending_config (window);
-  if (pending)
+  if (pending && pending_is_current)
     {
-      meta_window_dispatch_config (window, pending, fullscreen_only);
+      meta_window_dispatch_config (window, pending, phase);
       return;
     }
 
@@ -8814,12 +8806,13 @@ gpointer gr8_take_window_config (gpointer *slot);
 static void
 meta_window_queue_config (MetaWindow       *window,
                           MetaWindowConfig *config,
-                          gboolean          fullscreen_only)
+                          Gr8ConfigPhase    phase)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
   /* Releasing a replaced request may synchronously reenter this slot. */
-  priv->pending_config_fullscreen_only = fullscreen_only;
+  priv->pending_config_phase = phase;
+  priv->pending_config_serial = priv->config_serial;
   gr8_queue_window_config ((gpointer *) &priv->pending_config, config);
 }
 
@@ -8828,8 +8821,90 @@ meta_window_take_pending_config (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  priv->pending_config_fullscreen_only = FALSE;
   return gr8_take_window_config ((gpointer *) &priv->pending_config);
+}
+
+static gboolean
+gr8_config_is_superseded (Gr8ConfigDispatch *dispatch)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (dispatch->window);
+
+  return dispatch->serial != priv->config_serial;
+}
+
+static gboolean
+gr8_config_should_defer (MetaWindow *window)
+{
+  MetaMonitorManager *monitor_manager =
+    meta_backend_get_monitor_manager (backend_from_window (window));
+
+  return meta_monitor_manager_is_headless (monitor_manager) ||
+         !meta_window_is_ready (window);
+}
+
+typedef struct
+{
+  guint current;
+  guint requested;
+  gboolean blocked;
+  gboolean defer;
+} Gr8MaximizeTransition;
+
+enum
+{
+  GR8_REMOVE_MAXIMIZE_AXES = 0,
+  GR8_ADD_MAXIMIZE_AXES = 1,
+  GR8_DEFER_MAXIMIZE = 2,
+};
+
+__attribute__ ((visibility ("hidden")))
+void gr8_apply_maximize_transition (gpointer               context,
+                                     Gr8MaximizeTransition (*read) (gpointer context),
+                                     void                  (*apply) (gpointer context, guint action));
+
+static Gr8MaximizeTransition
+gr8_maximize_read (gpointer context)
+{
+  Gr8ConfigDispatch *dispatch = context;
+  MetaWindow *window = dispatch->window;
+
+  if (window->unmanaging || gr8_config_is_superseded (dispatch))
+    return (Gr8MaximizeTransition) { .blocked = TRUE };
+
+  return (Gr8MaximizeTransition) {
+    .current = meta_window_config_get_maximize_flags (window->config),
+    .requested = meta_window_config_get_maximize_flags (dispatch->config),
+    .defer = gr8_config_should_defer (window),
+  };
+}
+
+static void
+gr8_maximize_apply (gpointer context,
+                    guint    action)
+{
+  Gr8ConfigDispatch *dispatch = context;
+
+  switch (action)
+    {
+    case GR8_REMOVE_MAXIMIZE_AXES:
+      unmaximize_window (dispatch->window, dispatch->config);
+      return;
+    case GR8_ADD_MAXIMIZE_AXES:
+      maximize_window (dispatch->window, dispatch->config);
+      return;
+    case GR8_DEFER_MAXIMIZE:
+      meta_window_queue_config (dispatch->window, dispatch->config,
+                                GR8_CONFIG_CONTINUE_MAXIMIZE);
+      return;
+    }
+
+  g_assert_not_reached ();
+}
+
+static void
+apply_maximize_config (Gr8ConfigDispatch *dispatch)
+{
+  gr8_apply_maximize_transition (dispatch, gr8_maximize_read, gr8_maximize_apply);
 }
 
 /* Shared with window-dispatch.rs. The callbacks observe and apply the live
@@ -8843,6 +8918,7 @@ typedef enum
   GR8_CONFIG_FULLSCREEN_CHANGED = 4,
   GR8_CONFIG_FLOATING_GEOMETRY = 5,
   GR8_CONFIG_HAS_POSITION = 6,
+  GR8_CONFIG_SUPERSEDED = 7,
 } Gr8ConfigQuery;
 
 typedef enum
@@ -8856,16 +8932,9 @@ typedef enum
   GR8_CONFIG_QUEUE_FULLSCREEN_IF_EMPTY = 6,
 } Gr8ConfigAction;
 
-typedef struct
-{
-  MetaWindow *window;
-  MetaWindowConfig *config;
-  gboolean fullscreen_only;
-} Gr8ConfigDispatch;
-
 __attribute__ ((visibility ("hidden")))
 void gr8_process_window_config (gpointer   context,
-                                gboolean   fullscreen_only,
+                                guint      phase,
                                 gboolean (*probe) (gpointer context, guint query),
                                 void     (*apply) (gpointer context, guint action));
 
@@ -8881,10 +8950,10 @@ gr8_config_probe (gpointer context,
     {
     case GR8_CONFIG_UNMANAGING:
       return window->unmanaging;
+    case GR8_CONFIG_SUPERSEDED:
+      return gr8_config_is_superseded (dispatch);
     case GR8_CONFIG_DEFER:
-      return meta_monitor_manager_is_headless (
-               meta_backend_get_monitor_manager (backend_from_window (window))) ||
-             !meta_window_is_ready (window);
+      return gr8_config_should_defer (window);
     case GR8_CONFIG_TILE_CHANGED:
       return tile_config_changed (window, config);
     case GR8_CONFIG_MAXIMIZE_CHANGED:
@@ -8917,17 +8986,17 @@ gr8_config_apply (gpointer context,
     {
     case GR8_CONFIG_QUEUE_FULLSCREEN_IF_EMPTY:
       /* A nested request may have already filled the pending slot. */
-      if (!priv->pending_config)
-        meta_window_queue_config (window, config, TRUE);
+      if (!priv->pending_config || priv->pending_config_serial != dispatch->serial)
+        meta_window_queue_config (window, config, GR8_CONFIG_CONTINUE_FULLSCREEN);
       return;
     case GR8_CONFIG_QUEUE:
-      meta_window_queue_config (window, config, dispatch->fullscreen_only);
+      meta_window_queue_config (window, config, dispatch->phase);
       return;
     case GR8_CONFIG_TILE:
-      apply_tile_config (window, config);
+      apply_tile_config (dispatch);
       return;
     case GR8_CONFIG_MAXIMIZE:
-      apply_maximize_config (window, config);
+      apply_maximize_config (dispatch);
       return;
     case GR8_CONFIG_FULLSCREEN:
       apply_fullscreen_config (window, config);
@@ -8947,20 +9016,22 @@ gr8_config_apply (gpointer context,
 static void
 meta_window_dispatch_config (MetaWindow       *window,
                              MetaWindowConfig *config,
-                             gboolean          fullscreen_only)
+                             Gr8ConfigPhase    phase)
 {
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  guint64 serial = ++priv->config_serial;
   g_autoptr (MetaWindow) held_window = g_object_ref (window);
   g_autoptr (MetaWindowConfig) held_config = g_object_ref (config);
-  Gr8ConfigDispatch dispatch = { held_window, held_config, fullscreen_only };
+  Gr8ConfigDispatch dispatch = { held_window, held_config, phase, serial };
 
-  gr8_process_window_config (&dispatch, fullscreen_only, gr8_config_probe, gr8_config_apply);
+  gr8_process_window_config (&dispatch, phase, gr8_config_probe, gr8_config_apply);
 }
 
 void
 meta_window_process_config (MetaWindow       *window,
                             MetaWindowConfig *config)
 {
-  meta_window_dispatch_config (window, config, FALSE);
+  meta_window_dispatch_config (window, config, GR8_CONFIG_REQUEST);
 }
 
 MetaGravity

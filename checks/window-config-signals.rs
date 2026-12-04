@@ -4,14 +4,29 @@
 
 use std::{
     env,
-    ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void},
+    ffi::{CStr, OsStr, c_char, c_int, c_uint, c_ulong, c_void},
     mem,
+    os::unix::ffi::OsStrExt,
     path::Path,
+    process::Command,
     ptr,
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU8, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 type Object = *mut c_void;
+
+#[repr(C)]
+struct LibraryInfo {
+    name: *const c_char,
+    base: Object,
+    symbol: *const c_char,
+    address: Object,
+}
 
 #[derive(Default)]
 #[repr(C)]
@@ -25,6 +40,7 @@ struct Rect {
 #[link(name = "dl")]
 unsafe extern "C" {
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn dladdr(address: *const c_void, info: *mut LibraryInfo) -> c_int;
 }
 
 #[link(name = "gobject-2.0")]
@@ -39,6 +55,19 @@ unsafe extern "C" {
     ) -> c_ulong;
     fn g_param_spec_get_name(spec: Object) -> *const c_char;
     fn g_object_get(object: Object, property: *const c_char, ...);
+    fn g_object_ref(object: Object) -> Object;
+    fn g_object_unref(object: Object);
+}
+
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_main_context_iteration(context: Object, may_block: c_int) -> c_int;
+    fn g_idle_add_full(
+        priority: c_int,
+        callback: unsafe extern "C" fn(Object) -> c_int,
+        data: Object,
+        destroy: unsafe extern "C" fn(Object),
+    ) -> c_uint;
 }
 
 // Resolve against the live compositor only in Shell. An inherited preload in a
@@ -53,9 +82,18 @@ struct Mutter {
     config_rect: unsafe extern "C" fn(Object) -> Rect,
     config_fullscreen: unsafe extern "C" fn(Object) -> c_int,
     config_maximized: unsafe extern "C" fn(Object) -> c_uint,
+    axes: unsafe extern "C" fn(Object) -> c_uint,
+    set_axes: unsafe extern "C" fn(Object, c_uint),
+    unset_axes: unsafe extern "C" fn(Object, c_uint),
+    new_config: unsafe extern "C" fn() -> Object,
+    set_config_axes: unsafe extern "C" fn(Object, c_uint),
+    close: unsafe extern "C" fn(Object, c_uint),
+    window_display: unsafe extern "C" fn(Object) -> Object,
+    time: unsafe extern "C" fn(Object) -> c_uint,
 }
 
 static MUTTER: OnceLock<Mutter> = OnceLock::new();
+static AXIS_PROGRESS: AtomicU8 = AtomicU8::new(0);
 
 fn next_symbol(name: &CStr) -> *mut c_void {
     // On Linux glibc the RTLD_NEXT pseudo-handle is (void *) -1. The loader
@@ -109,6 +147,32 @@ fn load_mutter(title_filter: &'static [u8]) -> Result<Mutter, &'static CStr> {
             c"meta_window_config_get_maximize_flags",
             unsafe extern "C" fn(Object) -> c_uint
         ),
+        axes: function!(
+            c"meta_window_get_maximize_flags",
+            unsafe extern "C" fn(Object) -> c_uint
+        ),
+        set_axes: function!(
+            c"meta_window_set_maximize_flags",
+            unsafe extern "C" fn(Object, c_uint)
+        ),
+        unset_axes: function!(
+            c"meta_window_set_unmaximize_flags",
+            unsafe extern "C" fn(Object, c_uint)
+        ),
+        new_config: function!(c"meta_window_config_new", unsafe extern "C" fn() -> Object),
+        set_config_axes: function!(
+            c"meta_window_config_set_maximize_flags",
+            unsafe extern "C" fn(Object, c_uint)
+        ),
+        close: function!(c"meta_window_delete", unsafe extern "C" fn(Object, c_uint)),
+        window_display: function!(
+            c"meta_window_get_display",
+            unsafe extern "C" fn(Object) -> Object
+        ),
+        time: function!(
+            c"meta_display_get_current_time",
+            unsafe extern "C" fn(Object) -> c_uint
+        ),
     })
 }
 
@@ -149,6 +213,10 @@ unsafe extern "C" fn signal(window: Object, data: *const c_char) {
             return;
         }
         let name = CStr::from_ptr(data).to_string_lossy();
+        if name == "unmanaged" && AXIS_PROGRESS.load(Ordering::Relaxed) == 3 {
+            AXIS_PROGRESS.store(4, Ordering::Relaxed);
+            println!("axis unmanaged inside notification");
+        }
         let mut frame = Rect::default();
         (mutter.frame)(window, &mut frame);
         let workspace = (mutter.workspace)(window);
@@ -199,7 +267,117 @@ unsafe extern "C" fn notify(window: Object, spec: Object, _: Object) {
                 CStr::from_ptr(name).to_string_lossy(),
                 value != 0,
             );
+            if CStr::from_ptr(name) == c"maximized-vertically" {
+                observe_axes(window, value != 0);
+            }
         }
+    }
+}
+
+unsafe fn observe_axes(window: Object, vertically: bool) {
+    // The test is enabled only for the already sandbox-checked Wayland target.
+    // The GObject signal borrows the live MetaWindow for this synchronous call.
+    let Ok(mode) = env::var("GR8_WINDOW_AXIS_TEST") else {
+        return;
+    };
+    if !matches!(mode.as_str(), "compare" | "nested" | "destroy") {
+        return;
+    }
+    unsafe {
+        let api = MUTTER.get().unwrap();
+        if vertically && AXIS_PROGRESS.load(Ordering::Relaxed) == 0 && (api.axes)(window) == 3 {
+            AXIS_PROGRESS.store(1, Ordering::Relaxed);
+            g_idle_add_full(200, exchange_axes, g_object_ref(window), g_object_unref);
+        } else if !vertically
+            && AXIS_PROGRESS.load(Ordering::Relaxed) == 2
+            && (api.axes)(window) == 0
+        {
+            AXIS_PROGRESS.store(if mode == "destroy" { 3 } else { 5 }, Ordering::Relaxed);
+            println!("axis removed previous directions");
+            if mode == "nested" {
+                (api.set_axes)(window, 1);
+                println!("axis nested result {}", (api.axes)(window));
+            } else if mode == "destroy" {
+                (api.close)(window, (api.time)((api.window_display)(window)));
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while AXIS_PROGRESS.load(Ordering::Relaxed) == 3 && Instant::now() < deadline {
+                    if g_main_context_iteration(ptr::null_mut(), 0) == 0 {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                println!(
+                    "axis close synchronous {}",
+                    AXIS_PROGRESS.load(Ordering::Relaxed) == 4
+                );
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn exchange_axes(window: Object) -> c_int {
+    // The idle source owns a strong reference until it calls its destroy
+    // notifier. The window getter remains valid while the object is pinned.
+    unsafe {
+        let api = MUTTER.get().unwrap();
+        (api.unset_axes)(window, 2);
+        println!("axis start {}", (api.axes)(window));
+        AXIS_PROGRESS.store(2, Ordering::Relaxed);
+        let config = (api.new_config)();
+        (api.set_config_axes)(config, 2);
+        if let Some(dispatch) = axis_dispatch(api) {
+            dispatch(window, config);
+        } else {
+            eprintln!("axis test requires an unstripped staged libmutter");
+        }
+        g_object_unref(config);
+        println!("axis end {}", (api.axes)(window));
+    }
+    if let Err(error) = std::fs::write("/run/test/gr8-axis-complete", []) {
+        eprintln!("axis completion marker: {error}");
+    }
+    0
+}
+
+fn axis_dispatch(api: &Mutter) -> Option<unsafe extern "C" fn(Object, Object)> {
+    let mut origin = LibraryInfo {
+        name: ptr::null(),
+        base: ptr::null_mut(),
+        symbol: ptr::null(),
+        address: ptr::null_mut(),
+    };
+    // SAFETY: Each successful dladdr initializes its output for an address
+    // in the staged libmutter. Look up the private dispatch in its own symbol
+    // table. The launcher checks the loaded library against the staged copy.
+    unsafe {
+        if dladdr(api.axes as *const c_void, &mut origin) == 0 {
+            return None;
+        }
+        let library = OsStr::from_bytes(CStr::from_ptr(origin.name).to_bytes());
+        let symbols = Command::new("nm")
+            .args(["-P", "--defined-only"])
+            .arg(library)
+            .output()
+            .ok()?;
+        if !symbols.status.success() {
+            return None;
+        }
+        let symbols = std::str::from_utf8(&symbols.stdout).ok()?;
+        let offset = symbols.lines().find_map(|line| {
+            let mut columns = line.split_whitespace();
+            let name = columns.next()?;
+            let kind = columns.next()?;
+            let offset = columns.next()?;
+            if name != "meta_window_process_config" || !matches!(kind, "t" | "T") {
+                return None;
+            }
+            usize::from_str_radix(offset, 16).ok()
+        })?;
+        let address = origin.base.wrapping_byte_add(offset);
+        let mut target = mem::MaybeUninit::uninit();
+        if dladdr(address, target.as_mut_ptr()) == 0 || target.assume_init().base != origin.base {
+            return None;
+        }
+        Some(mem::transmute::<Object, unsafe extern "C" fn(Object, Object)>(address))
     }
 }
 

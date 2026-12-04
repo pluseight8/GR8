@@ -183,12 +183,21 @@ first mapping while no outputs are active, then configure and restore
 geometry when an output returns. The test backend runs these scenarios
 with Wayland and XWayland clients.
 
-The lifecycle guard acts between dispatcher callbacks. The original C
-operations still contain synchronous signal emission and further effects
-within one call. In particular, an exchange of maximization axes can
-unmaximize and then maximize inside one callback. The focused probes
-cannot establish safety for arbitrary reentry inside those inherited
-operations or physical display hotplug.
+Rust now coordinates axis removal and addition inside
+`apply_maximize_config`. It reads the live axes, output availability and
+request identity after removal. A newer request supersedes the older
+one, and a request interrupted by output loss queues its outstanding
+maximize and fullscreen steps. Both phases share the original pending
+slot. The native harness retained parity with 79,321 reference cases.
+The [live axis probe](DISPLAY-CHECKS.md#partial-maximize-reentry) measured
+an identical ordinary exchange, the intentional preference for the
+newer request during reentry, and continued Shell operation after
+synchronous unmanagement. The pinned original crashed in that last
+workload.
+
+The original effect routines still contain synchronous signal emission
+followed by more operations within one C call. Arbitrary reentry within
+those routines and physical display hotplug remain outside this evidence.
 
 ## Rust source by component
 
@@ -212,7 +221,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 1623 | 218049 | 0.74% |
+| Mutter core and backends | 1672 | 218108 | 0.76% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -32,7 +32,7 @@ display_probe() {
   local mtk=lib/mutter-51/libmutter-mtk-51.so.0.0.0
   local overlay=(--overlay-src "$W/fork-stage/usr")
   mkdir -p "$out"
-  if [[ "$scenario" == state || "$scenario" == trace ]]; then
+  if [[ "$scenario" == state || "$scenario" == trace || "$scenario" == axis-* ]]; then
     printf '[org.gnome.desktop.notifications]\nshow-banners=false\n\n[org.gnome.mutter:GNOME]\nworkspaces-only-on-primary=false\ncenter-new-windows=false\n\n[org.gnome.desktop.wm.preferences]\nfocus-mode="click"\n' \
       > "$out/95-display-check.gschema.override"
     preferences=(--ro-bind "$out/95-display-check.gschema.override"
@@ -40,10 +40,13 @@ display_probe() {
   fi
   if [[ "$scenario" == state ]]; then
     state_test=1
-  elif [[ "$scenario" == trace ]]; then
+  elif [[ "$scenario" == trace || "$scenario" == axis-* ]]; then
     probe=wayland-config-trace
     observer=(--setenv GR8_WINDOW_CONFIG_TRACE 1
       --ro-bind "$W/window-config-signals.so" /window-config-signals.so)
+    if [[ "$scenario" == axis-* ]]; then
+      observer+=(--setenv GR8_WINDOW_AXIS_TEST "${scenario#axis-}")
+    fi
   fi
   isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
     --setenv WAYLAND_DISPLAY wayland-0 --setenv GDK_BACKEND wayland \
@@ -84,6 +87,7 @@ display_probe() {
         /display-probe
       fi
       gdctl show > /output/display-after.txt
+      kill -0 "$pid"
     ' bash "$mutter" "$mtk" >"$out/preview.txt" 2>"$out/probe.log"
   if [[ "$scenario" == state ]]; then
     grep -E '^window-(state|bounds) ' "$out/preview.txt" >"$out/layout.txt"
@@ -95,6 +99,8 @@ display_probe() {
     grep -q '^protocol complete$' "$out/layout.txt"
     grep -q '^gobject configure ' "$out/layout.txt"
     grep -q '^gobject unmanaged ' "$out/layout.txt"
+  elif [[ "$scenario" == axis-* ]]; then
+    grep '^axis ' "$out/shell.log" >"$out/layout.txt"
   else
     grep '^display-layout ' "$out/preview.txt" >"$out/layout.txt"
     test "$(wc -l < "$out/layout.txt")" -eq 4
@@ -109,6 +115,18 @@ for scenario in layout state trace; do
   done
 done
 cmp "$W/display-state-original/disposed.txt" "$W/display-state-fork/disposed.txt"
+
+display_probe original "$W/placement-original" axis-compare
+display_probe fork "$W/placement-fork" axis-compare
+cmp "$W/display-axis-compare-original/layout.txt" "$W/display-axis-compare-fork/layout.txt"
+grep -qx 'axis end 2' "$W/display-axis-compare-fork/layout.txt"
+display_probe original "$W/placement-original" axis-nested
+display_probe fork "$W/placement-fork" axis-nested
+grep -qx 'axis end 3' "$W/display-axis-nested-original/layout.txt"
+grep -qx 'axis end 1' "$W/display-axis-nested-fork/layout.txt"
+display_probe fork "$W/placement-fork" axis-destroy
+grep -qx 'axis close synchronous true' "$W/display-axis-destroy-fork/layout.txt"
+grep -qx 'axis end 0' "$W/display-axis-destroy-fork/layout.txt"
 ```
 
 The expected geometry is a 360 × 240 window at scale 1, an 800 × 1280
@@ -162,3 +180,20 @@ and addresses. They name 45 `Gjs_ui_workspaceAnimation_MonitorGroup` objects,
 10 `Gjs_ui_workspaceAnimation_WorkspaceGroup` objects and 10
 `Clutter.Actor` objects. These counts describe the Shell warnings in this
 workload. The state, geometry and focus checkpoints also matched.
+
+## Partial-maximize reentry
+
+The three axis scenarios require an unstripped Mutter library and `nm`.
+The observer sets the initial horizontal axis and invokes the private
+dispatcher with a single vertical-only request. The ordinary switch logs
+removal of the old direction and ends with the vertical axis in both builds.
+In the nested scenario a real GObject notification dispatches a newer
+horizontal request during unmaximize. Mutter 51.1 resumes the older
+request and ends with both axes. GR8 ends with the newer horizontal axis.
+
+In the destruction scenario the same notification requests client close
+and dispatches the private main context until the native Wayland client
+destroys its surface and Mutter emits `unmanaged`. GR8 returns to the
+notification with the mode cleared and the Shell running. Running this
+scenario against the 51.1 reference reproduced a compositor crash after
+the synchronous `unmanaged` signal.

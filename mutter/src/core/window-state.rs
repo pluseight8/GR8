@@ -100,20 +100,6 @@ unsafe extern "C" fn gr8_window_edge_constraints(
     unsafe { edges.write([top, right, bottom, left]) };
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn gr8_maximize_config_actions(old: c_uint, new: c_uint) -> c_uint {
-    const UNMAXIMIZE: c_uint = 1;
-    const MAXIMIZE: c_uint = 2;
-    let mut actions = 0;
-    if old & !new != 0 {
-        actions |= UNMAXIMIZE;
-    }
-    if new & !old != 0 {
-        actions |= MAXIMIZE;
-    }
-    actions
-}
-
 /// # Safety
 ///
 /// The rectangle points to initialized, readable, aligned storage.
@@ -205,12 +191,6 @@ mod tests {
             width,
             height,
         }
-    }
-
-    #[test]
-    fn exchanging_maximized_axes_requires_both_actions() {
-        assert_eq!(gr8_maximize_config_actions(HORIZONTAL, VERTICAL), 3);
-        assert_eq!(gr8_maximize_config_actions(BOTH, BOTH), 0);
     }
 
     #[test]

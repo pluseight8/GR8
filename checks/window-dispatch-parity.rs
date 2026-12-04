@@ -214,6 +214,7 @@ unsafe extern "C" fn probe(context: *mut c_void, id: c_uint) -> c_int {
             4 => (requested.fullscreen != current.fullscreen).into(),
             5 => (requested.floating != 0 && (*window).override_redirect == 0).into(),
             6 => requested.positioned,
+            7 => 0,
             _ => panic!("unknown query {id}"),
         }
     }

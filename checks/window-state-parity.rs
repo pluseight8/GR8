@@ -336,6 +336,7 @@ fn main() {
 }
 
 const ADAPTER_HEADER: &str = r#"
+#include <assert.h>
 #include <math.h>
 #include <stddef.h>
 typedef int gboolean;
@@ -416,15 +417,32 @@ void eval_reference(const Probe *input, Decisions *output) {
 void gr8_restore_maximized_frame(const MtkRectangle *, const MtkRectangle *, const MtkRectangle *,
                                   int, int, unsigned int, MtkRectangle *);
 int gr8_window_restore_uses_unconstrained(int, const MtkRectangle *);
-unsigned int gr8_maximize_config_actions(unsigned int, unsigned int);
+typedef struct { unsigned current, requested; int blocked, defer; } Gr8MaximizeTransition;
+typedef struct { Gr8MaximizeTransition state; unsigned actions; } MaximizeProbe;
+void gr8_apply_maximize_transition(void *, Gr8MaximizeTransition (*)(void *),
+                                   void (*)(void *, unsigned));
 void gr8_tile_window_area(const MtkRectangle *, double, unsigned int, MtkRectangle *);
 double gr8_tile_fraction(unsigned int, unsigned int, double, int, double, int);
+
+static Gr8MaximizeTransition read_axes(void *context) {
+    return ((MaximizeProbe *)context)->state;
+}
+
+static void apply_axes(void *context, unsigned action) {
+    MaximizeProbe *probe = context;
+    assert(action < 2);
+    probe->actions |= 1U << action;
+    if (action == 0)
+        probe->state.current &= probe->state.requested;
+}
 
 void eval_port(const Probe *input, Decisions *output) {
     gr8_restore_maximized_frame(&input->frame, &input->saved, &input->work_area,
                                  input->min_width, input->min_height, input->axes, &output->restore);
     output->uses_unconstrained = gr8_window_restore_uses_unconstrained(input->placed, &input->unconstrained);
-    output->maximize_actions = gr8_maximize_config_actions(input->old_maximize, input->new_maximize);
+    MaximizeProbe maximize = { .state = { input->old_maximize, input->new_maximize, 0, 0 } };
+    gr8_apply_maximize_transition(&maximize, read_axes, apply_axes);
+    output->maximize_actions = maximize.actions;
     output->tile_fraction = gr8_tile_fraction(input->tile_mode, input->old_tile_mode, input->tile_fraction,
                                               input->has_match, input->match_fraction, input->was_tiled);
     if (input->tile_mode != META_TILE_NONE)
