@@ -263,55 +263,37 @@ find_first_fit (MetaWindow         *window,
                                 new_x, new_y);
 }
 
+G_STATIC_ASSERT (META_PLACEMENT_ANCHOR_TOP == (1 << 0));
+G_STATIC_ASSERT (META_PLACEMENT_ANCHOR_BOTTOM == (1 << 1));
+G_STATIC_ASSERT (META_PLACEMENT_ANCHOR_LEFT == (1 << 2));
+G_STATIC_ASSERT (META_PLACEMENT_ANCHOR_RIGHT == (1 << 3));
+G_STATIC_ASSERT (META_PLACEMENT_GRAVITY_TOP == (1 << 0));
+G_STATIC_ASSERT (META_PLACEMENT_GRAVITY_BOTTOM == (1 << 1));
+G_STATIC_ASSERT (META_PLACEMENT_GRAVITY_LEFT == (1 << 2));
+G_STATIC_ASSERT (META_PLACEMENT_GRAVITY_RIGHT == (1 << 3));
+
+__attribute__ ((visibility ("hidden")))
+void gr8_anchored_position (const MtkRectangle *anchor_rect,
+                            guint               anchor,
+                            guint               gravity,
+                            int                 width,
+                            int                 height,
+                            int                 offset_x,
+                            int                 offset_y,
+                            int                *rel_x,
+                            int                *rel_y);
+
 void
 meta_window_process_placement (MetaWindow        *window,
                                MetaPlacementRule *placement_rule,
                                int               *rel_x,
                                int               *rel_y)
 {
-  MtkRectangle anchor_rect;
-  int window_width, window_height;
-  int x, y;
-
-  window_width = placement_rule->width;
-  window_height = placement_rule->height;
-
-  anchor_rect = placement_rule->anchor_rect;
-
-  /* Place at anchor point. */
-  if (placement_rule->anchor & META_PLACEMENT_ANCHOR_LEFT)
-    x = anchor_rect.x;
-  else if (placement_rule->anchor & META_PLACEMENT_ANCHOR_RIGHT)
-    x = anchor_rect.x + anchor_rect.width;
-  else
-    x = anchor_rect.x + (anchor_rect.width / 2);
-  if (placement_rule->anchor & META_PLACEMENT_ANCHOR_TOP)
-    y = anchor_rect.y;
-  else if (placement_rule->anchor & META_PLACEMENT_ANCHOR_BOTTOM)
-    y = anchor_rect.y + anchor_rect.height;
-  else
-    y = anchor_rect.y + (anchor_rect.height / 2);
-
-  /* Shift according to gravity. */
-  if (placement_rule->gravity & META_PLACEMENT_GRAVITY_LEFT)
-    x -= window_width;
-  else if (placement_rule->gravity & META_PLACEMENT_GRAVITY_RIGHT)
-    x = x;
-  else
-    x -= window_width / 2;
-  if (placement_rule->gravity & META_PLACEMENT_GRAVITY_TOP)
-    y -= window_height;
-  else if (placement_rule->gravity & META_PLACEMENT_GRAVITY_BOTTOM)
-    y = y;
-  else
-    y -= window_height / 2;
-
-  /* Offset according to offset. */
-  x += placement_rule->offset_x;
-  y += placement_rule->offset_y;
-
-  *rel_x = x;
-  *rel_y = y;
+  gr8_anchored_position (&placement_rule->anchor_rect,
+                         placement_rule->anchor, placement_rule->gravity,
+                         placement_rule->width, placement_rule->height,
+                         placement_rule->offset_x, placement_rule->offset_y,
+                         rel_x, rel_y);
 }
 
 static GList *

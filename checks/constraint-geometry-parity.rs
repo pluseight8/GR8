@@ -1,0 +1,448 @@
+//! Compares the native constraint helpers with exact pinned Mutter C.
+use std::ffi::{CStr, CString, c_int, c_uint, c_void};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::ptr::null;
+
+const REFERENCE: &str = "9134e3a5869ce232bf95b77519005865747ba603";
+const SEED: u64 = 0xc13f_571c_64b2_9abd;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+struct Rect {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
+}
+
+impl Rect {
+    const fn new(x: c_int, y: c_int, width: c_int, height: c_int) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+#[repr(C)]
+struct RegionNode {
+    data: *const Rect,
+    next: *const RegionNode,
+    prev: *const RegionNode,
+}
+
+// Neither implementation modifies the list links or reorders the spans.
+fn region_nodes(rects: &[Rect]) -> Vec<RegionNode> {
+    let mut nodes: Vec<_> = rects
+        .iter()
+        .map(|data| RegionNode {
+            data,
+            next: null(),
+            prev: null(),
+        })
+        .collect();
+    for index in 1..nodes.len() {
+        nodes[index - 1].next = &raw const nodes[index];
+        nodes[index].prev = &raw const nodes[index - 1];
+    }
+    nodes
+}
+
+fn source_file(path: &str) -> String {
+    let output = Command::new("git")
+        .args(["show", &format!("{REFERENCE}:{path}")])
+        .output()
+        .expect("read pinned source");
+    assert!(output.status.success(), "missing pinned source {path}");
+    String::from_utf8(output.stdout).expect("upstream source is UTF-8")
+}
+
+fn definition<'a>(source: &'a str, name: &str) -> &'a str {
+    let signature = format!("\n{name} (");
+    let start = source.find(&signature).expect(name);
+    let declaration = 1 + source[..start].rfind('\n').expect("C return type");
+    let end = start + source[start..].find("\n}\n").expect("end of C definition") + 3;
+    &source[declaration..end]
+}
+
+fn build_adapter() -> CString {
+    let directory = Path::new("build/constraint-geometry-parity");
+    fs::create_dir_all(directory).expect("create ignored output directory");
+    let boxes = source_file("src/core/boxes.c");
+    let place = source_file("src/core/place.c");
+    let mut source = String::from(
+        r#"
+#include <limits.h>
+#include <stdint.h>
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define G_MAXINT INT_MAX
+#define TRUE 1
+#define FALSE 0
+#define g_warning(...) (++warning_count)
+typedef int gboolean;
+typedef struct _GList { void *data; struct _GList *next, *prev; } GList;
+typedef struct { int x, y, width, height; } MtkRectangle;
+typedef struct _MetaWindow MetaWindow;
+typedef struct {
+  MtkRectangle anchor_rect;
+  unsigned gravity, anchor, constraint_adjustment;
+  int offset_x, offset_y, width, height;
+  gboolean is_reactive;
+  MtkRectangle parent_rect;
+} MetaPlacementRule;
+typedef unsigned FixedDirections;
+enum { FIXED_DIRECTION_X = 1, FIXED_DIRECTION_Y = 2 };
+typedef enum {
+  META_GRAVITY_NONE, META_GRAVITY_NORTH_WEST, META_GRAVITY_NORTH,
+  META_GRAVITY_NORTH_EAST, META_GRAVITY_WEST, META_GRAVITY_CENTER,
+  META_GRAVITY_EAST, META_GRAVITY_SOUTH_WEST, META_GRAVITY_SOUTH,
+  META_GRAVITY_SOUTH_EAST, META_GRAVITY_STATIC,
+} MetaGravity;
+enum {
+  META_PLACEMENT_ANCHOR_TOP = 1, META_PLACEMENT_ANCHOR_BOTTOM = 2,
+  META_PLACEMENT_ANCHOR_LEFT = 4, META_PLACEMENT_ANCHOR_RIGHT = 8,
+  META_PLACEMENT_GRAVITY_TOP = 1, META_PLACEMENT_GRAVITY_BOTTOM = 2,
+  META_PLACEMENT_GRAVITY_LEFT = 4, META_PLACEMENT_GRAVITY_RIGHT = 8,
+};
+extern int mtk_rectangle_area (const MtkRectangle *);
+extern gboolean mtk_rectangle_could_fit_rect (const MtkRectangle *, const MtkRectangle *);
+extern gboolean mtk_rectangle_contains_rect (const MtkRectangle *, const MtkRectangle *);
+extern gboolean mtk_rectangle_overlap (const MtkRectangle *, const MtkRectangle *);
+extern gboolean mtk_rectangle_intersect (const MtkRectangle *, const MtkRectangle *, MtkRectangle *);
+static unsigned warning_count;
+unsigned take_reference_warnings (void) { unsigned old = warning_count; warning_count = 0; return old; }
+"#,
+    );
+    for symbol in [
+        "meta_rectangle_resize_with_gravity",
+        "meta_rectangle_could_fit_in_region",
+        "meta_rectangle_contained_in_region",
+        "meta_rectangle_overlaps_with_region",
+        "meta_rectangle_clamp_to_fit_into_region",
+        "meta_rectangle_clip_to_region",
+        "meta_rectangle_shove_into_region",
+    ] {
+        source.push_str(definition(&boxes, symbol));
+    }
+    source.push_str(definition(&place, "meta_window_process_placement"));
+    let code = directory.join("constraint-geometry-reference.c");
+    let library = directory.join("constraint-geometry-reference.so");
+    let mtk = fs::canonicalize("build/original/mtk/mtk").expect("built original Mtk");
+    fs::write(&code, source).expect("write temporary C adapter");
+    let status = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args([
+            "-std=c17",
+            "-O2",
+            "-fPIC",
+            "-shared",
+            "-Wl,-z,defs",
+            "-include",
+            "stddef.h",
+        ])
+        .arg(&code)
+        .arg(
+            std::env::var_os("GR8_CONSTRAINT_GEOMETRY_OBJECT")
+                .unwrap_or_else(|| "build/mutter/src/gr8-placement.o".into()),
+        )
+        .arg(format!("-L{}", mtk.display()))
+        .arg(format!("-Wl,-rpath,{}", mtk.display()))
+        .arg("-lmutter-mtk-51")
+        .args(["-lgobject-2.0", "-lglib-2.0", "-lm", "-o"])
+        .arg(&library)
+        .status()
+        .expect("compile reference comparison");
+    assert!(status.success(), "compile reference comparison");
+    CString::new(library.as_os_str().as_encoded_bytes()).expect("library path")
+}
+
+// SAFETY: Linux loader APIs with the object loaded throughout the probes.
+#[link(name = "dl")]
+unsafe extern "C" {
+    fn dlopen(name: *const core::ffi::c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const core::ffi::c_char) -> *mut c_void;
+    fn dlerror() -> *const core::ffi::c_char;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+struct Library(*mut c_void);
+
+impl Library {
+    fn open(path: &CStr) -> Self {
+        // SAFETY: The path is NUL-terminated. RTLD_NOW is 2 on Linux.
+        let handle = unsafe { dlopen(path.as_ptr(), 2) };
+        if handle.is_null() {
+            // SAFETY: dlopen supplied a loader error on this thread.
+            panic!("{}", unsafe { CStr::from_ptr(dlerror()) }.to_string_lossy());
+        }
+        Self(handle)
+    }
+
+    fn symbol(&self, name: &CStr) -> *mut c_void {
+        // SAFETY: The handle is live and name is NUL-terminated.
+        let symbol = unsafe { dlsym(self.0, name.as_ptr()) };
+        assert!(!symbol.is_null(), "missing {name:?}");
+        symbol
+    }
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        // SAFETY: Only this value owns the handle and the calls have returned.
+        assert_eq!(unsafe { dlclose(self.0) }, 0);
+    }
+}
+
+macro_rules! symbol {
+    ($lib:expr, $name:literal, $typ:ty) => {
+        // SAFETY: The C or Rust definition has this exact native signature.
+        unsafe { std::mem::transmute::<*mut c_void, $typ>($lib.symbol($name)) }
+    };
+}
+
+#[repr(C)]
+struct PlacementRule {
+    rect: Rect,
+    gravity: c_uint,
+    anchor: c_uint,
+    constraint_adjustment: c_uint,
+    offset_x: c_int,
+    offset_y: c_int,
+    width: c_int,
+    height: c_int,
+    is_reactive: c_int,
+    parent_rect: Rect,
+}
+
+type Gravity = unsafe extern "C" fn(*const Rect, *mut Rect, c_uint, c_int, c_int);
+type AnchorReference =
+    unsafe extern "C" fn(*const c_void, *mut PlacementRule, *mut c_int, *mut c_int);
+type Anchor = unsafe extern "C" fn(
+    *const Rect,
+    c_uint,
+    c_uint,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    *mut c_int,
+    *mut c_int,
+);
+type RegionQuery = unsafe extern "C" fn(*const RegionNode, *const Rect) -> c_int;
+type RegionClamp =
+    unsafe extern "C" fn(*const RegionNode, c_uint, *const Rect, *const Rect, *mut Rect) -> c_int;
+type RegionClampReference = unsafe extern "C" fn(*const RegionNode, c_uint, *mut Rect, *const Rect);
+type RegionAdjustment = unsafe extern "C" fn(*const RegionNode, c_uint, *mut Rect) -> c_int;
+type RegionAdjustmentReference = unsafe extern "C" fn(*const RegionNode, c_uint, *mut Rect);
+type Warnings = unsafe extern "C" fn() -> c_uint;
+
+struct Sample {
+    state: u64,
+}
+
+impl Sample {
+    fn new() -> Self {
+        Self { state: SEED }
+    }
+
+    fn integer(&mut self, from: c_int, to: c_int) -> c_int {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        from + (self.state % (1 + to - from) as u64) as c_int
+    }
+
+    fn rect(&mut self) -> Rect {
+        Rect::new(
+            self.integer(-1_500, 1_500),
+            self.integer(-1_500, 1_500),
+            self.integer(-5, 1_500),
+            self.integer(-5, 1_500),
+        )
+    }
+}
+
+fn check_gravity_and_anchor(lib: &Library, sample: &mut Sample) {
+    let gravity_before = symbol!(lib, c"meta_rectangle_resize_with_gravity", Gravity);
+    let gravity_after = symbol!(lib, c"gr8_rectangle_resize_with_gravity", Gravity);
+    let anchor_before = symbol!(lib, c"meta_window_process_placement", AnchorReference);
+    let anchor_after = symbol!(lib, c"gr8_anchored_position", Anchor);
+    for index in 0..4_096 {
+        let rect = sample.rect();
+        let mode = (index % 12) as c_uint;
+        let width = sample.integer(-5, 1_500);
+        let height = sample.integer(-5, 1_500);
+        let (mut reference, mut rust) = (rect, rect);
+        let mut rule = PlacementRule {
+            rect,
+            gravity: (index % 16) as c_uint,
+            anchor: ((index / 16) % 16) as c_uint,
+            constraint_adjustment: 0,
+            offset_x: sample.integer(-127, 128),
+            offset_y: sample.integer(-128, 127),
+            width,
+            height,
+            is_reactive: 0,
+            parent_rect: Rect::default(),
+        };
+        let (mut expected_x, mut expected_y, mut actual_x, mut actual_y) = (0, 0, 0, 0);
+        // SAFETY: The loaded helpers borrow initialized native storage. Both
+        // in-place cases deliberately alias the input and output rectangle.
+        unsafe {
+            gravity_before(
+                &raw const reference,
+                &raw mut reference,
+                mode,
+                width,
+                height,
+            );
+            gravity_after(&raw const rust, &raw mut rust, mode, width, height);
+            anchor_before(null(), &mut rule, &mut expected_x, &mut expected_y);
+            anchor_after(
+                &rule.rect,
+                rule.anchor,
+                rule.gravity,
+                rule.width,
+                rule.height,
+                rule.offset_x,
+                rule.offset_y,
+                &mut actual_x,
+                &mut actual_y,
+            );
+        }
+        assert_eq!(
+            reference, rust,
+            "gravity seed={SEED:#x} case={index} old={rect:?} mode={mode} size=({width},{height})"
+        );
+        assert_eq!(
+            (expected_x, expected_y),
+            (actual_x, actual_y),
+            "anchor seed={SEED:#x} case={index}"
+        );
+    }
+}
+
+fn check_regions(lib: &Library, sample: &mut Sample) {
+    let queries = [
+        (
+            symbol!(lib, c"meta_rectangle_could_fit_in_region", RegionQuery),
+            symbol!(lib, c"gr8_region_could_fit", RegionQuery),
+        ),
+        (
+            symbol!(lib, c"meta_rectangle_contained_in_region", RegionQuery),
+            symbol!(lib, c"gr8_region_contains", RegionQuery),
+        ),
+        (
+            symbol!(lib, c"meta_rectangle_overlaps_with_region", RegionQuery),
+            symbol!(lib, c"gr8_region_overlaps", RegionQuery),
+        ),
+    ];
+    let clamp_before = symbol!(
+        lib,
+        c"meta_rectangle_clamp_to_fit_into_region",
+        RegionClampReference
+    );
+    let clamp_after = symbol!(lib, c"gr8_region_clamp", RegionClamp);
+    let adjustments = [
+        (
+            symbol!(
+                lib,
+                c"meta_rectangle_clip_to_region",
+                RegionAdjustmentReference
+            ),
+            symbol!(lib, c"gr8_region_clip", RegionAdjustment),
+        ),
+        (
+            symbol!(
+                lib,
+                c"meta_rectangle_shove_into_region",
+                RegionAdjustmentReference
+            ),
+            symbol!(lib, c"gr8_region_shove", RegionAdjustment),
+        ),
+    ];
+    let warnings = symbol!(lib, c"take_reference_warnings", Warnings);
+    for index in 0..8_192 {
+        let mut rects = [sample.rect(), sample.rect(), sample.rect(), sample.rect()];
+        let mut rect = sample.rect();
+        let min_size = Rect::new(0, 0, sample.integer(1, 400), sample.integer(1, 400));
+        if index % 17 == 0 {
+            rect.width = 0;
+        }
+        if index % 19 == 0 {
+            rect.height = -1;
+        }
+        let mut region_size = (index / 4) % 5;
+        if index % 20 == 0 {
+            // Equal-area overlaps in opposing directions select the first
+            // span; alternating the order makes that choice observable.
+            rects[0] = Rect::new(rect.x, rect.y - 20, rect.width, rect.height);
+            rects[1] = Rect::new(rect.x, rect.y + 20, rect.width, rect.height);
+            if index % 40 == 0 {
+                rects.swap(0, 1);
+            }
+            region_size = 2;
+        }
+        let nodes = region_nodes(&rects[..region_size]);
+        let region = if nodes.is_empty() {
+            null()
+        } else {
+            nodes.as_ptr()
+        };
+        let fixed = (index % 4) as c_uint;
+        for (query, (before, after)) in queries.iter().enumerate() {
+            // SAFETY: The spans, visited nodes and input are live. Neither
+            // helper holds a reference after returning.
+            let (expected, actual) = unsafe { (before(region, &rect), after(region, &rect)) };
+            assert_eq!(
+                expected, actual,
+                "region query {query} seed={SEED:#x} case={index}"
+            );
+        }
+        let (mut expected, mut actual) = (rect, rect);
+        // SAFETY: The input and outputs are initialized and all list elements
+        // are stable. The Rust operation reports when C must issue its warning.
+        unsafe {
+            clamp_before(region, fixed, &mut expected, &min_size);
+            let found = clamp_after(region, fixed, &rect, &min_size, &mut actual);
+            assert_eq!(
+                warnings(),
+                u32::from(found == 0),
+                "clamp warning seed={SEED:#x} case={index}"
+            );
+        }
+        assert_eq!(expected, actual, "clamp seed={SEED:#x} case={index}");
+        for (op, (before, after)) in adjustments.iter().enumerate() {
+            let (mut expected, mut actual) = (rect, rect);
+            // SAFETY: Both helpers borrow the stable list for this call and
+            // receive independent writable copies of the input rectangle.
+            unsafe {
+                before(region, fixed, &mut expected);
+                let found = after(region, fixed, &mut actual);
+                assert_eq!(
+                    warnings(),
+                    u32::from(found == 0),
+                    "region operation {op} warning seed={SEED:#x} case={index}"
+                );
+            }
+            assert_eq!(
+                expected, actual,
+                "region operation {op} seed={SEED:#x} case={index}"
+            );
+        }
+    }
+}
+
+fn main() {
+    let library = Library::open(&build_adapter());
+    let mut sample = Sample::new();
+    check_gravity_and_anchor(&library, &mut sample);
+    check_regions(&library, &mut sample);
+    println!(
+        "seed={SEED:#x}: 4096 gravity cases, 4096 anchored positions and 49152 region operations match Mutter 51.1"
+    );
+}

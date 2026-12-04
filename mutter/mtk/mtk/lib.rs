@@ -6,6 +6,10 @@ mod rectangle;
 mod transform;
 
 #[cfg(test)]
+#[path = "../../src/core/constraint-geometry.rs"]
+mod constraint_geometry;
+
+#[cfg(test)]
 #[path = "../../src/core/focus-selection.rs"]
 mod focus_selection;
 

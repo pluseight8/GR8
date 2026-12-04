@@ -31,6 +31,58 @@
 
 #include "meta/util.h"
 
+G_STATIC_ASSERT (META_GRAVITY_NORTH == 2);
+G_STATIC_ASSERT (META_GRAVITY_NORTH_EAST == 3);
+G_STATIC_ASSERT (META_GRAVITY_WEST == 4);
+G_STATIC_ASSERT (META_GRAVITY_CENTER == 5);
+G_STATIC_ASSERT (META_GRAVITY_EAST == 6);
+G_STATIC_ASSERT (META_GRAVITY_SOUTH_WEST == 7);
+G_STATIC_ASSERT (META_GRAVITY_SOUTH == 8);
+G_STATIC_ASSERT (META_GRAVITY_SOUTH_EAST == 9);
+G_STATIC_ASSERT (FIXED_DIRECTION_X == (1 << 0));
+G_STATIC_ASSERT (FIXED_DIRECTION_Y == (1 << 1));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (GList, data) == 0);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (GList, next) == sizeof (gpointer));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (GList, prev) == 2 * sizeof (gpointer));
+G_STATIC_ASSERT (sizeof (GList) == 3 * sizeof (gpointer));
+G_STATIC_ASSERT (G_ALIGNOF (GList) == G_ALIGNOF (gpointer));
+
+__attribute__ ((visibility ("hidden")))
+void gr8_rectangle_resize_with_gravity (const MtkRectangle *old,
+                                        MtkRectangle       *result,
+                                        guint               gravity,
+                                        int                 width,
+                                        int                 height);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_region_could_fit (const GList        *region,
+                               const MtkRectangle *rect);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_region_contains (const GList        *region,
+                              const MtkRectangle *rect);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_region_overlaps (const GList        *region,
+                              const MtkRectangle *rect);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_region_clamp (const GList        *region,
+                           guint               fixed_directions,
+                           const MtkRectangle *rect,
+                           const MtkRectangle *min_size,
+                           MtkRectangle       *result);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_region_clip (const GList  *region,
+                          guint         fixed_directions,
+                          MtkRectangle *rect);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_region_shove (const GList  *region,
+                           guint         fixed_directions,
+                           MtkRectangle *rect);
+
 char*
 meta_rectangle_to_string (const MtkRectangle *rect,
                           char               *output)
@@ -121,93 +173,8 @@ meta_rectangle_resize_with_gravity (const MtkRectangle *old_rect,
                                     int                 new_width,
                                     int                 new_height)
 {
-  /* FIXME: I'm too deep into this to know whether the below comment is
-   * still clear or not now that I've moved it out of constraints.c.
-   * boxes.h has a good comment, but I'm not sure if the below info is also
-   * helpful on top of that (or whether it has superfluous info).
-   */
-
-  /* These formulas may look overly simplistic at first but you can work
-   * everything out with a left_frame_with, right_frame_width,
-   * border_width, and old and new client area widths (instead of old total
-   * width and new total width) and you come up with the same formulas.
-   *
-   * Also, note that the reason we can treat META_GRAVITY_NORTH_WEST and
-   * META_GRAVITY_STATIC the same is because we're not given a location at
-   * which to place the window--the window was already placed
-   * appropriately before.  So, META_GRAVITY_NORTH_WEST for this function
-   * means to just leave the upper left corner of the outer window
-   * where it already is, and META_GRAVITY_STATIC for this function means to
-   * just leave the upper left corner of the inner window where it
-   * already is.  But leaving either of those two corners where they
-   * already are will ensure that the other corner is fixed as well
-   * (since frame size doesn't change)--thus making the two
-   * equivalent.
-   */
-
-  /* First, the x direction */
-  switch (gravity)
-    {
-    case META_GRAVITY_NORTH_WEST:
-    case META_GRAVITY_WEST:
-    case META_GRAVITY_SOUTH_WEST:
-      rect->x = old_rect->x;
-      break;
-
-    case META_GRAVITY_NORTH:
-    case META_GRAVITY_CENTER:
-    case META_GRAVITY_SOUTH:
-      /* FIXME: Needing to adjust new_width kind of sucks, but not doing so
-       * would cause drift.
-       */
-      new_width -= (old_rect->width - new_width) % 2;
-      rect->x = old_rect->x + (old_rect->width - new_width)/2;
-      break;
-
-    case META_GRAVITY_NORTH_EAST:
-    case META_GRAVITY_EAST:
-    case META_GRAVITY_SOUTH_EAST:
-      rect->x = old_rect->x + (old_rect->width - new_width);
-      break;
-
-    case META_GRAVITY_STATIC:
-    default:
-      rect->x = old_rect->x;
-      break;
-    }
-  rect->width = new_width;
-
-  /* Next, the y direction */
-  switch (gravity)
-    {
-    case META_GRAVITY_NORTH_WEST:
-    case META_GRAVITY_NORTH:
-    case META_GRAVITY_NORTH_EAST:
-      rect->y = old_rect->y;
-      break;
-
-    case META_GRAVITY_WEST:
-    case META_GRAVITY_CENTER:
-    case META_GRAVITY_EAST:
-      /* FIXME: Needing to adjust new_height kind of sucks, but not doing so
-       * would cause drift.
-       */
-      new_height -= (old_rect->height - new_height) % 2;
-      rect->y = old_rect->y + (old_rect->height - new_height)/2;
-      break;
-
-    case META_GRAVITY_SOUTH_WEST:
-    case META_GRAVITY_SOUTH:
-    case META_GRAVITY_SOUTH_EAST:
-      rect->y = old_rect->y + (old_rect->height - new_height);
-      break;
-
-    case META_GRAVITY_STATIC:
-    default:
-      rect->y = old_rect->y;
-      break;
-    }
-  rect->height = new_height;
+  gr8_rectangle_resize_with_gravity (old_rect, rect, gravity,
+                                     new_width, new_height);
 }
 
 /* Not so simple helper function for get_minimal_spanning_set_for_region() */
@@ -619,54 +586,21 @@ gboolean
 meta_rectangle_could_fit_in_region (const GList        *spanning_rects,
                                     const MtkRectangle *rect)
 {
-  const GList *temp;
-  gboolean     could_fit;
-
-  temp = spanning_rects;
-  could_fit = FALSE;
-  while (!could_fit && temp != NULL)
-    {
-      could_fit = could_fit || mtk_rectangle_could_fit_rect (temp->data, rect);
-      temp = temp->next;
-    }
-
-  return could_fit;
+  return gr8_region_could_fit (spanning_rects, rect);
 }
 
 gboolean
 meta_rectangle_contained_in_region (const GList * spanning_rects,
                                     const MtkRectangle * rect)
 {
-  const GList *temp;
-  gboolean contained;
-
-  temp = spanning_rects;
-  contained = FALSE;
-  while (!contained && temp != NULL)
-    {
-      contained = contained || mtk_rectangle_contains_rect (temp->data, rect);
-      temp = temp->next;
-    }
-
-  return contained;
+  return gr8_region_contains (spanning_rects, rect);
 }
 
 gboolean
 meta_rectangle_overlaps_with_region (const GList * spanning_rects,
                                      const MtkRectangle * rect)
 {
-  const GList *temp;
-  gboolean overlaps;
-
-  temp = spanning_rects;
-  overlaps = FALSE;
-  while (!overlaps && temp != NULL)
-    {
-      overlaps = overlaps || mtk_rectangle_overlap (temp->data, rect);
-      temp = temp->next;
-    }
-
-  return overlaps;
+  return gr8_region_overlaps (spanning_rects, rect);
 }
 
 gboolean
@@ -695,68 +629,18 @@ meta_rectangle_clamp_to_fit_into_region (const GList        *spanning_rects,
                                          MtkRectangle       *rect,
                                          const MtkRectangle *min_size)
 {
-  const GList *temp;
-  const MtkRectangle *best_rect = NULL;
-  int                  best_overlap = 0;
+  MtkRectangle result;
+  gboolean fitted;
 
-  /* First, find best rectangle from spanning_rects to which we can clamp
-   * rect to fit into.
-   */
-  for (temp = spanning_rects; temp; temp = temp->next)
-    {
-      MtkRectangle *compare_rect = temp->data;
-      int            maximal_overlap_amount_for_compare;
+  fitted = gr8_region_clamp (spanning_rects, fixed_directions,
+                             rect, min_size, &result);
+  if (!fitted)
+    g_warning ("No rect whose size to clamp to found!");
 
-      /* If x is fixed and the entire width of rect doesn't fit in compare,
-       * skip this rectangle.
-       */
-      if ((fixed_directions & FIXED_DIRECTION_X) &&
-          (compare_rect->x > rect->x ||
-           compare_rect->x + compare_rect->width < rect->x + rect->width))
-        continue;
-
-      /* If y is fixed and the entire height of rect doesn't fit in compare,
-       * skip this rectangle.
-       */
-      if ((fixed_directions & FIXED_DIRECTION_Y) &&
-          (compare_rect->y > rect->y ||
-           compare_rect->y + compare_rect->height < rect->y + rect->height))
-        continue;
-
-      /* If compare can't hold the min_size window, skip this rectangle. */
-      if (compare_rect->width  < min_size->width ||
-          compare_rect->height < min_size->height)
-        continue;
-
-      /* Determine maximal overlap amount */
-      maximal_overlap_amount_for_compare =
-        MIN (rect->width,  compare_rect->width) *
-        MIN (rect->height, compare_rect->height);
-
-      /* See if this is the best rect so far */
-      if (maximal_overlap_amount_for_compare > best_overlap)
-        {
-          best_rect    = compare_rect;
-          best_overlap = maximal_overlap_amount_for_compare;
-        }
-    }
-
-  /* Clamp rect appropriately */
-  if (best_rect == NULL)
-    {
-      g_warning ("No rect whose size to clamp to found!");
-
-      /* If it doesn't fit, at least make it no bigger than it has to be */
-      if (!(fixed_directions & FIXED_DIRECTION_X))
-        rect->width  = min_size->width;
-      if (!(fixed_directions & FIXED_DIRECTION_Y))
-        rect->height = min_size->height;
-    }
-  else
-    {
-      rect->width  = MIN (rect->width,  best_rect->width);
-      rect->height = MIN (rect->height, best_rect->height);
-    }
+  if (fitted || !(fixed_directions & FIXED_DIRECTION_X))
+    rect->width = result.width;
+  if (fitted || !(fixed_directions & FIXED_DIRECTION_Y))
+    rect->height = result.height;
 }
 
 void
@@ -764,78 +648,8 @@ meta_rectangle_clip_to_region (const GList     *spanning_rects,
                                FixedDirections  fixed_directions,
                                MtkRectangle    *rect)
 {
-  const GList *temp;
-  const MtkRectangle *best_rect = NULL;
-  int                  best_overlap = 0;
-
-  /* First, find best rectangle from spanning_rects to which we will clip
-   * rect into.
-   */
-  for (temp = spanning_rects; temp; temp = temp->next)
-    {
-      MtkRectangle *compare_rect = temp->data;
-      MtkRectangle  overlap;
-      int            maximal_overlap_amount_for_compare;
-
-      /* If x is fixed and the entire width of rect doesn't fit in compare,
-       * skip the rectangle.
-       */
-      if ((fixed_directions & FIXED_DIRECTION_X) &&
-          (compare_rect->x > rect->x ||
-           compare_rect->x + compare_rect->width < rect->x + rect->width))
-        continue;
-
-      /* If y is fixed and the entire height of rect doesn't fit in compare,
-       * skip the rectangle.
-       */
-      if ((fixed_directions & FIXED_DIRECTION_Y) &&
-          (compare_rect->y > rect->y ||
-           compare_rect->y + compare_rect->height < rect->y + rect->height))
-        continue;
-
-      /* Determine maximal overlap amount */
-      mtk_rectangle_intersect (rect, compare_rect, &overlap);
-      maximal_overlap_amount_for_compare = mtk_rectangle_area (&overlap);
-
-      /* See if this is the best rect so far */
-      if (maximal_overlap_amount_for_compare > best_overlap)
-        {
-          best_rect    = compare_rect;
-          best_overlap = maximal_overlap_amount_for_compare;
-        }
-    }
-
-  /* Clip rect appropriately */
-  if (best_rect == NULL)
-    {
-      g_warning ("No rect to clip to found!");
-    }
-  else
-    {
-      /* Extra precaution with checking fixed direction shouldn't be needed
-       * due to logic above, but it shouldn't hurt either.
-       */
-      if (!(fixed_directions & FIXED_DIRECTION_X))
-        {
-          /* Find the new left and right */
-          int new_x = MAX (rect->x, best_rect->x);
-          rect->width = MIN ((rect->x + rect->width)           - new_x,
-                             (best_rect->x + best_rect->width) - new_x);
-          rect->x = new_x;
-        }
-
-      /* Extra precaution with checking fixed direction shouldn't be needed
-       * due to logic above, but it shouldn't hurt either.
-       */
-      if (!(fixed_directions & FIXED_DIRECTION_Y))
-        {
-          /* Clip the top, if needed */
-          int new_y = MAX (rect->y, best_rect->y);
-          rect->height = MIN ((rect->y + rect->height)           - new_y,
-                              (best_rect->y + best_rect->height) - new_y);
-          rect->y = new_y;
-        }
-    }
+  if (!gr8_region_clip (spanning_rects, fixed_directions, rect))
+    g_warning ("No rect to clip to found!");
 }
 
 void
@@ -843,101 +657,8 @@ meta_rectangle_shove_into_region (const GList     *spanning_rects,
                                   FixedDirections  fixed_directions,
                                   MtkRectangle    *rect)
 {
-  const GList *temp;
-  const MtkRectangle *best_rect = NULL;
-  int                  best_overlap = 0;
-  int                  shortest_distance = G_MAXINT;
-
-  /* First, find best rectangle from spanning_rects to which we will shove
-   * rect into.
-   */
-
-  for (temp = spanning_rects; temp; temp = temp->next)
-    {
-      MtkRectangle  *compare_rect = temp->data;
-      int            maximal_overlap_amount_for_compare;
-      int            dist_to_compare;
-
-      /* If x is fixed and the entire width of rect doesn't fit in compare,
-       * skip this rectangle.
-       */
-      if ((fixed_directions & FIXED_DIRECTION_X) &&
-          (compare_rect->x > rect->x ||
-           compare_rect->x + compare_rect->width < rect->x + rect->width))
-        continue;
-
-      /* If y is fixed and the entire height of rect doesn't fit in compare,
-       * skip this rectangle.
-       */
-      if ((fixed_directions & FIXED_DIRECTION_Y) &&
-          (compare_rect->y > rect->y ||
-           compare_rect->y + compare_rect->height < rect->y + rect->height))
-        continue;
-
-      /* Determine maximal overlap amount between rect & compare_rect */
-      maximal_overlap_amount_for_compare =
-        MIN (rect->width,  compare_rect->width) *
-        MIN (rect->height, compare_rect->height);
-
-      /* Determine distance necessary to put rect into compare_rect */
-      dist_to_compare = 0;
-      if (compare_rect->x > rect->x)
-        dist_to_compare += compare_rect->x - rect->x;
-      if (compare_rect->x + compare_rect->width < rect->x + rect->width)
-        dist_to_compare += (rect->x + rect->width) -
-                           (compare_rect->x + compare_rect->width);
-      if (compare_rect->y > rect->y)
-        dist_to_compare += compare_rect->y - rect->y;
-      if (compare_rect->y + compare_rect->height < rect->y + rect->height)
-        dist_to_compare += (rect->y + rect->height) -
-                           (compare_rect->y + compare_rect->height);
-
-      /* See if this is the best rect so far */
-      if ((maximal_overlap_amount_for_compare > best_overlap) ||
-          (maximal_overlap_amount_for_compare == best_overlap &&
-           dist_to_compare                    <  shortest_distance))
-        {
-          best_rect         = compare_rect;
-          best_overlap      = maximal_overlap_amount_for_compare;
-          shortest_distance = dist_to_compare;
-        }
-    }
-
-  /* Shove rect appropriately */
-  if (best_rect == NULL)
-    {
-      g_warning ("No rect to shove into found!");
-    }
-  else
-    {
-      /* Extra precaution with checking fixed direction shouldn't be needed
-       * due to logic above, but it shouldn't hurt either.
-       */
-      if (!(fixed_directions & FIXED_DIRECTION_X))
-        {
-          /* Shove to the right, if needed */
-          if (best_rect->x > rect->x)
-            rect->x = best_rect->x;
-
-          /* Shove to the left, if needed */
-          if (best_rect->x + best_rect->width < rect->x + rect->width)
-            rect->x = (best_rect->x + best_rect->width) - rect->width;
-        }
-
-      /* Extra precaution with checking fixed direction shouldn't be needed
-       * due to logic above, but it shouldn't hurt either.
-       */
-      if (!(fixed_directions & FIXED_DIRECTION_Y))
-        {
-          /* Shove down, if needed */
-          if (best_rect->y > rect->y)
-            rect->y = best_rect->y;
-
-          /* Shove up, if needed */
-          if (best_rect->y + best_rect->height < rect->y + rect->height)
-            rect->y = (best_rect->y + best_rect->height) - rect->height;
-        }
-    }
+  if (!gr8_region_shove (spanning_rects, fixed_directions, rect))
+    g_warning ("No rect to shove into found!");
 }
 
 void

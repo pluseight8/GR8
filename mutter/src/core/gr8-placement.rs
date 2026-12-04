@@ -1,6 +1,8 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+#[path = "constraint-geometry.rs"]
+mod constraint_geometry;
 mod constraints;
 #[path = "focus-selection.rs"]
 mod focus_selection;

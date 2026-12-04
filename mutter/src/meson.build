@@ -1115,6 +1115,7 @@ gr8_placement = custom_target('gr8-placement',
   input: 'core/gr8-placement.rs',
   output: 'gr8-placement.o',
   depend_files: gr8_geometry + files(
+    'core/constraint-geometry.rs',
     'core/constraints.rs',
     'core/focus-selection.rs',
     'core/monitor-selection.rs',
