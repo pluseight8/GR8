@@ -3684,6 +3684,55 @@ meta_monitor_manager_get_logical_monitor_at (MetaMonitorManager *manager,
   return NULL;
 }
 
+typedef struct
+{
+  MtkRectangle bounds;
+  float scale;
+} Gr8MonitorGeometry;
+
+G_STATIC_ASSERT (sizeof (Gr8MonitorGeometry) == 20);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8MonitorGeometry, scale) == 16);
+G_STATIC_ASSERT (G_ALIGNOF (Gr8MonitorGeometry) == 4);
+
+__attribute__ ((visibility ("hidden")))
+gsize gr8_choose_monitor (const MtkRectangle       *rect,
+                          const Gr8MonitorGeometry *monitors,
+                          gsize                     count,
+                          gboolean                  prefer_scale);
+
+static MetaLogicalMonitor *
+choose_logical_monitor (MetaMonitorManager *manager,
+                        const MtkRectangle *rect,
+                        gboolean            prefer_scale)
+{
+  Gr8MonitorGeometry stack[8];
+  g_autofree Gr8MonitorGeometry *allocated = NULL;
+  Gr8MonitorGeometry *geometries = stack;
+  GList *entry;
+  guint count = g_list_length (manager->logical_monitors);
+  guint i = 0;
+  gsize selected;
+
+  if (count > G_N_ELEMENTS (stack))
+    geometries = allocated = g_new (Gr8MonitorGeometry, count);
+
+  for (entry = manager->logical_monitors; entry; entry = entry->next)
+    {
+      MetaLogicalMonitor *monitor = entry->data;
+
+      geometries[i++] = (Gr8MonitorGeometry) {
+        .bounds = monitor->rect,
+        .scale = prefer_scale ? meta_logical_monitor_get_scale (monitor) : 0.0f,
+      };
+    }
+
+  selected = gr8_choose_monitor (rect, geometries, count, prefer_scale);
+  if (selected < count)
+    return g_list_nth_data (manager->logical_monitors, selected);
+
+  return prefer_scale ? NULL : manager->primary_logical_monitor;
+}
+
 /**
  * meta_monitor_manager_get_logical_monitor_from_rect:
  * @manager: A #MetaMonitorManager object
@@ -3700,42 +3749,7 @@ MetaLogicalMonitor *
 meta_monitor_manager_get_logical_monitor_from_rect (MetaMonitorManager *manager,
                                                     MtkRectangle       *rect)
 {
-  MetaLogicalMonitor *best_logical_monitor;
-  int best_logical_monitor_area;
-  GList *l;
-  int center_x = rect->x + (rect->width / 2);
-  int center_y = rect->y + (rect->height / 2);
-
-  best_logical_monitor = NULL;
-  best_logical_monitor_area = 0;
-
-  for (l = manager->logical_monitors; l; l = l->next)
-    {
-      MetaLogicalMonitor *logical_monitor = l->data;
-      MtkRectangle intersection;
-      int intersection_area;
-
-      if (mtk_rectangle_contains_point (&logical_monitor->rect, center_x, center_y))
-        return logical_monitor;
-
-      if (!mtk_rectangle_intersect (&logical_monitor->rect,
-                                    rect,
-                                    &intersection))
-        continue;
-
-      intersection_area = mtk_rectangle_area (&intersection);
-
-      if (intersection_area > best_logical_monitor_area)
-        {
-          best_logical_monitor = logical_monitor;
-          best_logical_monitor_area = intersection_area;
-        }
-    }
-
-  if (!best_logical_monitor)
-    best_logical_monitor = manager->primary_logical_monitor;
-
-  return best_logical_monitor;
+  return choose_logical_monitor (manager, rect, FALSE);
 }
 
 /**
@@ -3752,31 +3766,7 @@ MetaLogicalMonitor *
 meta_monitor_manager_get_highest_scale_monitor_from_rect (MetaMonitorManager *manager,
                                                           MtkRectangle       *rect)
 {
-  MetaLogicalMonitor *best_logical_monitor = NULL;
-  GList *l;
-  float best_scale = 0.0;
-
-  for (l = manager->logical_monitors; l; l = l->next)
-    {
-      MetaLogicalMonitor *logical_monitor = l->data;
-      MtkRectangle intersection;
-      float scale;
-
-      if (!mtk_rectangle_intersect (&logical_monitor->rect,
-                                    rect,
-                                    &intersection))
-        continue;
-
-      scale = meta_logical_monitor_get_scale (logical_monitor);
-
-      if (scale > best_scale)
-        {
-          best_scale = scale;
-          best_logical_monitor = logical_monitor;
-        }
-    }
-
-  return best_logical_monitor;
+  return choose_logical_monitor (manager, rect, TRUE);
 }
 
 MetaLogicalMonitor *

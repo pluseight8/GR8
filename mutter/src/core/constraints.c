@@ -1489,137 +1489,133 @@ constrain_fullscreen (MetaWindow         *window,
   return TRUE;
 }
 
+/* The Rust snapshot contains only the scalar inputs to each calculation. */
+typedef struct
+{
+  int width;
+  int height;
+} Gr8ResizeSize;
+
+G_STATIC_ASSERT (sizeof (Gr8ResizeSize) == 2 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8ResizeSize, height) == sizeof (int));
+G_STATIC_ASSERT (G_ALIGNOF (Gr8ResizeSize) == G_ALIGNOF (int));
+G_STATIC_ASSERT (META_GRAVITY_NORTH == 2);
+G_STATIC_ASSERT (META_GRAVITY_WEST == 4);
+G_STATIC_ASSERT (META_GRAVITY_EAST == 6);
+G_STATIC_ASSERT (META_GRAVITY_SOUTH == 8);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constrain_size_limits (Gr8ResizeSize  current,
+                                    Gr8ResizeSize  min,
+                                    Gr8ResizeSize  max,
+                                    unsigned int   maximized,
+                                    Gr8ResizeSize *output);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constrain_size_increments (Gr8ResizeSize  current,
+                                        Gr8ResizeSize  base,
+                                        Gr8ResizeSize  step,
+                                        Gr8ResizeSize  min,
+                                        unsigned int   maximized,
+                                        Gr8ResizeSize *output);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constrain_aspect_ratio (Gr8ResizeSize  current,
+                                     double         min,
+                                     double         max,
+                                     unsigned int   gravity,
+                                     Gr8ResizeSize *output);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_constraint_visibility_margin (int  size,
+                                       int *onscreen,
+                                       int *offscreen);
+
+static unsigned int
+get_maximized_axes (MetaWindow *window)
+{
+  return (meta_window_config_is_maximized_horizontally (window->config) ? 1u : 0u) |
+         (meta_window_config_is_maximized_vertically (window->config) ? 2u : 0u);
+}
+
+static void
+resize_client_with_gravity (MetaWindow     *window,
+                            ConstraintInfo *info,
+                            MtkRectangle   *client_rect,
+                            Gr8ResizeSize   size)
+{
+  client_rect->width = size.width;
+  client_rect->height = size.height;
+  meta_window_client_rect_to_frame_rect (window, client_rect, client_rect);
+  meta_rectangle_resize_with_gravity (get_start_rect_for_resize (window, info),
+                                      &info->current,
+                                      info->resize_gravity,
+                                      client_rect->width,
+                                      client_rect->height);
+}
+
 static gboolean
 constrain_size_increments (MetaWindow         *window,
                            ConstraintInfo     *info,
                            ConstraintPriority  priority,
                            gboolean            check_only)
 {
-  int bh, hi, bw, wi, extra_height, extra_width;
-  int new_width, new_height;
-  gboolean constraint_already_satisfied;
-  MtkRectangle *start_rect;
+  Gr8ResizeSize size;
   MtkRectangle client_rect;
 
-  if (priority > PRIORITY_SIZE_HINTS_INCREMENTS)
-    return TRUE;
-
-  /* Determine whether constraint applies; exit if it doesn't */
-  if (meta_window_is_maximized (window) ||
+  if (priority > PRIORITY_SIZE_HINTS_INCREMENTS ||
+      meta_window_is_maximized (window) ||
       meta_window_is_fullscreen (window) ||
       meta_window_is_tiled_side_by_side (window) ||
       info->action_type == ACTION_MOVE)
     return TRUE;
 
   meta_window_frame_rect_to_client_rect (window, &info->current, &client_rect);
+  if (!gr8_constrain_size_increments (
+        (Gr8ResizeSize) { client_rect.width, client_rect.height },
+        (Gr8ResizeSize) { window->size_hints.base_width, window->size_hints.base_height },
+        (Gr8ResizeSize) { window->size_hints.width_inc, window->size_hints.height_inc },
+        (Gr8ResizeSize) { window->size_hints.min_width, window->size_hints.min_height },
+        get_maximized_axes (window), &size))
+    return TRUE;
+  if (check_only)
+    return FALSE;
 
-  /* Determine whether constraint is already satisfied; exit if it is */
-  bh = window->size_hints.base_height;
-  hi = window->size_hints.height_inc;
-  bw = window->size_hints.base_width;
-  wi = window->size_hints.width_inc;
-  extra_height = (client_rect.height - bh) % hi;
-  extra_width  = (client_rect.width  - bw) % wi;
-  /* ignore size increments for maximized windows */
-  if (meta_window_config_is_maximized_horizontally (window->config))
-    extra_width *= 0;
-  if (meta_window_config_is_maximized_vertically (window->config))
-    extra_height *= 0;
-  /* constraint is satisfied iff there is no extra height or width */
-  constraint_already_satisfied =
-    (extra_height == 0 && extra_width == 0);
-
-  if (check_only || constraint_already_satisfied)
-    return constraint_already_satisfied;
-
-  /*** Enforce constraint ***/
-  new_width  = client_rect.width  - extra_width;
-  new_height = client_rect.height - extra_height;
-
-  /* Adjusting down instead of up (as done in the above two lines) may
-   * violate minimum size constraints; fix the adjustment if this
-   * happens.
-   */
-  if (new_width  < window->size_hints.min_width)
-    new_width  += ((window->size_hints.min_width  - new_width)/wi  + 1)*wi;
-  if (new_height < window->size_hints.min_height)
-    new_height += ((window->size_hints.min_height - new_height)/hi + 1)*hi;
-
-  {
-    client_rect.width = new_width;
-    client_rect.height = new_height;
-    meta_window_client_rect_to_frame_rect (window, &client_rect, &client_rect);
-    new_width = client_rect.width;
-    new_height = client_rect.height;
-  }
-
-  start_rect = get_start_rect_for_resize (window, info);
-
-  /* Resize to the new size */
-  meta_rectangle_resize_with_gravity (start_rect,
-                                      &info->current,
-                                      info->resize_gravity,
-                                      new_width,
-                                      new_height);
+  resize_client_with_gravity (window, info, &client_rect, size);
   return TRUE;
 }
 
 static gboolean
 constrain_size_limits (MetaWindow         *window,
-                       ConstraintInfo     *info,
-                       ConstraintPriority  priority,
-                       gboolean            check_only)
+                        ConstraintInfo     *info,
+                        ConstraintPriority  priority,
+                        gboolean            check_only)
 {
+  Gr8ResizeSize size;
   MtkRectangle min_size, max_size;
-  gboolean too_big, too_small, constraint_already_satisfied;
-  int new_width, new_height;
-  MtkRectangle *start_rect;
 
-  if (priority > PRIORITY_SIZE_HINTS_LIMITS)
+  if (priority > PRIORITY_SIZE_HINTS_LIMITS ||
+      info->action_type == ACTION_MOVE ||
+      (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND &&
+       meta_window_is_fullscreen (window)) ||
+      mtk_rectangle_is_empty (&info->current) ||
+      (info->flags & META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE))
     return TRUE;
 
-  /* Determine whether constraint applies; exit if it doesn't.
-   *
-   * Note: The old code didn't apply this constraint for fullscreen or
-   * maximized windows--but that seems odd to me.  *shrug*
-   */
-  if (info->action_type == ACTION_MOVE)
-    return TRUE;
-
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND &&
-      meta_window_is_fullscreen (window))
-    return TRUE;
-
-  if (mtk_rectangle_is_empty (&info->current))
-    return TRUE;
-
-  if (info->flags & META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE)
-    return TRUE;
-
-  /* Determine whether constraint is already satisfied; exit if it is */
   get_size_limits (window, &min_size, &max_size);
-  /* We ignore max-size limits for maximized windows; see #327543 */
-  if (meta_window_config_is_maximized_horizontally (window->config))
-    max_size.width = MAX (max_size.width, info->current.width);
-  if (meta_window_config_is_maximized_vertically (window->config))
-    max_size.height = MAX (max_size.height, info->current.height);
-  too_small = !mtk_rectangle_could_fit_rect (&info->current, &min_size);
-  too_big = !mtk_rectangle_could_fit_rect (&max_size, &info->current);
-  constraint_already_satisfied = !too_big && !too_small;
-  if (check_only || constraint_already_satisfied)
-    return constraint_already_satisfied;
+  if (!gr8_constrain_size_limits (
+        (Gr8ResizeSize) { info->current.width, info->current.height },
+        (Gr8ResizeSize) { min_size.width, min_size.height },
+        (Gr8ResizeSize) { max_size.width, max_size.height },
+        get_maximized_axes (window), &size))
+    return TRUE;
+  if (check_only)
+    return FALSE;
 
-  /*** Enforce constraint ***/
-  new_width = CLAMP (info->current.width,  min_size.width,  max_size.width);
-  new_height = CLAMP (info->current.height, min_size.height, max_size.height);
-
-  start_rect = get_start_rect_for_resize (window, info);
-
-  meta_rectangle_resize_with_gravity (start_rect,
+  meta_rectangle_resize_with_gravity (get_start_rect_for_resize (window, info),
                                       &info->current,
                                       info->resize_gravity,
-                                      new_width,
-                                      new_height);
+                                      size.width, size.height);
   return TRUE;
 }
 
@@ -1629,138 +1625,33 @@ constrain_aspect_ratio (MetaWindow         *window,
                         ConstraintPriority  priority,
                         gboolean            check_only)
 {
-  double minr, maxr;
-  gboolean constraints_are_inconsistent, constraint_already_satisfied;
-  int fudge, new_width, new_height;
-  double best_width, best_height;
-  double alt_width, alt_height;
-  MtkRectangle *start_rect;
+  Gr8ResizeSize size;
   MtkRectangle client_rect;
+  double min_aspect, max_aspect;
 
   if (priority > PRIORITY_ASPECT_RATIO)
     return TRUE;
 
-  /* Determine whether constraint applies; exit if it doesn't. */
-  minr =         window->size_hints.min_aspect.x /
-         (double)window->size_hints.min_aspect.y;
-  maxr =         window->size_hints.max_aspect.x /
-         (double)window->size_hints.max_aspect.y;
-  constraints_are_inconsistent = minr > maxr;
-  if (constraints_are_inconsistent ||
+  min_aspect = window->size_hints.min_aspect.x /
+               (double) window->size_hints.min_aspect.y;
+  max_aspect = window->size_hints.max_aspect.x /
+               (double) window->size_hints.max_aspect.y;
+  if (min_aspect > max_aspect ||
       meta_window_is_maximized (window) ||
       meta_window_is_fullscreen (window) ||
       meta_window_is_tiled_side_by_side (window) ||
       info->action_type == ACTION_MOVE)
     return TRUE;
 
-  /* Determine whether constraint is already satisfied; exit if it is.  We
-   * need the following to hold:
-   *
-   *                 width
-   *         minr <= ------ <= maxr
-   *                 height
-   *
-   * But we need to allow for some slight fudging since width and height
-   * are integers instead of floating point numbers (this is particularly
-   * important when minr == maxr), so we allow width and height to be off
-   * a little bit from strictly satisfying these equations.  For just one
-   * sided resizing, we have to make the fudge factor a little bigger
-   * because of how meta_rectangle_resize_with_gravity treats those as
-   * being a resize increment (FIXME: I should handle real resize
-   * increments better here...)
-   */
-  switch (info->resize_gravity)
-    {
-    case META_GRAVITY_WEST:
-    case META_GRAVITY_NORTH:
-    case META_GRAVITY_SOUTH:
-    case META_GRAVITY_EAST:
-      fudge = 2;
-      break;
-
-    case META_GRAVITY_NORTH_WEST:
-    case META_GRAVITY_SOUTH_WEST:
-    case META_GRAVITY_CENTER:
-    case META_GRAVITY_NORTH_EAST:
-    case META_GRAVITY_SOUTH_EAST:
-    case META_GRAVITY_STATIC:
-    default:
-      fudge = 1;
-      break;
-    }
-
   meta_window_frame_rect_to_client_rect (window, &info->current, &client_rect);
+  if (!gr8_constrain_aspect_ratio (
+        (Gr8ResizeSize) { client_rect.width, client_rect.height },
+        min_aspect, max_aspect, info->resize_gravity, &size))
+    return TRUE;
+  if (check_only)
+    return FALSE;
 
-  constraint_already_satisfied =
-    client_rect.width - (client_rect.height * minr ) > -minr*fudge &&
-    client_rect.width - (client_rect.height * maxr ) <  maxr*fudge;
-  if (check_only || constraint_already_satisfied)
-    return constraint_already_satisfied;
-
-  /*** Enforce constraint ***/
-  new_width = client_rect.width;
-  new_height = client_rect.height;
-
-  switch (info->resize_gravity)
-    {
-    case META_GRAVITY_WEST:
-    case META_GRAVITY_EAST:
-      /* Yeah, I suck for doing implicit rounding -- sue me */
-      new_height = (int) CLAMP (new_height, new_width / maxr,  new_width / minr);
-      break;
-
-    case META_GRAVITY_NORTH:
-    case META_GRAVITY_SOUTH:
-      /* Yeah, I suck for doing implicit rounding -- sue me */
-      new_width = (int) CLAMP (new_width,  new_height * minr, new_height * maxr);
-      break;
-
-    case META_GRAVITY_NORTH_WEST:
-    case META_GRAVITY_SOUTH_WEST:
-    case META_GRAVITY_CENTER:
-    case META_GRAVITY_NORTH_EAST:
-    case META_GRAVITY_SOUTH_EAST:
-    case META_GRAVITY_STATIC:
-    default:
-      /* Find what width would correspond to new_height, and what height would
-       * correspond to new_width */
-      alt_width  = CLAMP (new_width,  new_height * minr, new_height * maxr);
-      alt_height = CLAMP (new_height, new_width / maxr,  new_width / minr);
-
-      /* The line connecting the points (alt_width, new_height) and
-       * (new_width, alt_height) provide a range of
-       * valid-for-the-aspect-ratio-constraint sizes.  We want the
-       * size in that range closest to the value requested, i.e. the
-       * point on the line which is closest to the point (new_width,
-       * new_height)
-       */
-      meta_rectangle_find_linepoint_closest_to_point (alt_width, new_height,
-                                                      new_width, alt_height,
-                                                      new_width, new_height,
-                                                      &best_width, &best_height);
-
-      new_width = (int) best_width;
-      new_height = (int) best_height;
-
-      break;
-    }
-
-  {
-    client_rect.width = new_width;
-    client_rect.height = new_height;
-    meta_window_client_rect_to_frame_rect (window, &client_rect, &client_rect);
-    new_width = client_rect.width;
-    new_height = client_rect.height;
-  }
-
-  start_rect = get_start_rect_for_resize (window, info);
-
-  meta_rectangle_resize_with_gravity (start_rect,
-                                      &info->current,
-                                      info->resize_gravity,
-                                      new_width,
-                                      new_height);
-
+  resize_client_with_gravity (window, info, &client_rect, size);
   return TRUE;
 }
 
@@ -1970,14 +1861,12 @@ constrain_titlebar_visible (MetaWindow         *window,
    * Then, the amount that is allowed off is just the window size minus
    * this amount (but no less than 0 for tiny windows).
    */
-  horiz_amount_onscreen = info->current.width  / 4;
-  vert_amount_onscreen  = info->current.height / 4;
-  horiz_amount_onscreen = CLAMP (horiz_amount_onscreen, 10, 75);
-  vert_amount_onscreen  = CLAMP (vert_amount_onscreen,  10, 75);
-  horiz_amount_offscreen = info->current.width - horiz_amount_onscreen;
-  vert_amount_offscreen  = info->current.height - vert_amount_onscreen;
-  horiz_amount_offscreen = MAX (horiz_amount_offscreen, 0);
-  vert_amount_offscreen  = MAX (vert_amount_offscreen,  0);
+  gr8_constraint_visibility_margin (info->current.width,
+                                    &horiz_amount_onscreen,
+                                    &horiz_amount_offscreen);
+  gr8_constraint_visibility_margin (info->current.height,
+                                    &vert_amount_onscreen,
+                                    &vert_amount_offscreen);
   bottom_amount = vert_amount_offscreen;
   /* Allow the titlebar to touch the bottom panel;  If there is no titlebar,
    * require vert_amount to remain on the screen.
@@ -2051,14 +1940,12 @@ constrain_partially_onscreen (MetaWindow         *window,
    * Then, the amount that is allowed off is just the window size minus
    * this amount (but no less than 0 for tiny windows).
    */
-  horiz_amount_onscreen = info->current.width  / 4;
-  vert_amount_onscreen  = info->current.height / 4;
-  horiz_amount_onscreen = CLAMP (horiz_amount_onscreen, 10, 75);
-  vert_amount_onscreen  = CLAMP (vert_amount_onscreen,  10, 75);
-  horiz_amount_offscreen = info->current.width - horiz_amount_onscreen;
-  vert_amount_offscreen  = info->current.height - vert_amount_onscreen;
-  horiz_amount_offscreen = MAX (horiz_amount_offscreen, 0);
-  vert_amount_offscreen  = MAX (vert_amount_offscreen,  0);
+  gr8_constraint_visibility_margin (info->current.width,
+                                    &horiz_amount_onscreen,
+                                    &horiz_amount_offscreen);
+  gr8_constraint_visibility_margin (info->current.height,
+                                    &vert_amount_onscreen,
+                                    &vert_amount_offscreen);
   top_amount = vert_amount_offscreen;
   bottom_amount = vert_amount_offscreen;
   /* Allow the titlebar to touch the bottom panel;  If there is no titlebar,

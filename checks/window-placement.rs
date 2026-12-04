@@ -92,9 +92,9 @@ impl VirtualKeyboard {
             .str()
             .unwrap()
             .to_owned();
-        let keyboard = Self { bus, object };
-        keyboard.session("Start", None);
-        keyboard
+        let input = Self { bus, object };
+        input.session("Start", None);
+        input
     }
 
     fn session(&self, method: &str, params: Option<&glib::Variant>) {
@@ -341,6 +341,202 @@ async fn check_layout(app: &gtk::Application) {
     keyboard.session("Stop", None);
 }
 
+#[derive(Debug, PartialEq)]
+struct DisplaySample {
+    connector: String,
+    output: (i32, i32, i32, i32),
+    scale: f64,
+    window: (i32, i32),
+}
+
+fn display_sample(window: &gtk::ApplicationWindow) -> Option<DisplaySample> {
+    let surface = window.surface()?;
+    let monitor = surface.display().monitor_at_surface(&surface)?;
+    let rect = monitor.geometry();
+    Some(DisplaySample {
+        connector: monitor.connector()?.into(),
+        output: (rect.x(), rect.y(), rect.width(), rect.height()),
+        scale: surface.scale(),
+        window: (surface.width(), surface.height()),
+    })
+}
+
+async fn wait_for_display(
+    window: &gtk::ApplicationWindow,
+    checkpoint: &str,
+    connector: &str,
+    output: (i32, i32, i32, i32),
+    scale: f64,
+    window_size: (i32, i32),
+) {
+    let expected = DisplaySample {
+        connector: connector.into(),
+        output,
+        scale,
+        window: window_size,
+    };
+    for _ in 0..50 {
+        tick(100).await;
+        if display_sample(window).as_ref() == Some(&expected) {
+            println!("display-layout {checkpoint} {expected:?}");
+            return;
+        }
+    }
+    panic!(
+        "{checkpoint}: expected {expected:?}, observed {:?}",
+        display_sample(window)
+    );
+}
+
+async fn check_display_layout(app: &gtk::Application) {
+    const LANDSCAPE: (i32, i32, i32, i32) = (0, 0, 1440, 900);
+    const PORTRAIT: (i32, i32, i32, i32) = (1440, 200, 800, 1280);
+    const INITIAL_SIZE: (i32, i32) = (360, 240);
+    let keyboard = VirtualKeyboard::start();
+    if keyboard.overview() {
+        keyboard.chord(&[125]).await;
+        tick(900).await;
+        assert!(!keyboard.overview(), "failed to leave startup overview");
+    }
+
+    let window = surface(app, "Mixed-scale geometry probe", INITIAL_SIZE, GREEN);
+    window.present();
+    wait_for_display(&window, "primary", "Meta-0", LANDSCAPE, 1.0, INITIAL_SIZE).await;
+    let display = gtk::prelude::WidgetExt::display(&window);
+    let monitors = display.monitors();
+    assert_eq!(monitors.n_items(), 2);
+    let portrait = (0..monitors.n_items())
+        .filter_map(|index| monitors.item(index).and_downcast::<gtk::gdk::Monitor>())
+        .find(|monitor| monitor.connector().as_deref() == Some("Meta-1"))
+        .expect("find the portrait output");
+    // GTK sends an xdg_toplevel.set_fullscreen request with this wl_output.
+    window.fullscreen_on_monitor(&portrait);
+    wait_for_display(
+        &window,
+        "portrait-fullscreen",
+        "Meta-1",
+        PORTRAIT,
+        1.25,
+        (800, 1280),
+    )
+    .await;
+
+    // Disable the active portrait output using Mutter's normal display
+    // configuration interface. The probe is restricted to the private bus.
+    let status = std::process::Command::new("gdctl")
+        .args([
+            "set",
+            "--layout-mode",
+            "logical",
+            "--logical-monitor",
+            "--monitor",
+            "Meta-0",
+            "--primary",
+        ])
+        .status()
+        .expect("apply single-output display configuration");
+    assert!(status.success());
+    wait_for_display(
+        &window,
+        "disabled-portrait",
+        "Meta-0",
+        LANDSCAPE,
+        1.0,
+        (1440, 900),
+    )
+    .await;
+    let monitor_count = gtk::prelude::WidgetExt::display(&window)
+        .monitors()
+        .n_items();
+    assert_eq!(monitor_count, 1);
+    println!("display-layout active-output-count={monitor_count}");
+    window.close();
+    keyboard.session("Stop", None);
+}
+
+async fn check_focus(app: &gtk::Application) {
+    let input = VirtualKeyboard::start();
+    if input.overview() {
+        input.chord(&[125]).await;
+        tick(900).await;
+        assert!(!input.overview(), "failed to leave startup overview");
+    }
+
+    let a = surface(app, "Focus A", (360, 240), GREEN);
+    let b = surface(app, "Focus B", (320, 220), RED);
+    let c = surface(app, "Focus C", (300, 180), BLUE);
+    let windows = [&a, &b, &c];
+    for window in windows {
+        window.present();
+        tick(450).await;
+    }
+
+    wait_for_focus(&windows, Some(&c)).await;
+    println!("focus opened={}", c.title().unwrap());
+
+    // Visit the trailing empty workspace and return. The old workspace
+    // should restore its previous active window.
+    input.chord(&[29, 56, 106]).await;
+    wait_for_focus(&windows, None).await;
+    println!("focus empty-workspace=none");
+    input.chord(&[29, 56, 105]).await;
+    wait_for_focus(&windows, Some(&c)).await;
+    println!("focus restored-workspace={}", c.title().unwrap());
+
+    // Alt+Escape cycles ordinary windows using Mutter's normal keybinding.
+    input.chord(&[56, 1]).await;
+    wait_for_focus(&windows, Some(&b)).await;
+    println!("focus cycled={}", b.title().unwrap());
+
+    input.chord(&[42, 56, 1]).await;
+    wait_for_focus(&windows, Some(&a)).await;
+    println!("focus cycled-backward={}", a.title().unwrap());
+
+    // B is now the most recently active survivor although C opened last.
+    a.close();
+    assert!(!a.is_visible());
+    wait_for_focus(&[&b, &c], Some(&b)).await;
+    println!("focus after-close={}", b.title().unwrap());
+
+    // B remains in MRU history but minimizing it transfers focus to C.
+    b.minimize();
+    wait_for_focus(&[&b, &c], Some(&c)).await;
+    println!("focus after-minimize={}", c.title().unwrap());
+
+    c.close();
+    for _ in 0..10 {
+        tick(100).await;
+        assert!(!b.is_active(), "a minimized window must stay inactive");
+    }
+    println!("focus after-last-visible-close=none");
+    b.close();
+    input.session("Stop", None);
+}
+
+async fn wait_for_focus(
+    windows: &[&gtk::ApplicationWindow],
+    expected: Option<&gtk::ApplicationWindow>,
+) {
+    for _ in 0..50 {
+        tick(100).await;
+        if windows
+            .iter()
+            .all(|window| window.is_active() == (Some(*window) == expected))
+        {
+            return;
+        }
+    }
+    let active: Vec<_> = windows
+        .iter()
+        .filter(|window| window.is_active())
+        .map(|window| window.title())
+        .collect();
+    panic!(
+        "expected focus on {:?}, active surfaces: {active:?}",
+        expected.and_then(|window| window.title())
+    );
+}
+
 fn main() -> glib::ExitCode {
     assert_eq!(env::var("XDG_RUNTIME_DIR").as_deref(), Ok("/run/test"));
     assert_eq!(env::var("GSETTINGS_BACKEND").as_deref(), Ok("memory"));
@@ -363,7 +559,13 @@ fn main() -> glib::ExitCode {
         glib::MainContext::default().spawn_local(async move {
             let probe_app = app.clone();
             let probe = glib::MainContext::default().spawn_local(async move {
-                check_layout(&probe_app).await;
+                if env::var("GR8_DISPLAY_LAYOUT_TEST").as_deref() == Ok("1") {
+                    check_display_layout(&probe_app).await;
+                } else if env::var("GR8_FOCUS_TEST").as_deref() == Ok("1") {
+                    check_focus(&probe_app).await;
+                } else {
+                    check_layout(&probe_app).await;
+                }
             });
             success.set(probe.await.is_ok());
             drop(hold);

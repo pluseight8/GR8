@@ -28,7 +28,12 @@ ownership or new non-Rust implementation code.
 | Monitor transforms | Six exported functions ported, C definitions removed | Physical rotation, scale and touch coordinate checks |
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
 | Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
-| Other Mutter, Clutter and Cogl code | Inherited | Port window constraints incrementally, testing size hints, work areas and tile transitions |
+| Window constraints | Size limits, resize increments, aspect ratio and visibility margins run in Rust | Port region clipping, gravity, anchored placement and the constraint dispatcher |
+| Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
+| Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
+| Window state | Inherited | Cover tile, maximize, minimize, fullscreen and restore transitions before porting property updates |
+| Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
+| Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
 | Settings | Original Rust window editor only | Test persistence and accessibility across apps. Map and port Control Center panels and settings services |
 | Session, portals, lock and login | No GR8 port | Inventory interfaces and privileges, then test failure, recovery and privacy in disposable VMs |
@@ -51,11 +56,78 @@ surfaces. Keep placement internals private to libmutter.
 Check the empty work area case early. On crowded desktops, profile candidate
 ordering before making performance claims about the first-fit port.
 
+## Evidence for constraints, monitor selection and focus
+
+The reference remains Mutter 51.1 at `9134e3a5869ce232bf95b77519005865747ba603`.
+The same constraint, monitor selection and focus routines were checked in
+the maintained `gnome-51` branch at `5d5d68da8a6146d6c7d419567ef7cfa2baf4e210`.
+That branch also contains changes to display power timing and guards for
+windows being unmanaged. Those changes are separate from this port.
+
+- Constraint arithmetic matched 10,647 cases against extracted upstream
+  functions. The intermediate comparison build checked both C and Rust
+  while actual XWayland clients exercised size limits, resize increments
+  and aspect ratio. After removal, [XWayland checks](XWAYLAND-CHECKS.md)
+  cover the same client geometry, including an offscreen move, at two
+  desktop resolutions. C still applies gravity and frame conversion.
+- Monitor selection matched 64,260 queries against the original C functions
+  using empty, offset, negative-origin, equal-scale and multi-output layouts.
+  The compositor also evaluated both versions on live window transitions.
+  [Wayland display checks](DISPLAY-CHECKS.md) verify a scale-1 landscape
+  display and an offset, rotated scale-1.25 output, then disable one output.
+- Rust focus selection walks the original MRU list and falls back to the
+  first eligible desktop window after testing primary candidates. C still
+  owns the list and eligibility checks. The comparison build evaluated both
+  paths for four primary selections and two fallback or empty decisions.
+  Eight observable focus checkpoints compare window selection, close,
+  minimize and workspace switching. The under-pointer selector and final
+  focus change remain in C.
+
+The public Mutter and Mtk ABI is preserved. These runs use virtual displays
+and Mesa software rendering. They leave physical hotplug, output color and
+timing, Wayland focus under a physical pointer, XWayland at mixed scales and
+the complete upstream test suite as separate verification work.
+
+## Rust source by component
+
+The inventory counts nonblank physical lines in Git-tracked, first-party
+source, including maintained headers and comments. It includes the inherited
+GNOME code in the denominator. It excludes vendor code, generated files,
+test and example directories, top-level Rust test items and build artifacts.
+The [source selection](checks/migration-inventory.rs) defines the component
+boundaries and language extensions. This is a source inventory. The status
+table and comparison results track behavioral coverage.
+
+Run this from the repository root after staging new source files. Update the
+table together with each accepted port.
+
+```sh
+rustc --edition 2024 checks/migration-inventory.rs -o build/migration-inventory
+build/migration-inventory
+```
+
+<!-- rust-inventory:start -->
+| Component | Rust | Other source | Rust share |
+| --- | ---: | ---: | ---: |
+| Mtk | 649 | 2889 | 18.34% |
+| Mutter core and backends | 807 | 218255 | 0.37% |
+| Clutter | 0 | 89892 | 0.00% |
+| Cogl | 0 | 59876 | 0.00% |
+| Mutter utilities and devkit | 0 | 9561 | 0.00% |
+| Shell and services | 0 | 92282 | 0.00% |
+| St | 0 | 48576 | 0.00% |
+| GNOME Extensions tool | 0 | 2970 | 0.00% |
+| Shell developer utilities | 0 | 916 | 0.00% |
+| GR8 Settings | 472 | 0 | 100.00% |
+<!-- rust-inventory:end -->
+
 ## Maintenance and release gates
 
 - Before each port, compare the pinned component with the maintained GNOME
   branch. Record relevant upstream fixes and translate them into regression
   tests in ported areas. Review license changes before importing.
+- Retain the C path until the Rust result and affected callers have passed
+  comparison. Rebuild and replay the same scenarios after removing it.
 - For rollback, rebuild the pinned reference into a separate staging tree
   and use a fresh test profile. Use VM snapshots for persisted settings.
 - Before a public preview, complete one documented customization workflow,

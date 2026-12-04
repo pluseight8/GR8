@@ -96,3 +96,27 @@ unrepresentable result leaves all four values unchanged.
 The workflow in `.github/workflows/rust.yml` covers Cargo and source provenance.
 Native comparisons, graphical checks, dependency auditing and the release
 license review require separate verification.
+
+## Window constraint comparison
+
+Build the fork with Meson first. The Rust probe extracts the original
+constraint functions from the pinned Git object and links the current Rust
+object in a separate test library. It compares available constraints in
+apply and check-only mode. The test adapter uses an identity frame conversion.
+The real frame and compositor paths are covered by the
+[XWayland](XWAYLAND-CHECKS.md) and [Wayland](SESSION.md) probes.
+
+```sh
+rustc --edition 2024 -D warnings checks/constraint-parity.rs -o build/constraint-parity-check
+build/constraint-parity-check
+```
+
+For monitor selection, build both native Mutter versions first. The next
+probe compiles the original C selection functions using snapshots and links
+the current Rust object. The graphical probe also tests applying the result
+to a real Wayland window.
+
+```sh
+rustc --edition 2024 -D warnings checks/monitor-selection-parity.rs -o build/monitor-parity-check
+build/monitor-parity-check
+```

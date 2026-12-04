@@ -149,7 +149,7 @@ Check the active workspace indicator at the top left as well. The virtual input 
 
 ## Scope
 
-GDM, PolicyKit, login services, networking, audio and the camera are unavailable in the sandbox. Warnings about these services and client disconnects during shutdown are expected. The original Xwayland startup failed in the device-free sandbox while loading NVIDIA EGL. The test uses Wayland alone and selects Mesa. It does not validate Xwayland, authentication, a complete login session, rendering correctness on physical displays, GPU performance or touchpad gestures. The monitor check verifies reported configuration. Visual orientation and gesture behavior need separate hardware tests.
+GDM, PolicyKit, login services, networking, audio and the camera are unavailable in the sandbox. Warnings about these services and client disconnects during shutdown are expected. This probe uses Wayland and Mesa software rendering. Use the separate [XWayland window checks](XWAYLAND-CHECKS.md) and [mixed-scale display checks](DISPLAY-CHECKS.md) for those configurations. A complete login, physical displays, GPU performance and touchpad gestures require additional tests.
 
 ## Compare window placement
 
@@ -168,14 +168,16 @@ cargo build --locked --manifest-path settings/Cargo.toml --example window-placem
 
 placement_probe() {
   local tree="$1" monitor="$2" mode="$3" direction="$4" attached="$5" centered=false
+  local focus_test="${6:-0}"
   local out="$W/layout-$tree-$monitor-$mode-$direction-$attached"
   local lib=lib/libmutter-51.so.0.0.0
   local mtk=lib/mutter-51/libmutter-mtk-51.so.0.0.0
   local M="$W/placement-$tree/usr"
   local overlay=(--overlay-src "$W/fork-stage/usr")
+  if [[ "$focus_test" == 1 ]]; then out="$W/focus-$tree"; fi
   mkdir -p "$out"
   if [[ "$mode" == centered ]]; then centered=true; fi
-  printf '[org.gnome.mutter:GNOME]\ncenter-new-windows=%s\nattach-modal-dialogs=%s\n\n[org.gnome.desktop.notifications]\nshow-banners=false\n' \
+  printf '[org.gnome.mutter:GNOME]\ncenter-new-windows=%s\nattach-modal-dialogs=%s\n\n[org.gnome.desktop.notifications]\nshow-banners=false\n\n[org.gnome.desktop.wm.preferences]\nfocus-mode="click"\n' \
     "$centered" "$attached" > "$out/95-placement.gschema.override"
   isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
     --setenv WAYLAND_DISPLAY wayland-0 --setenv GDK_BACKEND wayland \
@@ -184,6 +186,7 @@ placement_probe() {
     --setenv MESA_LOADER_DRIVER_OVERRIDE swrast --setenv GIO_USE_VFS local \
     --setenv GR8_PLACEMENT_MODE "$mode" --setenv CLUTTER_TEXT_DIRECTION "$direction" \
     --setenv GR8_ATTACH_DIALOGS "$attached" \
+    --setenv GR8_FOCUS_TEST "$focus_test" \
     --ro-bind "$out/95-placement.gschema.override" /usr/share/glib-2.0/schemas/95-placement.gschema.override \
     --ro-bind "$PWD/settings/target/debug/examples/window-placement" /window-placement \
     --ro-bind "$M/$lib" /reference.so --ro-bind "$M/$mtk" /reference-mtk.so \
@@ -201,6 +204,11 @@ placement_probe() {
       cmp /reference-mtk.so "/usr/$3"
       /window-placement
     ' bash "$monitor" "$lib" "$mtk" >"$out/preview.txt" 2>"$out/probe.log"
+  if [[ "$focus_test" == 1 ]]; then
+    grep '^focus ' "$out/preview.txt" > "$out/focus.txt"
+    test "$(wc -l < "$out/focus.txt")" -eq 8
+    return
+  fi
   grep '^geometry ' "$out/preview.txt" > "$out/coordinates.txt"
   local expected=8
   if [[ "$mode" == centered ]]; then expected=6; fi
@@ -216,6 +224,10 @@ for scenario in '1440x900 centered ltr true' '1440x900 centered rtl true' \
   suffix="$monitor-$mode-$direction-$attached/coordinates.txt"
   cmp "$W/layout-original-$suffix" "$W/layout-fork-$suffix"
 done
+
+placement_probe original 1440x900 first-fit ltr true 1
+placement_probe fork 1440x900 first-fit ltr true 1
+cmp "$W/focus-original/focus.txt" "$W/focus-fork/focus.txt"
 ```
 
 The probe measures the first window, a second window, its transient modal,
@@ -229,3 +241,8 @@ maximizing leave the top panel usable, including at the recommended
 1024 × 600 desktop size. These checks cover measured Wayland surfaces at scale
 one. The ABI probe separately exercises fractional rectangle scaling. Mixed
 monitor layouts, physical devices, text reflow and Xwayland remain unverified.
+
+The focus probe establishes a known MRU order using normal keyboard window
+cycling, then closes and minimizes windows. It checks which client is active
+after each operation and after a round trip to an empty workspace. Mouse and
+sloppy focus require a separate input test.

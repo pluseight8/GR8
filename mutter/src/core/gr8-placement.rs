@@ -1,6 +1,11 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+mod constraints;
+#[path = "focus-selection.rs"]
+mod focus_selection;
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
+#[path = "monitor-selection.rs"]
+mod monitor_selection;
 mod placement;

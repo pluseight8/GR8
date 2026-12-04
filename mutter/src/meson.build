@@ -1114,7 +1114,12 @@ subdir('third_party')
 gr8_placement = custom_target('gr8-placement',
   input: 'core/gr8-placement.rs',
   output: 'gr8-placement.o',
-  depend_files: gr8_geometry + files('core/placement.rs'),
+  depend_files: gr8_geometry + files(
+    'core/constraints.rs',
+    'core/focus-selection.rs',
+    'core/monitor-selection.rs',
+    'core/placement.rs',
+  ),
   command: [rustc, '--crate-name=gr8_placement', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
 )
 

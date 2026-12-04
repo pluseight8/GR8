@@ -1518,6 +1518,36 @@ window_contains_point (MetaWindow *window,
   return mtk_rectangle_contains_point (&rect, root_x, root_y);
 }
 
+typedef struct
+{
+  MetaWorkspace *workspace;
+  MetaWindow *excluded;
+} Gr8FocusSelection;
+
+G_STATIC_ASSERT (sizeof (GList) == 3 * sizeof (gpointer));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (GList, data) == 0);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (GList, next) == sizeof (gpointer));
+G_STATIC_ASSERT (G_ALIGNOF (GList) == G_ALIGNOF (gpointer));
+G_STATIC_ASSERT (META_FOCUS_CANDIDATE_INVALID == 0);
+G_STATIC_ASSERT (META_FOCUS_CANDIDATE_PRIMARY == 1);
+G_STATIC_ASSERT (META_FOCUS_CANDIDATE_FALLBACK == 2);
+
+__attribute__ ((visibility ("hidden")))
+gpointer gr8_choose_focus (const GList *list,
+                           int        (*classify) (gpointer, gpointer),
+                           gpointer    context);
+
+static int
+classify_focus_candidate (gpointer window,
+                          gpointer data)
+{
+  Gr8FocusSelection *selection = data;
+
+  g_assert (window);
+  return get_focus_candidate_priority (window, selection->workspace,
+                                       selection->excluded);
+}
+
 MetaWindow *
 meta_workspace_get_default_focus_window_at_point (MetaWorkspace *workspace,
                                                   MetaWindow    *not_this_one,
@@ -1573,30 +1603,12 @@ MetaWindow *
 meta_workspace_get_default_focus_window (MetaWorkspace *workspace,
                                          MetaWindow    *not_this_one)
 {
-  GList *l;
-  MetaWindow *fallback_window = NULL;
+  Gr8FocusSelection selection = { .workspace = workspace, .excluded = not_this_one };
 
   g_return_val_if_fail (META_IS_WORKSPACE (workspace), NULL);
   g_return_val_if_fail (!not_this_one || META_IS_WINDOW (not_this_one), NULL);
 
-  for (l = workspace->mru_list; l; l = l->next)
-    {
-      MetaWindow *window = l->data;
-      MetaFocusCandidatePriority priority;
-
-      g_assert (window);
-
-      priority = get_focus_candidate_priority (window, workspace, not_this_one);
-      if (priority == META_FOCUS_CANDIDATE_PRIMARY)
-        return window;
-
-      if (priority == META_FOCUS_CANDIDATE_FALLBACK && !fallback_window)
-        fallback_window = window;
-
-      continue;
-    }
-
-  return fallback_window;
+  return gr8_choose_focus (workspace->mru_list, classify_focus_candidate, &selection);
 }
 
 static MetaWindow *

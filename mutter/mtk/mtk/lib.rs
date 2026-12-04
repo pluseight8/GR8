@@ -6,5 +6,17 @@ mod rectangle;
 mod transform;
 
 #[cfg(test)]
+#[path = "../../src/core/focus-selection.rs"]
+mod focus_selection;
+
+#[cfg(test)]
+#[path = "../../src/core/monitor-selection.rs"]
+mod monitor_selection;
+
+#[cfg(test)]
+#[path = "../../src/core/constraints.rs"]
+mod constraints;
+
+#[cfg(test)]
 #[path = "../../src/core/placement.rs"]
 mod placement;
