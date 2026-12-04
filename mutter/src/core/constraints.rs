@@ -3,9 +3,67 @@
 // Copyright (C) 2003, 2004 Rob Adams
 // Copyright (C) 2005, 2006 Elijah Newren
 //
-// Port of the scalar geometry in constraints.c from Mutter 51.1.
+// Port of constraint solving and scalar geometry in Mutter 51.1.
 
-use core::ffi::{c_int, c_uint};
+use core::{
+    ffi::{c_char, c_int, c_uint, c_void},
+    slice,
+};
+
+type ConstraintFn = unsafe extern "C" fn(*mut c_void, *mut c_void, c_uint, c_int) -> c_int;
+type ConstraintLog = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char, c_int);
+
+#[repr(C)]
+struct Constraint {
+    apply: ConstraintFn,
+    name: *const c_char,
+}
+
+/// # Safety
+///
+/// The immutable table contains `count` valid constraints with live names.
+/// The caller keeps the window and constraint info alive throughout this
+/// synchronous call, including callbacks. Each function accepts the live
+/// objects and the given priority range. Rust does not borrow their fields.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_solve_constraints(
+    window: *mut c_void,
+    info: *mut c_void,
+    table: *const Constraint,
+    count: usize,
+    minimum: c_uint,
+    maximum: c_uint,
+    log: ConstraintLog,
+) {
+    // SAFETY: The caller provides a non-null, aligned immutable table
+    // whose count fits a slice. It is separate from the mutable C objects.
+    let constraints = unsafe { slice::from_raw_parts(table, count) };
+    let pass = |priority, check_only: bool| {
+        let mut satisfied = true;
+        for constraint in constraints {
+            // SAFETY: The table callbacks accept these live opaque objects.
+            // Preserve C's short circuit in both passes.
+            satisfied = satisfied
+                && unsafe { (constraint.apply)(window, info, priority, check_only.into()) != 0 };
+            if !check_only || !satisfied {
+                // SAFETY: The caller provides a matching logger and live
+                // names. The apply pass logs even constraints it skipped.
+                unsafe { log(window, info, constraint.name, check_only.into()) };
+            }
+            if check_only && !satisfied {
+                return false;
+            }
+        }
+        true
+    };
+
+    for priority in minimum..=maximum {
+        pass(priority, false);
+        if pass(priority, true) {
+            break;
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]

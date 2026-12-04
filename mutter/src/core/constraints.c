@@ -54,8 +54,7 @@ constraint, which are:
     have higher priority
   2) Write a new function following the format of the example below,
     "constrain_whatever".
-  3) Add your function to the all_constraints and all_constraint_names
-    arrays (the latter of which is for debugging purposes)
+  3) Add your function and its debug name to all_constraints.
 
 An example constraint function, constrain_whatever:
 ```c
@@ -102,7 +101,9 @@ constrain_whatever (MetaWindow         *window,
 ```
 */
 
-typedef enum
+typedef guint ConstraintPriority;
+
+enum
 {
   PRIORITY_MINIMUM = 0, /* Dummy value used for loop start = min(all priorities) */
   PRIORITY_ASPECT_RATIO = 0,
@@ -118,7 +119,7 @@ typedef enum
   PRIORITY_CUSTOM_RULE = 4,
   PRIORITY_EXTERNAL_CONSTRAINT = 5, /* External constraints - highest priority */
   PRIORITY_MAXIMUM = 5 /* Dummy value used for loop end = max(all priorities) */
-} ConstraintPriority;
+};
 
 typedef enum
 {
@@ -256,46 +257,41 @@ static const Constraint all_constraints[] = {
   {constrain_titlebar_visible,   "constrain_titlebar_visible"},
   {constrain_partially_onscreen, "constrain_partially_onscreen"},
   {constrain_external,           "constrain_external"},
-  {NULL,                         NULL}
 };
 
-static gboolean
-do_all_constraints (MetaWindow         *window,
-                    ConstraintInfo     *info,
-                    ConstraintPriority  priority,
-                    gboolean            check_only)
+typedef void (*ConstraintLog) (MetaWindow     *window,
+                               ConstraintInfo *info,
+                               const char     *name,
+                               gboolean        check_only);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_solve_constraints (MetaWindow         *window,
+                            ConstraintInfo     *info,
+                            const Constraint   *table,
+                            gsize               count,
+                            ConstraintPriority  minimum,
+                            ConstraintPriority  maximum,
+                            ConstraintLog       log);
+
+static void
+log_constraint (MetaWindow     *window,
+                ConstraintInfo *info,
+                const char     *name,
+                gboolean        check_only)
 {
-  const Constraint *constraint;
-  gboolean          satisfied;
-
-  constraint = &all_constraints[0];
-  satisfied = TRUE;
-  while (constraint->func != NULL)
+  if (!check_only)
     {
-      satisfied = satisfied &&
-                  (*constraint->func) (window, info, priority, check_only);
-
-      if (!check_only)
-        {
-          /* Log how the constraint modified the position */
-          meta_topic (META_DEBUG_GEOMETRY,
-                      "info->current is %d,%d %dx%d after %s",
-                      info->current.x, info->current.y,
-                      info->current.width, info->current.height,
-                      constraint->name);
-        }
-      else if (!satisfied)
-        {
-          /* Log which constraint was not satisfied */
-          meta_topic (META_DEBUG_GEOMETRY,
-                      "constraint %s not satisfied.",
-                      constraint->name);
-          return FALSE;
-        }
-      ++constraint;
+      meta_topic (META_DEBUG_GEOMETRY,
+                  "info->current is %d,%d %dx%d after %s",
+                  info->current.x, info->current.y,
+                  info->current.width, info->current.height,
+                  name);
     }
-
-  return TRUE;
+  else
+    {
+      meta_topic (META_DEBUG_GEOMETRY,
+                  "constraint %s not satisfied.", name);
+    }
 }
 
 void
@@ -313,8 +309,6 @@ meta_window_constrain (MetaWindow          *window,
   MetaContext *context = meta_display_get_context (display);
   MetaBackend *backend = meta_context_get_backend (context);
   ConstraintInfo info;
-  ConstraintPriority priority = PRIORITY_MINIMUM;
-  gboolean satisfied = FALSE;
 
   meta_topic (META_DEBUG_GEOMETRY,
               "Constraining %s in move from %d,%d %dx%d to %d,%d %dx%d",
@@ -331,20 +325,10 @@ meta_window_constrain (MetaWindow          *window,
                          new);
   place_window_if_needed (window, place_flags, &info);
 
-  while (!satisfied && priority <= PRIORITY_MAXIMUM) {
-    gboolean check_only = TRUE;
-
-    /* Individually enforce all the high-enough priority constraints */
-    do_all_constraints (window, &info, priority, !check_only);
-
-    /* Check if all high-enough priority constraints are simultaneously
-     * satisfied
-     */
-    satisfied = do_all_constraints (window, &info, priority, check_only);
-
-    /* Drop the least important constraints if we can't satisfy them all */
-    priority++;
-  }
+  gr8_solve_constraints (window, &info, all_constraints,
+                         G_N_ELEMENTS (all_constraints),
+                         PRIORITY_MINIMUM, PRIORITY_MAXIMUM,
+                         log_constraint);
 
   /* Make sure we use the constrained position */
   *new = info.current;

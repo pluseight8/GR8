@@ -28,7 +28,7 @@ ownership or new non-Rust implementation code.
 | Monitor transforms | Six exported functions ported, C definitions removed | Physical rotation, scale and touch coordinate checks |
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
 | Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
-| Window constraints | Size limits, resize increments, aspect ratio and visibility margins run in Rust | Port region clipping, gravity, anchored placement and the constraint dispatcher |
+| Window constraints | Rust runs the constraint solver, size limits, resize increments, aspect ratio and visibility margins | Port region clipping, gravity, anchored placement and the remaining window-specific constraints |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
 | Window state | Rust updates canonical mode fields, dispatches configuration requests, owns pending-slot operations and computes edge constraints, restore geometry and tile geometry | Port the operations within each transition and focus handoff once their signal boundaries are covered |
@@ -70,6 +70,14 @@ windows being unmanaged. Those changes are separate from this port.
   and aspect ratio. After removal, [XWayland checks](XWAYLAND-CHECKS.md)
   cover the same client geometry, including an offscreen move, at two
   desktop resolutions. C still applies gravity and frame conversion.
+- The Rust solver replaces `do_all_constraints` and the priority loop in
+  `meta_window_constrain`. The original table of 13 constraints, individual
+  priority thresholds and window setup remain in C. The Rust loop preserves
+  the two passes, their short-circuit behavior, logging and the inclusive
+  priority range. Exact-source comparison matched 1,026 traces for seeds
+  0 through 1025. Thirteen isolated upstream stacking tests passed with each
+  build, including Wayland external constraints, modal parenting and mapping
+  or restoring without outputs.
 - Monitor selection matched 64,260 queries against the original C functions
   using empty, offset, negative-origin, equal-scale and multi-output layouts.
   The compositor also evaluated both versions on live window transitions.
@@ -198,7 +206,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 1232 | 218324 | 0.56% |
+| Mutter core and backends | 1286 | 218311 | 0.59% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

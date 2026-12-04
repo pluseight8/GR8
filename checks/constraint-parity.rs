@@ -39,6 +39,189 @@ struct Probe {
 
 type Compare = unsafe extern "C" fn(c_int, *const Probe, *mut Size, *mut Size) -> c_int;
 
+const RULES: [&CStr; 13] = [
+    c"constrain_custom_rule",
+    c"constrain_modal_dialog",
+    c"constrain_maximization",
+    c"constrain_tiling",
+    c"constrain_fullscreen",
+    c"constrain_size_increments",
+    c"constrain_size_limits",
+    c"constrain_aspect_ratio",
+    c"constrain_to_single_monitor",
+    c"constrain_fully_onscreen",
+    c"constrain_titlebar_visible",
+    c"constrain_partially_onscreen",
+    c"constrain_external",
+];
+
+type Apply = unsafe extern "C" fn(*mut SolverCase, usize, c_uint, c_int, *mut Rect) -> c_int;
+type Log = unsafe extern "C" fn(*mut SolverCase, *const c_char, c_int, *const Rect);
+type Solve = unsafe extern "C" fn(c_int, *mut SolverCase, *mut Rect, Apply, Log);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+struct Rect {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Rule {
+    priority: c_uint,
+    adjustment: c_int,
+    rejects_apply: bool,
+    rejects_check: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Event {
+    Invoke(usize, c_uint, bool, Rect),
+    Log(usize, bool, Rect),
+}
+
+struct SolverCase {
+    rules: [Rule; RULES.len()],
+    events: Vec<Event>,
+}
+
+unsafe extern "C" fn apply_rule(
+    case: *mut SolverCase,
+    index: usize,
+    priority: c_uint,
+    check_only: c_int,
+    current: *mut Rect,
+) -> c_int {
+    // SAFETY: The synchronous fixture keeps the state and geometry alive
+    // and exclusively accessible to this callback.
+    let (case, current) = unsafe { (&mut *case, &mut *current) };
+    let check_only = check_only != 0;
+    case.events
+        .push(Event::Invoke(index, priority, check_only, *current));
+    let rule = case.rules[index];
+    if priority > rule.priority {
+        return 1;
+    }
+    if check_only {
+        c_int::from(!rule.rejects_check)
+    } else {
+        current.x += rule.adjustment;
+        current.width -= rule.adjustment;
+        c_int::from(!rule.rejects_apply)
+    }
+}
+
+unsafe extern "C" fn log_rule(
+    case: *mut SolverCase,
+    name: *const c_char,
+    check_only: c_int,
+    current: *const Rect,
+) {
+    // SAFETY: The callback sees an exclusive live case, a static C string,
+    // and the live rectangle, which is copied into the trace.
+    let (case, name, current) = unsafe { (&mut *case, CStr::from_ptr(name), current.read()) };
+    let index = RULES.iter().position(|&rule| rule == name).expect("rule");
+    case.events
+        .push(Event::Log(index, check_only != 0, current));
+}
+
+fn compare_solver(solve: Solve) {
+    let run = |port, rules, mut rect: Rect| {
+        let mut case = SolverCase {
+            rules,
+            events: Vec::new(),
+        };
+        // SAFETY: The adapter invokes the callbacks synchronously using the
+        // live case and its own temporary geometry.
+        unsafe { solve(port, &mut case, &mut rect, apply_rule, log_rule) };
+        (rect, case.events)
+    };
+    let template = Rect {
+        x: -210,
+        y: 180,
+        width: 0,
+        height: -30,
+    };
+    let compare = |seed, rules, rect| {
+        let expected = run(0, rules, rect);
+        assert_eq!(run(1, rules, rect), expected, "constraint seed={seed}");
+        expected.1
+    };
+
+    // Application short circuits calls but still logs every constraint.
+    // Verification ignores the application result and starts at rule zero.
+    let mut rules = [Rule::default(); RULES.len()];
+    rules[1].rejects_apply = true;
+    let trace = compare(0, rules, template);
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|event| matches!(event, Event::Invoke(_, 0, false, _)))
+            .count(),
+        2
+    );
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|event| matches!(event, Event::Log(_, false, _)))
+            .count(),
+        RULES.len()
+    );
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|event| matches!(event, Event::Invoke(_, 0, true, _)))
+            .count(),
+        RULES.len()
+    );
+
+    // A check failure stops that pass, including the final possible
+    // priority. The pass that follows starts at the next priority.
+    rules[0] = Rule {
+        priority: 5,
+        rejects_check: true,
+        ..Rule::default()
+    };
+    let trace = compare(1, rules, template);
+    let failed_checks: Vec<_> = trace
+        .iter()
+        .filter_map(|event| match event {
+            Event::Invoke(index, priority, true, _) => Some((*index, *priority)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        failed_checks,
+        (0..=5).map(|priority| (0, priority)).collect::<Vec<_>>()
+    );
+    assert!(matches!(trace.last(), Some(Event::Log(0, true, _))));
+
+    // Reproducible, dependency-free generation of assignments and
+    // conflicting priorities. Print the initial seed on any mismatch.
+    for seed in 2u32..=1025 {
+        let mut state = seed;
+        let mut sample = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state >> 16
+        };
+        let rules = std::array::from_fn(|_| Rule {
+            priority: sample() % 6,
+            adjustment: sample() as c_int % 121 - 60,
+            rejects_apply: sample() % 3 == 0,
+            rejects_check: sample() % 4 == 0,
+        });
+        let rect = Rect {
+            width: sample() as c_int % 301 - 100,
+            height: sample() as c_int % 301 - 100,
+            ..template
+        };
+        compare(seed, rules, rect);
+    }
+    println!("1026 constraint solver traces matched Mutter 51.1 (seeds 0..=1025)");
+}
+
 // SAFETY: Linux dlopen/dlsym/dlclose signatures. The loaded library remains
 // open while its function pointer is used below.
 #[link(name = "dl")]
@@ -104,6 +287,37 @@ fn build_adapter(directory: &Path) -> std::path::PathBuf {
         ));
     }
     source.push_str(ADAPTER_BODY);
+    let (_, table) = constraints
+        .split_once("static const Constraint all_constraints[] = {")
+        .expect("pinned constraint table");
+    let (table, _) = table.split_once("\n};").expect("end of constraint table");
+    source.push_str(SOLVER_HEADER);
+    for (index, name) in RULES.iter().enumerate() {
+        source.push_str(&format!(
+            "\nstatic gboolean {}(MetaWindow *window, ConstraintInfo *info, ConstraintPriority priority, gboolean check_only) {{\n\
+             return window->apply(window->solver_case, {index}, priority, check_only, &info->current);\n}}\n",
+            name.to_str().expect("rule name")
+        ));
+    }
+    source.push_str("static const Constraint all_constraints[] = {");
+    source.push_str(table);
+    source.push_str("\n};\n");
+    source.push_str(definition(
+        &constraints,
+        "static gboolean",
+        "do_all_constraints",
+    ));
+    let driver = definition(&constraints, "void", "meta_window_constrain");
+    let (_, loop_body) = driver
+        .split_once("  while (!satisfied && priority <= PRIORITY_MAXIMUM)")
+        .expect("pinned solver loop");
+    let (loop_body, _) = loop_body
+        .split_once("  /* Make sure we use the constrained position */")
+        .expect("end of pinned solver loop");
+    source.push_str(SOLVER_BODY);
+    source.push_str("  while (!satisfied && priority <= PRIORITY_MAXIMUM)");
+    source.push_str(loop_body);
+    source.push_str("  *rect = info.current;\n}\n");
     let code = directory.join("constraint-reference.c");
     let library = directory.join("constraint-reference.so");
     fs::write(&code, source).expect("write temporary C adapter");
@@ -143,6 +357,12 @@ fn main() {
     assert!(!symbol.is_null(), "missing comparison adapter");
     // SAFETY: Linux represents dlsym function pointers using the same address.
     let compare: Compare = unsafe { std::mem::transmute(symbol) };
+    // SAFETY: The adapter exports this exact Solve signature.
+    let symbol = unsafe { dlsym(handle, c"solve".as_ptr()) };
+    assert!(!symbol.is_null(), "missing solver adapter");
+    // SAFETY: The pointer remains valid until dlclose below.
+    let solve: Solve = unsafe { std::mem::transmute(symbol) };
+    compare_solver(solve);
     let test = |kind, probe: Probe, count: &mut usize| {
         let mut reference = Size::default();
         let mut rust = Size::default();
@@ -262,6 +482,8 @@ fn main() {
 }
 
 const ADAPTER_HEADER: &str = r#"
+#include <stddef.h>
+#include <stdarg.h>
 typedef int gboolean;
 typedef unsigned int MetaGravity;
 typedef struct { int width, height; } Size;
@@ -272,9 +494,18 @@ typedef struct {
   int base_width, base_height, width_inc, height_inc;
   Aspect min_aspect, max_aspect;
 } SizeHints;
-typedef struct { int client_type; unsigned int config; SizeHints size_hints; } MetaWindow;
+typedef gboolean (*Apply)(void *, size_t, unsigned int, gboolean, MtkRectangle *);
+typedef void (*Log)(void *, const char *, gboolean, const MtkRectangle *);
+typedef struct {
+  int client_type;
+  unsigned int config;
+  SizeHints size_hints;
+  void *solver_case;
+  Apply apply;
+  Log log;
+} MetaWindow;
 typedef struct { MtkRectangle current; unsigned int resize_gravity; int action_type; int flags; } ConstraintInfo;
-typedef int ConstraintPriority;
+typedef unsigned int ConstraintPriority;
 #define TRUE 1
 #define FALSE 0
 #define MAX(a,b) (((a) > (b)) ? (a) : (b))
@@ -305,6 +536,55 @@ static void get_size_limits(MetaWindow *window, MtkRectangle *min, MtkRectangle 
   *min = (MtkRectangle) { 0, 0, window->size_hints.min_width, window->size_hints.min_height };
   *max = (MtkRectangle) { 0, 0, window->size_hints.max_width, window->size_hints.max_height };
 }
+"#;
+
+const SOLVER_HEADER: &str = r#"
+typedef gboolean (*ConstraintFunc)(MetaWindow *, ConstraintInfo *, ConstraintPriority, gboolean);
+typedef struct { ConstraintFunc func; const char *name; } Constraint;
+
+#define constrain_size_increments solver_size_increments
+#define constrain_size_limits solver_size_limits
+#define constrain_aspect_ratio solver_aspect_ratio
+
+#define PRIORITY_MINIMUM 0
+#define PRIORITY_MAXIMUM 5
+
+static void report_constraint(MetaWindow *window, ConstraintInfo *info, const char *name, gboolean check_only) {
+  window->log(window->solver_case, name, check_only, &info->current);
+}
+
+static void report_reference(MetaWindow *window, ConstraintInfo *info, gboolean check_only, const char *format, ...) {
+  va_list args;
+  va_start(args, format);
+  if (!check_only)
+    for (int i = 0; i < 4; i++)
+      (void)va_arg(args, int);
+  const char *name = va_arg(args, const char *);
+  report_constraint(window, info, name, check_only);
+  va_end(args);
+}
+
+#undef meta_topic
+#define meta_topic(topic, ...) report_reference(window, info, check_only, __VA_ARGS__)
+"#;
+
+const SOLVER_BODY: &str = r#"
+extern void gr8_solve_constraints(MetaWindow *, ConstraintInfo *, const Constraint *, size_t,
+                                  ConstraintPriority, ConstraintPriority,
+                                  void (*)(MetaWindow *, ConstraintInfo *, const char *, gboolean));
+
+void solve(gboolean port, void *case_data, MtkRectangle *rect, Apply apply, Log log) {
+  MetaWindow fixture = { .solver_case = case_data, .apply = apply, .log = log };
+  MetaWindow *window = &fixture;
+  ConstraintInfo info = { .current = *rect };
+  ConstraintPriority priority = PRIORITY_MINIMUM;
+  gboolean satisfied = FALSE;
+  if (port) {
+    gr8_solve_constraints(window, &info, all_constraints, sizeof all_constraints / sizeof *all_constraints - 1,
+                          PRIORITY_MINIMUM, PRIORITY_MAXIMUM, report_constraint);
+    *rect = info.current;
+    return;
+  }
 "#;
 
 const ADAPTER_BODY: &str = r#"
