@@ -18,9 +18,12 @@ and worktree first. Keep each change small, testable and reversible.
   Settings defaults to a private memory backend.
 - Follow [CHECKS.md](CHECKS.md) and [SESSION.md](SESSION.md). Report exactly
   what ran, skipped checks, regressions and any limits on the results.
-- Do not push, publish, file issues or change system settings without explicit
-  approval. Never force push, discard user files or rewrite upstream history.
-  Get approval for project licensing, releases and major product decisions.
+- Commit each verified change and push it to `origin/main` in
+  `pluseight8/GR8`. Verify that GitHub has the commit. Keep Git history
+  intact and resolve divergence without force pushing.
+- Get approval before publishing releases, opening issues, changing system
+  settings or making major product and licensing decisions. Preserve user files
+  and upstream history.
 
 These rules cover the first authorized development stage. The long-term
 architecture and release boundaries are still open.
