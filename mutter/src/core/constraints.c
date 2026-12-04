@@ -839,14 +839,33 @@ G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_Y == (1 << 3));
 G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_X == (1 << 4));
 G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_Y == (1 << 5));
 
+typedef struct
+{
+  Gr8AnchoredFrame frame;
+  MtkRectangle temporary;
+  MtkRectangle parent;
+  MtkRectangle area;
+  struct {
+    int x, y;
+    int rel_x, rel_y;
+  } pending;
+  int rel_x, rel_y;
+  MetaPlacementState state;
+} Gr8PopupConstraint;
+
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, parent_rect) == 12 * sizeof (int));
+G_STATIC_ASSERT (sizeof (MetaPlacementRule) == 16 * sizeof (int));
+G_STATIC_ASSERT (sizeof (Gr8PopupConstraint) == 25 * sizeof (int));
+G_STATIC_ASSERT (META_PLACEMENT_STATE_UNCONSTRAINED == 0);
+G_STATIC_ASSERT (META_PLACEMENT_STATE_CONSTRAINED_PENDING == 1);
+G_STATIC_ASSERT (META_PLACEMENT_STATE_CONSTRAINED_CONFIGURED == 2);
+G_STATIC_ASSERT (META_PLACEMENT_STATE_CONSTRAINED_FINISHED == 3);
+G_STATIC_ASSERT (META_PLACEMENT_STATE_INVALIDATED == 4);
+
 __attribute__ ((visibility ("hidden")))
-gboolean gr8_constrain_anchored_position (const MetaPlacementRule *rule,
-                                          const MtkRectangle      *area,
-                                          int                      parent_x,
-                                          int                      parent_y,
-                                          const MtkRectangle      *original,
-                                          Gr8AnchoredFrame        *candidate,
-                                          gboolean                 adjust);
+gboolean gr8_constrain_popup (MetaPlacementRule   *rule,
+                              Gr8PopupConstraint *popup,
+                              gboolean            check_only);
 
 static MetaExternalConstraintFlags
 get_external_constraint_flags (ConstraintInfo *info)
@@ -895,12 +914,9 @@ constrain_custom_rule (MetaWindow         *window,
                        gboolean            check_only)
 {
   MetaPlacementRule *placement_rule;
-  MtkRectangle temporary_rect;
-  MtkRectangle parent_rect;
-  Gr8AnchoredFrame candidate;
-  gboolean constrain;
   MetaWindow *parent;
-  int parent_x, parent_y;
+  Gr8PopupConstraint popup;
+  gboolean satisfied;
 
   if (priority > PRIORITY_CUSTOM_RULE)
     return TRUE;
@@ -910,107 +926,36 @@ constrain_custom_rule (MetaWindow         *window,
     return TRUE;
 
   parent = meta_window_get_transient_for (window);
-  parent_rect = meta_window_config_get_rect (parent->config);
-  if (window->placement.state == META_PLACEMENT_STATE_CONSTRAINED_FINISHED)
-    {
-      placement_rule->parent_rect.x = parent_rect.x;
-      placement_rule->parent_rect.y = parent_rect.y;
-    }
-  parent_x = placement_rule->parent_rect.x;
-  parent_y = placement_rule->parent_rect.y;
-
-  /*
-   * Calculate the temporary position, meaning a position that will be
-   * applied if the new constrained position requires asynchronous
-   * configuration of the window. This happens for example when the parent
-   * moves, causing this window to change relative position, meaning it can
-   * only have its newly constrained position applied when the configuration is
-   * acknowledged.
-   */
-
-  switch (window->placement.state)
-    {
-    case META_PLACEMENT_STATE_UNCONSTRAINED:
-      temporary_rect = info->current;
-      break;
-    case META_PLACEMENT_STATE_CONSTRAINED_CONFIGURED:
-    case META_PLACEMENT_STATE_CONSTRAINED_PENDING:
-    case META_PLACEMENT_STATE_CONSTRAINED_FINISHED:
-    case META_PLACEMENT_STATE_INVALIDATED:
-      temporary_rect = (MtkRectangle) {
-        .x = parent_rect.x + window->placement.current.rel_x,
-        .y = parent_rect.y + window->placement.current.rel_y,
-        .width = info->current.width,
-        .height = info->current.height,
-      };
-      break;
-    }
-
-  /*
-   * Calculate an adjusted current position. Depending on the rule
-   * configuration and placement state, this may result in window being
-   * reconstrained.
-   */
-
-  candidate.rect = temporary_rect;
-
-  if (window->placement.state == META_PLACEMENT_STATE_INVALIDATED ||
-      window->placement.state == META_PLACEMENT_STATE_UNCONSTRAINED ||
-      (window->placement.state == META_PLACEMENT_STATE_CONSTRAINED_FINISHED &&
-       placement_rule->is_reactive))
-    {
-      meta_window_process_placement (window, placement_rule,
-                                     &candidate.rel_x,
-                                     &candidate.rel_y);
-      candidate.rect.x = parent_x + candidate.rel_x;
-      candidate.rect.y = parent_y + candidate.rel_y;
-    }
-  else if (window->placement.state == META_PLACEMENT_STATE_CONSTRAINED_PENDING)
-    {
-      candidate.rel_x = window->placement.pending.rel_x;
-      candidate.rel_y = window->placement.pending.rel_y;
-      candidate.rect.x = window->placement.pending.x;
-      candidate.rect.y = window->placement.pending.y;
-    }
-  else
-    {
-      candidate.rel_x = window->placement.current.rel_x;
-      candidate.rel_y = window->placement.current.rel_y;
-    }
-
-  if (check_only)
-    return gr8_constrain_anchored_position (placement_rule,
-                                            &info->work_area_monitor,
-                                            parent_x, parent_y, &info->current,
-                                            &candidate, FALSE);
-
-  constrain =
-    window->placement.state == META_PLACEMENT_STATE_UNCONSTRAINED ||
-    window->placement.state == META_PLACEMENT_STATE_INVALIDATED ||
-    (window->placement.state == META_PLACEMENT_STATE_CONSTRAINED_FINISHED &&
-     placement_rule->is_reactive);
-
-  if (constrain)
-    gr8_constrain_anchored_position (placement_rule, &info->work_area_monitor,
-                                      parent_x, parent_y, &info->current,
-                                      &candidate, TRUE);
-
-  info->current = candidate.rect;
-  info->rel_x = candidate.rel_x;
-  info->rel_y = candidate.rel_y;
-  info->temporary = temporary_rect;
-
-  if (!constrain)
+  if (!parent)
     return TRUE;
 
-  window->placement.state = META_PLACEMENT_STATE_CONSTRAINED_PENDING;
+  popup = (Gr8PopupConstraint) {
+    .frame = { info->current, info->rel_x, info->rel_y },
+    .temporary = info->temporary,
+    .parent = meta_window_config_get_rect (parent->config),
+    .area = info->work_area_monitor,
+    .pending = {
+      window->placement.pending.x, window->placement.pending.y,
+      window->placement.pending.rel_x, window->placement.pending.rel_y,
+    },
+    .rel_x = window->placement.current.rel_x,
+    .rel_y = window->placement.current.rel_y,
+    .state = window->placement.state,
+  };
+  satisfied = gr8_constrain_popup (placement_rule, &popup, check_only);
+  if (check_only)
+    return satisfied;
 
-  window->placement.pending.rel_x = info->rel_x;
-  window->placement.pending.rel_y = info->rel_y;
-  window->placement.pending.x = info->current.x;
-  window->placement.pending.y = info->current.y;
-
-  return TRUE;
+  info->current = popup.frame.rect;
+  info->temporary = popup.temporary;
+  info->rel_x = popup.frame.rel_x;
+  info->rel_y = popup.frame.rel_y;
+  window->placement.state = popup.state;
+  window->placement.pending.x = popup.pending.x;
+  window->placement.pending.y = popup.pending.y;
+  window->placement.pending.rel_x = popup.pending.rel_x;
+  window->placement.pending.rel_y = popup.pending.rel_y;
+  return satisfied;
 }
 
 __attribute__ ((visibility ("hidden")))

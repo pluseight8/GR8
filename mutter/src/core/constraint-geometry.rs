@@ -329,6 +329,25 @@ fn adjust_anchor(
     frame
 }
 
+fn constrain_anchor(
+    rule: AnchorRule,
+    parent: (c_int, c_int),
+    area: Rectangle,
+    original: Rectangle,
+    candidate: &mut AnchoredFrame,
+    adjust: bool,
+) -> bool {
+    let mut visible = VisibleFrame::default();
+    visible.intersect(candidate.rect, area);
+    let satisfied =
+        original == candidate.rect && visible.satisfies(candidate.rect, rule.adjustments);
+    if adjust && !satisfied {
+        *candidate = adjust_anchor(rule, parent, area, *candidate, visible);
+        return true;
+    }
+    satisfied
+}
+
 /// # Safety
 ///
 /// The caller supplies a readable placement rule prefix, area and original
@@ -345,19 +364,134 @@ unsafe extern "C" fn gr8_constrain_anchored_position(
     adjust: c_int,
 ) -> c_int {
     // SAFETY: Copy the initialized geometry and rule prefix before any write.
-    let (rule, area, original, frame) =
+    let (rule, area, original, mut frame) =
         unsafe { (rule.read(), area.read(), original.read(), candidate.read()) };
-    let mut visible = VisibleFrame::default();
-    visible.intersect(frame.rect, area);
-    let satisfied = original == frame.rect && visible.satisfies(frame.rect, rule.adjustments);
-    if adjust == 0 || satisfied {
-        return c_int::from(satisfied);
+    let satisfied = constrain_anchor(
+        rule,
+        (parent_x, parent_y),
+        area,
+        original,
+        &mut frame,
+        adjust != 0,
+    );
+    if adjust != 0 {
+        // SAFETY: The inputs have all been copied and the destination is writable.
+        unsafe { candidate.write(frame) };
+    }
+    c_int::from(satisfied)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PopupRule {
+    anchor: AnchorRule,
+    reactive: c_int,
+    parent: Rectangle,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PopupPosition {
+    x: c_int,
+    y: c_int,
+    rel_x: c_int,
+    rel_y: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PopupConstraint {
+    frame: AnchoredFrame,
+    temporary: Rectangle,
+    parent: Rectangle,
+    area: Rectangle,
+    pending: PopupPosition,
+    rel_x: c_int,
+    rel_y: c_int,
+    state: c_uint,
+}
+
+fn constrain_popup(rule: &mut PopupRule, popup: &mut PopupConstraint, check_only: bool) -> bool {
+    const UNCONSTRAINED: c_uint = 0;
+    const PENDING: c_uint = 1;
+    const FINISHED: c_uint = 3;
+    const INVALIDATED: c_uint = 4;
+
+    if popup.state == FINISHED {
+        rule.parent.x = popup.parent.x;
+        rule.parent.y = popup.parent.y;
+    }
+    let translate = |origin, offset| narrow(i64::from(origin) + i64::from(offset));
+    let original = popup.frame.rect;
+    let mut temporary = original;
+    if popup.state != UNCONSTRAINED {
+        temporary.x = translate(popup.parent.x, popup.rel_x);
+        temporary.y = translate(popup.parent.y, popup.rel_y);
     }
 
-    let adjusted = adjust_anchor(rule, (parent_x, parent_y), area, frame, visible);
-    // SAFETY: The inputs have all been copied and the destination is writable.
-    unsafe { candidate.write(adjusted) };
-    1
+    let calculate = matches!(popup.state, UNCONSTRAINED | INVALIDATED)
+        || popup.state == FINISHED && rule.reactive != 0;
+    let mut candidate = AnchoredFrame {
+        rect: temporary,
+        rel_x: popup.rel_x,
+        rel_y: popup.rel_y,
+    };
+    if calculate {
+        (candidate.rel_x, candidate.rel_y) = rule.anchor.position();
+        candidate.rect.x = translate(rule.parent.x, candidate.rel_x);
+        candidate.rect.y = translate(rule.parent.y, candidate.rel_y);
+    } else if popup.state == PENDING {
+        candidate.rect.x = popup.pending.x;
+        candidate.rect.y = popup.pending.y;
+        candidate.rel_x = popup.pending.rel_x;
+        candidate.rel_y = popup.pending.rel_y;
+    }
+
+    if check_only {
+        return constrain_anchor(
+            rule.anchor,
+            (rule.parent.x, rule.parent.y),
+            popup.area,
+            original,
+            &mut candidate,
+            false,
+        );
+    }
+    if calculate {
+        constrain_anchor(
+            rule.anchor,
+            (rule.parent.x, rule.parent.y),
+            popup.area,
+            original,
+            &mut candidate,
+            true,
+        );
+        popup.state = PENDING;
+        popup.pending = PopupPosition {
+            x: candidate.rect.x,
+            y: candidate.rect.y,
+            rel_x: candidate.rel_x,
+            rel_y: candidate.rel_y,
+        };
+    }
+    popup.frame = candidate;
+    popup.temporary = temporary;
+    true
+}
+
+/// # Safety
+/// The rule and geometry are initialized, readable and writable. The caller
+/// provides nonoverlapping storage and invokes this synchronously with a
+/// snapshot of the popup and parent. This call does not retain any pointer.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_constrain_popup(
+    rule: *mut PopupRule,
+    popup: *mut PopupConstraint,
+    check_only: c_int,
+) -> c_int {
+    // SAFETY: Both objects are exclusively available for this call and
+    // the solver neither calls other code nor retains either reference.
+    unsafe { constrain_popup(&mut *rule, &mut *popup, check_only != 0).into() }
 }
 
 #[repr(C)]

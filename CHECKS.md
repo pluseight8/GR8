@@ -121,6 +121,12 @@ produce a run. Verify the run's head SHA against the revision under test.
 
 ## Window constraint comparison
 
+The constraint geometry probe also builds the exact original
+`constrain_custom_rule` body. It compares 8,192 phases with Rust across
+five anchored popup states, checking the result, temporary rectangle,
+parent origin and pending coordinates. The existing anchor geometry
+probe still covers the empty-intersection fallback independently.
+
 Build the fork with Meson first. The Rust probe extracts the original
 constraint functions from the pinned Git object and links the current Rust
 object in a separate test library. It compares available constraints in

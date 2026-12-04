@@ -332,6 +332,22 @@ move in both protocols. For a live Wayland commit, GR8 applied the new
 record these intentional differences. Changing the backend's integer
 geometry scale inside the same callback has deterministic test coverage.
 
+## Window geometry finalization
+
+The reference remains Mutter 51.1 at `9134e3a5869ce232bf95b77519005865747ba603`.
+The maintained `gnome-51` tip `5d5d68da8a6146d6c7d419567ef7cfa2baf4e210`
+has the same constraint and placement routines.
+
+- Rust now evaluates all five anchored popup placement states. It updates
+  the parent origin, selects temporary and pending geometry, checks
+  applicability of flip, slide and resize, and stages the next pending
+  rectangle. C passes the live window values and writes back the result.
+  The Wayland configuration and acknowledgment state remains on the
+  window. The [exact-source probe](CHECKS.md#window-constraint-comparison)
+  matched 8,192 check and apply phases, including reactive and static
+  popups and moves of their parents. Both native compositors passed the
+  modal, popup, popup positioning and popup focus stacking scenarios.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party
@@ -354,7 +370,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2746 | 218142 | 1.24% |
+| Mutter core and backends | 2872 | 218096 | 1.30% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

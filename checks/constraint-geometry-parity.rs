@@ -108,10 +108,6 @@ typedef int gboolean;
 typedef struct _GList { void *data; struct _GList *next, *prev; } GList;
 typedef struct { int x, y, width, height; } MtkRectangle;
 typedef struct _MetaWindow MetaWindow;
-struct _MetaWindow {
-  MetaWindow *parent;
-  MtkRectangle frame, minimum;
-};
 typedef struct {
   MtkRectangle anchor_rect;
   unsigned gravity, anchor, constraint_adjustment;
@@ -119,6 +115,18 @@ typedef struct {
   gboolean is_reactive;
   MtkRectangle parent_rect;
 } MetaPlacementRule;
+typedef struct { int x, y, rel_x, rel_y; } PopupPosition;
+struct _MetaWindow {
+  MetaWindow *parent;
+  MtkRectangle frame, minimum;
+  MtkRectangle *config;
+  struct {
+    MetaPlacementRule *rule;
+    unsigned state;
+    PopupPosition pending;
+    struct { int rel_x, rel_y; } current;
+  } placement;
+};
 typedef unsigned MetaPlacementConstraintAdjustment;
 typedef unsigned FixedDirections;
 enum { FIXED_DIRECTION_X = 1, FIXED_DIRECTION_Y = 2 };
@@ -193,10 +201,12 @@ typedef struct {
   gboolean is_user_action;
   MtkRectangle work_area_monitor;
   int rel_x, rel_y;
+  MtkRectangle temporary;
 } ConstraintInfo;
 static MetaWindow *meta_window_get_transient_for (MetaWindow *window) { return window->parent; }
 static gboolean meta_window_is_attached_dialog (MetaWindow *window) { return TRUE; }
-static void *meta_window_get_placement_rule (MetaWindow *window) { return NULL; }
+static MetaPlacementRule *meta_window_get_placement_rule (MetaWindow *window) { return window->placement.rule; }
+static MtkRectangle meta_window_config_get_rect (MtkRectangle *rect) { return *rect; }
 static gboolean meta_window_is_fullscreen (MetaWindow *window) { return FALSE; }
 static void meta_window_get_frame_rect (MetaWindow *window, MtkRectangle *frame) { *frame = window->frame; }
 static void get_size_limits (MetaWindow *window, MtkRectangle *min, MtkRectangle *max) { *min = window->minimum; }
@@ -327,6 +337,51 @@ done:
 }
 "#,
     );
+    source.push_str(
+        r#"
+enum {
+  META_PLACEMENT_STATE_UNCONSTRAINED,
+  META_PLACEMENT_STATE_CONSTRAINED_PENDING,
+  META_PLACEMENT_STATE_CONSTRAINED_CONFIGURED,
+  META_PLACEMENT_STATE_CONSTRAINED_FINISHED,
+  META_PLACEMENT_STATE_INVALIDATED,
+  PRIORITY_CUSTOM_RULE = 4,
+};
+typedef struct {
+  AnchoredFrame frame;
+  MtkRectangle temporary, parent, area;
+  PopupPosition pending;
+  int rel_x, rel_y;
+  unsigned state;
+} PopupConstraint;
+"#,
+    );
+    source.push_str(rule);
+    source.push_str(
+        r#"
+gboolean constrain_popup_reference (MetaPlacementRule *rule, PopupConstraint *input,
+                                    gboolean check_only) {
+  MetaWindow parent = { .config = &input->parent };
+  MetaWindow child = {
+    .parent = &parent,
+    .placement = { rule, input->state, input->pending, { input->rel_x, input->rel_y } },
+  };
+  ConstraintInfo info = {
+    .current = input->frame.rect,
+    .temporary = input->temporary,
+    .work_area_monitor = input->area,
+    .rel_x = input->frame.rel_x,
+    .rel_y = input->frame.rel_y,
+  };
+  gboolean satisfied = constrain_custom_rule (&child, &info, PRIORITY_CUSTOM_RULE, check_only);
+  input->frame = (AnchoredFrame) { info.current, info.rel_x, info.rel_y };
+  input->temporary = info.temporary;
+  input->state = child.placement.state;
+  input->pending = child.placement.pending;
+  return satisfied;
+}
+"#,
+    );
 }
 
 // SAFETY: Linux loader APIs with the object loaded throughout the probes.
@@ -373,6 +428,7 @@ macro_rules! symbol {
     };
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct PlacementRule {
     rect: Rect,
@@ -394,6 +450,21 @@ struct AnchoredFrame {
     rel_x: c_int,
     rel_y: c_int,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+struct PopupConstraint {
+    frame: AnchoredFrame,
+    temporary: Rect,
+    parent: Rect,
+    area: Rect,
+    pending: [c_int; 4],
+    rel_x: c_int,
+    rel_y: c_int,
+    state: c_uint,
+}
+
+type Popup = unsafe extern "C" fn(*mut PlacementRule, *mut PopupConstraint, c_int) -> c_int;
 
 type Gravity = unsafe extern "C" fn(*const Rect, *mut Rect, c_uint, c_int, c_int);
 type AnchorReference =
@@ -1044,6 +1115,63 @@ fn check_anchor_constraints(lib: &Library, sample: &mut Sample) {
     );
 }
 
+fn check_popup_states(lib: &Library, sample: &mut Sample) {
+    let before = symbol!(lib, c"constrain_popup_reference", Popup);
+    let after = symbol!(lib, c"gr8_constrain_popup", Popup);
+    for index in 0..4096 {
+        let enclosed = index % 2 == 0;
+        let mut rule = PlacementRule {
+            rect: Rect::new(sample.integer(-25, 30), sample.integer(-25, 30), 50, 40),
+            gravity: index % 16,
+            anchor: (index / 16) % 16,
+            constraint_adjustment: (index / 3) % if enclosed { 64 } else { 16 },
+            offset_x: sample.integer(-90, 90),
+            offset_y: sample.integer(-90, 90),
+            width: sample.integer(20, 200),
+            height: sample.integer(20, 200),
+            is_reactive: ((index / 7) % 2) as c_int,
+            parent_rect: Rect::new(sample.integer(-70, 80), sample.integer(-70, 80), 90, 120),
+        };
+        let initial = PopupConstraint {
+            frame: AnchoredFrame {
+                rect: Rect::new(-48, 71, rule.width, rule.height),
+                rel_x: 7,
+                rel_y: 82,
+            },
+            temporary: Rect::new(1, 2, 3, 4),
+            parent: Rect::new(sample.integer(-61, 110), sample.integer(-61, 110), 150, 100),
+            area: if enclosed {
+                Rect::new(-500, -500, 1000, 1000)
+            } else {
+                Rect::new(-75, -45, 230, 180)
+            },
+            pending: [13, -65, 33, -85],
+            rel_x: sample.integer(-100, 110),
+            rel_y: sample.integer(-100, 110),
+            state: index % 5,
+        };
+        for check in [1, 0] {
+            let mut reference = initial;
+            let mut rust = initial;
+            let mut source_rule = rule;
+            // SAFETY: Both implementations receive distinct initialized
+            // rule and geometry snapshots for this synchronous evaluation.
+            let (expected, actual) = unsafe {
+                (
+                    before(&mut source_rule, &mut reference, check),
+                    after(&mut rule, &mut rust, check),
+                )
+            };
+            assert_eq!(
+                (actual, rust, rule.parent_rect),
+                (expected, reference, source_rule.parent_rect),
+                "popup state seed={SEED:#x} case={index} check_only={check}"
+            );
+        }
+    }
+    println!("seed={SEED:#x}: 8192 anchored popup state phases match Mutter 51.1");
+}
+
 fn main() {
     let library = Library::open(&build_adapter());
     let mut sample = Sample::new();
@@ -1054,5 +1182,6 @@ fn main() {
         "seed={SEED:#x}: 4096 gravity cases, 4096 anchored positions, 49152 region operations and 8192 screen, monitor and modal constraints match Mutter 51.1"
     );
     check_anchor_constraints(&library, &mut sample);
+    check_popup_states(&library, &mut sample);
     check_visibility(&library, &mut sample);
 }
