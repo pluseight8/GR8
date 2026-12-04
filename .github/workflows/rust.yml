@@ -77,7 +77,8 @@ jobs:
             gobject-introspection gsettings-desktop-schemas graphene gtk4 libadwaita libcanberra \
             libcolord libdisplay-info libei libgudev libinput libpipewire libwacom libxcvt \
             libxcomposite libxcursor libxdamage libxi libxinerama libxkbcommon libxrandr \
-            mesa systemd wayland-protocols xkeyboard-config xorg-xwayland
+            mesa systemd wayland-protocols xkeyboard-config xorg-xwayland \
+            dbus gtk3 pipewire python-dbusmock python-gobject umockdev
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
@@ -102,7 +103,8 @@ jobs:
 
           options=(--prefix=/usr --libdir=lib --wrap-mode=nodownload
                    -Dlibgnome_desktop=false -Dstartup_notification=false
-                   -Dprofiler=false -Dbash_completion=false -Dtests=disabled)
+                   -Dprofiler=false -Dbash_completion=false -Dtests=enabled
+                   -Dmutter_tests=false -Dclutter_tests=false -Dcogl_tests=false -Dinstalled_tests=false)
           meson setup build/original build/reference "${options[@]}"
           meson setup build/mutter mutter "${options[@]}"
           meson compile -C build/original --jobs 4
@@ -147,4 +149,22 @@ jobs:
               test -s "build/$tree.$probe"
             done
             diff -u "build/original.$probe" "build/mutter.$probe"
+          done
+      - name: Run upstream stacking tests against both builds
+        env:
+          # The outer container isolates the decoder for the packaged GTK icons.
+          GLYCIN_DISABLE_SANDBOX: i-know-the-risks
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+          META_DBUS_RUNNER_DISABLE_LOGIND_PASSTHROUGH: 1
+        run: |
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
+          install -d -m 1777 /tmp/.X11-unix
+          for tree in original mutter; do
+            meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              unmaximize-headless map-after-headless maximize-unmaximize-race \
+              fullscreen-after-tiled fullscreen-maximize fullscreen-unmaximize \
+              move-maximized-to-monitor unmaximize-placement workspace-maximized \
+              workspace-unmanaging-window workspace-only-on-primary-focus
           done
