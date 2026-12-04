@@ -1,0 +1,44 @@
+name: Rust checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify upstream ancestry and the migration boundary
+        shell: bash
+        run: |
+          mutter=9134e3a5869ce232bf95b77519005865747ba603
+          shell=33da06854e229c256afd5872fedd83c28cbfa176
+          git merge-base --is-ancestor "$mutter" HEAD
+          git merge-base --is-ancestor "$shell" HEAD
+          git diff --exit-code "$shell^{tree}" HEAD:gnome-shell
+          git diff --exit-code --diff-filter=ACMRT "$mutter^{tree}" HEAD:mutter \
+            -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala'
+          test ! -e mutter/mtk/mtk/mtk-monitor-transform.c
+          test -z "$(git ls-files -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala' ':!mutter' ':!gnome-shell')"
+      - name: Prepare disposable runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev gsettings-desktop-schemas
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - name: Check both Rust workspaces
+        env:
+          GSETTINGS_BACKEND: memory
+        run: |
+          for manifest in Cargo.toml settings/Cargo.toml; do
+            cargo +stable fmt --manifest-path "$manifest" --all --check
+            cargo +stable check --manifest-path "$manifest" --locked --all-targets
+            cargo +stable clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings
+            cargo +stable test --manifest-path "$manifest" --locked
+            cargo +stable build --manifest-path "$manifest" --locked --all-targets
+          done
+          rustfmt +stable --edition 2024 --check checks/transform-parity.rs
