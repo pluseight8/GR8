@@ -1,0 +1,16 @@
+[release]
+version = "51.1"
+repository = "https://gitlab.gnome.org/GNOME/gnome-build-meta"
+commit = "ce9862c8444238838cd0bc8800140c5e9575ea6a"
+
+[mutter]
+path = "mutter"
+repository = "https://gitlab.gnome.org/GNOME/mutter"
+tag = "51.1"
+commit = "9134e3a5869ce232bf95b77519005865747ba603"
+
+[gnome-shell]
+path = "gnome-shell"
+repository = "https://gitlab.gnome.org/GNOME/gnome-shell"
+tag = "51.1"
+commit = "33da06854e229c256afd5872fedd83c28cbfa176"
