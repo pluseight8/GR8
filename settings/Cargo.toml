@@ -7,6 +7,10 @@ publish = false
 
 [workspace]
 
+[[example]]
+name = "super"
+path = "../checks/super.rs"
+
 [dependencies]
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
 
