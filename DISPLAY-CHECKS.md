@@ -150,7 +150,9 @@ pairs, 29 GObject events and one close with a pending configure. The trace
 checks a single live Wayland window, with layout and workspace switching
 also tested independently by the GTK probe above. Removing the last
 logical monitor is outside the live trace because Mutter's DisplayConfig
-interface rejects layouts with no logical monitors.
+interface rejects layouts with no logical monitors. The [upstream stacking
+runner](CHECKS.md#mutter-stacking-tests-with-zero-active-outputs) covers
+zero-output transitions for native Wayland and XWayland clients.
 
 ## Shell animation warnings
 

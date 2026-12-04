@@ -100,7 +100,7 @@ uses the pinned Arch Linux image and package snapshot to build the pinned
 reference and GR8 with the same dependencies. It compares exported symbol
 names and types and GObject introspection metadata for Mutter, Mtk, Clutter
 and Cogl. It also runs the transform, rectangle, constraint, monitor selection,
-window state and window configuration differential probes. Introspection
+window state, window configuration and window dispatch differential probes. Introspection
 comparisons normalize source line numbers and checkout paths. The pinned
 GVDB commit comes from the GNOME mirror on GitHub.
 
@@ -183,3 +183,48 @@ covers both maximization axes, four tile modes, tile matches, and unrecognized
 input values. Run the [live Wayland trace](DISPLAY-CHECKS.md#configure-and-signal-order)
 and [XWayland checks](XWAYLAND-CHECKS.md) to verify compositor and client
 effects with the same staged Shell.
+
+## Mutter stacking tests with zero active outputs
+
+The upstream stacking runner uses a test backend that can remove and restore
+the last virtual output. Prepare a disposable build environment with GTK 3
+development files, umockdev (including its preload library), Python
+dbusmock, XWayland and Mesa software rendering. Use the same source trees
+and build options as in the native comparison. For these separate build
+directories, override the test and introspection options as shown here.
+
+```bash
+stacking=(-Dtests=enabled -Dmutter_tests=false -Dcogl_tests=false
+          -Dclutter_tests=false -Dinstalled_tests=false -Dintrospection=false)
+for tree in reference mutter; do
+  source="$tree"
+  if [[ "$tree" == reference ]]; then source=build/reference; fi
+  build="build/dispatch-stacking-$tree"
+  meson setup "$build" "$source" "${options[@]}" "${stacking[@]}"
+  ninja -C "$build" -j4 src/tests/mutter-test-runner src/tests/mutter-test-client \
+    src/frames/mutter-x11-frames src/compositor/plugins/libdefault.so \
+    data/gschemas.compiled src/tests/gschemas.compiled
+done
+```
+
+Run the next block inside the disposable sandbox or VM, exposing the sources
+and each build at their original absolute paths. Give the runner a private
+user runtime and writable build outputs. Keep the host D-Bus sockets and
+device nodes outside the sandbox.
+
+```bash
+export META_DBUS_RUNNER_DISABLE_LOGIND_PASSTHROUGH=1
+export GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1
+for tree in reference mutter; do
+  meson test --no-rebuild -C "build/dispatch-stacking-$tree" --print-errorlogs \
+    unmaximize-headless map-after-headless maximize-unmaximize-race \
+    fullscreen-after-tiled fullscreen-maximize fullscreen-unmaximize \
+    move-maximized-to-monitor unmaximize-placement workspace-maximized \
+    workspace-unmanaging-window workspace-only-on-primary-focus
+done
+```
+
+`unmaximize-headless` covers deferred unmaximize and maximize with no
+outputs, followed by geometry after a display returns. `map-after-headless`
+covers first mapping and placement after an output returns. Both include
+Wayland and XWayland clients.

@@ -50,8 +50,8 @@ The CI extension check is only a first filter.
 For the geometry port, compared the pinned tag with GNOME's maintained
 `gnome-51` branch at `5d5d68da8a6146d6c7d419567ef7cfa2baf4e210`. The rectangle,
 placement and constraint sources are identical between those revisions.
-State selection and workspace, monitor and focus policy remain in the
-original callers. Treat the exported Mtk C ABI and GIR as compatibility
+The original callers retain effect application and most workspace, monitor
+and focus policy. Treat the exported Mtk C ABI and GIR as compatibility
 surfaces. Keep placement internals private to libmutter.
 Check the empty work area case early. On crowded desktops, profile candidate
 ordering before making performance claims about the first-fit port.
@@ -158,6 +158,12 @@ The [Wayland state](DISPLAY-CHECKS.md) and [XWayland state](XWAYLAND-CHECKS.md)
 probes also compare workspace moves, focus, minimization, tiling and
 restored geometry. The same Shell emits the same disposed-actor messages
 with either build in the mixed-output workspace scenario.
+
+All 11 selected upstream [stacking tests](CHECKS.md#mutter-stacking-tests-with-zero-active-outputs)
+passed with each build. The headless tests cover deferred configuration and
+first mapping while no outputs are active, then configure and restore
+geometry when an output returns. The test backend runs these scenarios
+with Wayland and XWayland clients.
 
 The lifecycle guard acts between dispatcher callbacks. The original C
 operations still contain synchronous signal emission and further effects
