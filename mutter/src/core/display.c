@@ -1218,25 +1218,46 @@ meta_display_get_current_time_roundtrip (MetaDisplay *display)
 #endif
 }
 
+typedef enum
+{
+  GR8_AUTORAISE_NONE,
+  GR8_AUTORAISE_RAISE,
+  GR8_AUTORAISE_POINTER_OUTSIDE,
+} Gr8AutoraiseAction;
+
+__attribute__ ((visibility ("hidden")))
+Gr8AutoraiseAction gr8_pointer_autoraise (gboolean   on_top,
+                                         gboolean (*has_pointer) (gpointer),
+                                         gpointer   window);
+
+static gboolean
+autoraise_target_has_pointer (gpointer data)
+{
+  return meta_window_has_pointer (data);
+}
+
 static gboolean
 window_raise_with_delay_callback (void *data)
 {
-  MetaWindow *window = data;
+  g_autoptr (MetaWindow) window = g_object_ref (data);
+  MetaDisplay *display = window->display;
 
-  window->display->autoraise_timeout_id = 0;
-  window->display->autoraise_window = NULL;
+  display->autoraise_timeout_id = 0;
+  display->autoraise_window = NULL;
 
-  /* If we aren't already on top, check whether the pointer is inside
-   * the window and raise the window if so.
-   */
-  if (meta_stack_get_top (window->display->stack) != window)
+  switch (gr8_pointer_autoraise (meta_stack_get_top (display->stack) == window,
+                                 autoraise_target_has_pointer, window))
     {
-      if (meta_window_has_pointer (window))
-	meta_window_raise (window);
-      else
-	meta_topic (META_DEBUG_FOCUS,
-		    "Pointer not inside window, not raising %s",
-		    window->desc);
+    case GR8_AUTORAISE_NONE:
+      break;
+    case GR8_AUTORAISE_RAISE:
+      meta_window_raise (window);
+      break;
+    case GR8_AUTORAISE_POINTER_OUTSIDE:
+      meta_topic (META_DEBUG_FOCUS,
+                  "Pointer not inside window, not raising %s",
+                  window->desc);
+      break;
     }
 
   return G_SOURCE_REMOVE;
@@ -3462,6 +3483,61 @@ typedef struct
   int pointer_y;
 } MetaFocusData;
 
+typedef enum
+{
+  GR8_POINTER_NONE,
+  GR8_POINTER_FOCUS,
+  GR8_POINTER_CLEAR,
+  GR8_POINTER_WAIT_FOR_REST,
+  GR8_POINTER_RAISE,
+  GR8_POINTER_SET_MOUSE_MODE,
+} Gr8PointerAction;
+
+typedef struct
+{
+  int mode;
+  gboolean sticky_focus;
+  float sticky_distance;
+  gboolean changes_on_rest;
+} Gr8PointerEnter;
+
+typedef struct
+{
+  int x;
+  int y;
+} Gr8PointerPosition;
+
+typedef struct
+{
+  Gr8PointerAction action;
+  Gr8PointerPosition position;
+} Gr8PointerRestDecision;
+
+G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_CLICK == 0);
+G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_SLOPPY == 1);
+G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_MOUSE == 2);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_focus_pointer_enter (Gr8PointerEnter  event,
+                              gboolean       (*is_dock) (gpointer),
+                              void           (*apply) (gpointer, Gr8PointerAction),
+                              gpointer          context);
+
+__attribute__ ((visibility ("hidden")))
+Gr8PointerAction gr8_focus_pointer_target (int      mode,
+                                          gboolean has_target,
+                                          gboolean override_redirect,
+                                          gboolean desktop,
+                                          gboolean has_focus);
+
+__attribute__ ((visibility ("hidden")))
+Gr8PointerRestDecision gr8_focus_pointer_rest (int                 mode,
+                                               gboolean            target_unmanaging,
+                                               Gr8PointerPosition   previous,
+                                               Gr8PointerPosition (*position) (gpointer),
+                                               gboolean           (*has_pointer) (gpointer),
+                                               gpointer             context);
+
 static void
 meta_focus_data_free (MetaFocusData *focus_data)
 {
@@ -3474,42 +3550,61 @@ focus_mouse_mode (MetaDisplay *display,
                   MetaWindow  *window,
                   uint32_t     timestamp_ms)
 {
-  if (window && window->override_redirect)
-    return;
+  g_autoptr (MetaWindow) held_window = window ? g_object_ref (window) : NULL;
 
-  if (window && window->type != META_WINDOW_DESKTOP)
+  switch (gr8_focus_pointer_target (meta_prefs_get_focus_mode (),
+                                    held_window != NULL,
+                                    held_window && held_window->override_redirect,
+                                    held_window && held_window->type == META_WINDOW_DESKTOP,
+                                    display->focus_window != NULL))
     {
+    case GR8_POINTER_NONE:
+      break;
+    case GR8_POINTER_FOCUS:
       meta_topic (META_DEBUG_FOCUS,
-                  "Focusing %s at time %u.", window->desc, timestamp_ms);
+                  "Focusing %s at time %u.", held_window->desc, timestamp_ms);
 
-      meta_window_focus (window, timestamp_ms);
+      meta_window_focus (held_window, timestamp_ms);
+
+      if (held_window->unmanaging)
+        break;
 
       if (meta_prefs_get_auto_raise ())
-        meta_display_queue_autoraise_callback (display, window);
+        meta_display_queue_autoraise_callback (display, held_window);
       else
         meta_topic (META_DEBUG_FOCUS, "Auto raise is disabled");
+      break;
+    case GR8_POINTER_CLEAR:
+      meta_topic (META_DEBUG_FOCUS,
+                  "Unsetting focus from %s due to mouse entering "
+                  "the DESKTOP window",
+                  display->focus_window->desc);
+      meta_display_unset_input_focus (display, timestamp_ms);
+      break;
+    default:
+      g_assert_not_reached ();
     }
-  else
-    {
-      /* In mouse focus mode, we defocus when the mouse *enters*
-       * the DESKTOP window, instead of defocusing on LeaveNotify.
-       * This is because having the mouse enter override-redirect
-       * child windows unfortunately causes LeaveNotify events that
-       * we can't distinguish from the mouse actually leaving the
-       * toplevel window as we expect.  But, since we filter out
-       * EnterNotify events on override-redirect windows, this
-       * alternative mechanism works great.
-       */
-      if (meta_prefs_get_focus_mode () == G_DESKTOP_FOCUS_MODE_MOUSE &&
-          display->focus_window != NULL)
-        {
-          meta_topic (META_DEBUG_FOCUS,
-                      "Unsetting focus from %s due to mouse entering "
-                      "the DESKTOP window",
-                      display->focus_window->desc);
-          meta_display_unset_input_focus (display, timestamp_ms);
-        }
-    }
+}
+
+static Gr8PointerPosition
+sample_pointer_position (gpointer data)
+{
+  MetaFocusData *focus_data = data;
+  MetaBackend *backend = backend_from_display (focus_data->display);
+  MetaCursorTracker *cursor_tracker = meta_backend_get_cursor_tracker (backend);
+  graphene_point_t point;
+
+  meta_cursor_tracker_get_pointer (cursor_tracker, &point, NULL);
+
+  return (Gr8PointerPosition) { (int) point.x, (int) point.y };
+}
+
+static gboolean
+rest_target_has_pointer (gpointer data)
+{
+  MetaFocusData *focus_data = data;
+
+  return !focus_data->window || meta_window_has_pointer (focus_data->window);
 }
 
 static gboolean
@@ -3518,35 +3613,34 @@ focus_on_pointer_rest_callback (gpointer data)
   MetaFocusData *focus_data = data;
   MetaWindow *window = focus_data->window;
   MetaDisplay *display = focus_data->display;
-  MetaBackend *backend = backend_from_display (display);
-  MetaCursorTracker *cursor_tracker = meta_backend_get_cursor_tracker (backend);
-  graphene_point_t point;
-  uint32_t timestamp_ms;
+  guint timeout_id = display->focus_timeout_id;
+  Gr8PointerPosition previous = { focus_data->pointer_x, focus_data->pointer_y };
+  Gr8PointerRestDecision decision;
 
-  if (window && window->unmanaging)
-    goto out;
+  decision = gr8_focus_pointer_rest (meta_prefs_get_focus_mode (),
+                                     window && window->unmanaging,
+                                     previous, sample_pointer_position,
+                                     rest_target_has_pointer, focus_data);
 
-  if (meta_prefs_get_focus_mode () == G_DESKTOP_FOCUS_MODE_CLICK)
-    goto out;
-
-  meta_cursor_tracker_get_pointer (cursor_tracker, &point, NULL);
-
-  if ((int) point.x != focus_data->pointer_x ||
-      (int) point.y != focus_data->pointer_y)
+  switch (decision.action)
     {
-      focus_data->pointer_x = (int) point.x;
-      focus_data->pointer_y = (int) point.y;
+    case GR8_POINTER_WAIT_FOR_REST:
+      focus_data->pointer_x = decision.position.x;
+      focus_data->pointer_y = decision.position.y;
       return G_SOURCE_CONTINUE;
+    case GR8_POINTER_FOCUS:
+      focus_mouse_mode (display, window,
+                        meta_display_get_current_time_roundtrip (display));
+      break;
+    case GR8_POINTER_NONE:
+      break;
+    default:
+      g_assert_not_reached ();
     }
 
-  if (window && !meta_window_has_pointer (window))
-    goto out;
-
-  timestamp_ms = meta_display_get_current_time_roundtrip (display);
-  focus_mouse_mode (display, window, timestamp_ms);
-
- out:
-  display->focus_timeout_id = 0;
+  /* A focus signal may install another pointer-rest timeout. */
+  if (display->focus_timeout_id == timeout_id)
+    display->focus_timeout_id = 0;
   return G_SOURCE_REMOVE;
 }
 
@@ -3597,6 +3691,50 @@ on_pointer_window_unmanaging (MetaWindow  *window,
   priv->pointer_window = NULL;
 }
 
+typedef struct
+{
+  MetaDisplay *display;
+  MetaWindow *window;
+  uint32_t timestamp;
+  int root_x;
+  int root_y;
+} Gr8PointerEnterContext;
+
+static gboolean
+pointer_window_is_dock (gpointer data)
+{
+  Gr8PointerEnterContext *context = data;
+  MetaWindow *window = context->window;
+
+  return window && !window->unmanaging && window->type == META_WINDOW_DOCK;
+}
+
+static void
+apply_pointer_enter_action (gpointer         data,
+                            Gr8PointerAction action)
+{
+  Gr8PointerEnterContext *context = data;
+
+  switch (action)
+    {
+    case GR8_POINTER_WAIT_FOR_REST:
+      queue_pointer_rest_callback (context->display, context->window,
+                                   context->root_x, context->root_y);
+      break;
+    case GR8_POINTER_FOCUS:
+      focus_mouse_mode (context->display, context->window, context->timestamp);
+      break;
+    case GR8_POINTER_RAISE:
+      meta_window_raise (context->window);
+      break;
+    case GR8_POINTER_SET_MOUSE_MODE:
+      context->display->mouse_mode = TRUE;
+      break;
+    default:
+      g_assert_not_reached ();
+    }
+}
+
 void
 meta_display_handle_window_enter (MetaDisplay *display,
                                   MetaWindow  *window,
@@ -3605,6 +3743,15 @@ meta_display_handle_window_enter (MetaDisplay *display,
                                   int          root_y)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+  g_autoptr (MetaWindow) held_window = window ? g_object_ref (window) : NULL;
+  Gr8PointerEnterContext context = {
+    .display = display,
+    .window = held_window,
+    .timestamp = timestamp_ms,
+    .root_x = root_x,
+    .root_y = root_y,
+  };
+  Gr8PointerEnter event;
 
   if (priv->pointer_window != window)
     {
@@ -3620,27 +3767,14 @@ meta_display_handle_window_enter (MetaDisplay *display,
         }
     }
 
-  switch (meta_prefs_get_focus_mode ())
-    {
-    case G_DESKTOP_FOCUS_MODE_SLOPPY:
-    case G_DESKTOP_FOCUS_MODE_MOUSE:
-      display->mouse_mode = TRUE;
-      if ((!priv->mouse_focus.sticky_focus ||
-           priv->mouse_focus.sticky_focus_distance > 0.0f) &&
-          (!window || window->type != META_WINDOW_DOCK))
-        {
-          if (meta_prefs_get_focus_change_on_pointer_rest ())
-            queue_pointer_rest_callback (display, window, root_x, root_y);
-          else
-            focus_mouse_mode (display, window, timestamp_ms);
-        }
-      break;
-    case G_DESKTOP_FOCUS_MODE_CLICK:
-      break;
-    }
-
-  if (window && window->type == META_WINDOW_DOCK)
-    meta_window_raise (window);
+  event = (Gr8PointerEnter) {
+    .mode = meta_prefs_get_focus_mode (),
+    .sticky_focus = priv->mouse_focus.sticky_focus != NULL,
+    .sticky_distance = priv->mouse_focus.sticky_focus_distance,
+    .changes_on_rest = meta_prefs_get_focus_change_on_pointer_rest (),
+  };
+  gr8_focus_pointer_enter (event, pointer_window_is_dock,
+                           apply_pointer_enter_action, &context);
 }
 
 static void

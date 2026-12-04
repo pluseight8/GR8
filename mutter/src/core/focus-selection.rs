@@ -251,39 +251,47 @@ enum PointerAction {
     Clear,
     WaitForRest,
     Raise,
+    SetMouseMode,
 }
 
 #[repr(C)]
-#[derive(Debug, PartialEq, Eq)]
-struct PointerEnterDecision {
-    mouse_mode: c_int,
-    action: PointerAction,
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn gr8_focus_pointer_enter(
+#[derive(Clone, Copy)]
+struct PointerEnter {
     mode: c_int,
     sticky_focus: c_int,
     sticky_distance: f32,
-    dock: c_int,
     changes_on_rest: c_int,
-) -> PointerEnterDecision {
-    let mouse_mode = FocusMode::from(mode) != FocusMode::Click;
-    let action = if dock != 0 {
-        PointerAction::Raise
-    } else if mouse_mode && (sticky_focus == 0 || sticky_distance > 0.0) {
-        if changes_on_rest != 0 {
-            PointerAction::WaitForRest
-        } else {
-            PointerAction::Focus
-        }
-    } else {
-        PointerAction::None
-    };
+}
 
-    PointerEnterDecision {
-        mouse_mode: c_int::from(mouse_mode),
-        action,
+/// # Safety
+///
+/// The synchronous callbacks use a live call-local context that owns a
+/// strong window reference. The dock query must revalidate management state.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_focus_pointer_enter(
+    event: PointerEnter,
+    is_dock: unsafe extern "C" fn(*mut c_void) -> c_int,
+    apply: unsafe extern "C" fn(*mut c_void, PointerAction),
+    context: *mut c_void,
+) {
+    // SAFETY: C owns the live context throughout callback dispatch. The
+    // dock query after a focus callback uses the live window type.
+    unsafe {
+        if FocusMode::from(event.mode) != FocusMode::Click {
+            apply(context, PointerAction::SetMouseMode);
+            if (event.sticky_focus == 0 || event.sticky_distance > 0.0) && is_dock(context) == 0 {
+                let action = if event.changes_on_rest != 0 {
+                    PointerAction::WaitForRest
+                } else {
+                    PointerAction::Focus
+                };
+                apply(context, action);
+            }
+        }
+
+        if is_dock(context) != 0 {
+            apply(context, PointerAction::Raise);
+        }
     }
 }
 
@@ -357,6 +365,7 @@ unsafe extern "C" fn gr8_focus_pointer_rest(
 }
 
 #[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
 enum AutoraiseAction {
     None,
     Raise,
@@ -443,5 +452,143 @@ mod tests {
         assert!(choose(&list[0], -15, 10).is_null());
         list[0].next = &list[3];
         assert_eq!(choose(&list[0], -15, 0), list[0].data);
+    }
+
+    #[test]
+    fn pointer_enter_applies_mouse_mode_and_checks_dock_after_focus() {
+        struct Crossing {
+            dock: bool,
+            becomes_dock: bool,
+            effects: [PointerAction; 3],
+            count: usize,
+        }
+
+        unsafe extern "C" fn is_dock(context: *mut c_void) -> c_int {
+            // SAFETY: This test passes a live Crossing for the invocation.
+            c_int::from(unsafe { (*context.cast::<Crossing>()).dock })
+        }
+
+        unsafe extern "C" fn apply(context: *mut c_void, action: PointerAction) {
+            // SAFETY: The test controls this live Crossing and callback order.
+            let context = unsafe { &mut *context.cast::<Crossing>() };
+            context.effects[context.count] = action;
+            context.count += 1;
+            if action == PointerAction::Focus {
+                context.dock = context.becomes_dock;
+            }
+        }
+
+        let run = |mode, sticky_focus, sticky_distance, changes_on_rest, dock, becomes_dock| {
+            let mut context = Crossing {
+                dock,
+                becomes_dock,
+                effects: [PointerAction::None; 3],
+                count: 0,
+            };
+            let input = PointerEnter {
+                mode,
+                sticky_focus,
+                sticky_distance,
+                changes_on_rest,
+            };
+            // SAFETY: The test context and callbacks remain live for dispatch.
+            unsafe {
+                gr8_focus_pointer_enter(input, is_dock, apply, (&raw mut context).cast());
+            }
+            context.effects
+        };
+        use PointerAction::*;
+        assert_eq!(run(0, 0, 0.0, 0, false, false), [None; 3]);
+        assert_eq!(run(0, 1, 0.0, 1, true, false), [Raise, None, None]);
+        assert_eq!(run(1, 1, 0.0, 0, false, false), [SetMouseMode, None, None]);
+        assert_eq!(
+            run(1, 1, f32::NAN, 1, false, false),
+            [SetMouseMode, None, None]
+        );
+        assert_eq!(
+            run(2, 1, 0.125, 1, false, false),
+            [SetMouseMode, WaitForRest, None]
+        );
+        assert_eq!(run(2, 0, 0.0, 0, false, true), [SetMouseMode, Focus, Raise]);
+        assert_eq!(run(2, 1, 0.0, 1, true, false), [SetMouseMode, Raise, None]);
+    }
+
+    #[test]
+    fn pointer_desktop_clears_only_mouse_focus_and_override_redirect_is_ignored() {
+        use PointerAction::*;
+        for mode in [0, 1, 2] {
+            assert_eq!(gr8_focus_pointer_target(mode, 1, 1, 0, 1), None);
+            assert_eq!(gr8_focus_pointer_target(mode, 1, 0, 0, 0), Focus);
+            assert_eq!(gr8_focus_pointer_target(mode, 0, 0, 0, 0), None);
+            let desktop = if mode == 2 { Clear } else { None };
+            assert_eq!(gr8_focus_pointer_target(mode, 1, 0, 1, 1), desktop);
+            assert_eq!(gr8_focus_pointer_target(mode, 0, 0, 0, 1), desktop);
+        }
+    }
+
+    #[test]
+    fn pointer_rest_and_autoraise_preserve_query_order() {
+        struct Pointer {
+            position: PointerPosition,
+            inside: bool,
+            queries: u32,
+        }
+        unsafe extern "C" fn position(context: *mut c_void) -> PointerPosition {
+            // SAFETY: The test passes a live Pointer and runs synchronously.
+            let pointer = unsafe { &mut *context.cast::<Pointer>() };
+            pointer.queries = pointer.queries * 10 + 1;
+            pointer.position
+        }
+        unsafe extern "C" fn has_pointer(context: *mut c_void) -> c_int {
+            // SAFETY: The test passes a live Pointer and runs synchronously.
+            let pointer = unsafe { &mut *context.cast::<Pointer>() };
+            pointer.queries = pointer.queries * 10 + 2;
+            c_int::from(pointer.inside)
+        }
+
+        let start = PointerPosition { x: -12, y: 0 };
+        let mut pointer = Pointer {
+            position: start,
+            inside: true,
+            queries: 0,
+        };
+        let poll = |mode, unmanaging, previous, context: &mut Pointer| {
+            // SAFETY: Callbacks read and mutate one live Pointer.
+            unsafe {
+                gr8_focus_pointer_rest(
+                    mode,
+                    unmanaging,
+                    previous,
+                    position,
+                    has_pointer,
+                    core::ptr::from_mut(context).cast(),
+                )
+            }
+        };
+        use PointerAction::*;
+        assert_eq!(poll(0, 0, start, &mut pointer).action, None);
+        assert_eq!(poll(2, 1, start, &mut pointer).action, None);
+        assert_eq!(pointer.queries, 0);
+
+        pointer.position.x += 1;
+        let moving = poll(1, 0, start, &mut pointer);
+        assert_eq!(moving.action, WaitForRest);
+        assert_eq!(moving.position, pointer.position);
+        assert_eq!(pointer.queries, 1);
+        pointer.queries = 0;
+        assert_eq!(poll(1, 0, moving.position, &mut pointer).action, Focus);
+        assert_eq!(pointer.queries, 12);
+
+        pointer.queries = 0;
+        let raise = |top, context: &mut Pointer| {
+            // SAFETY: The live context is confined to the synchronous query.
+            unsafe { gr8_pointer_autoraise(top, has_pointer, core::ptr::from_mut(context).cast()) }
+        };
+        assert_eq!(raise(1, &mut pointer), AutoraiseAction::None);
+        assert_eq!(pointer.queries, 0);
+        assert_eq!(raise(0, &mut pointer), AutoraiseAction::Raise);
+        assert_eq!(pointer.queries, 2);
+        pointer.inside = false;
+        assert_eq!(raise(0, &mut pointer), AutoraiseAction::PointerOutside);
     }
 }

@@ -292,6 +292,12 @@ and MRU fallback, deferred input focus and changes during the selection
 callbacks. The intentional lifetime guard skips raising a window that
 was unmanaged during its focus callback.
 
+Rust pointer-policy tests cover motion sampling, pointer-rest timing,
+containment query order and mouse versus sloppy desktop behavior. The
+pointer adapter preserves a replacement timeout queued by a focus
+callback. Ten strict native focus cases passed with the pointer port,
+and exported ELF symbols and metadata matched for all four libraries.
+
 ## Mutter stacking tests with zero active outputs
 
 The upstream stacking runner uses a test backend that can remove and restore
