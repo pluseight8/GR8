@@ -1,39 +1,20 @@
-.settings-page { padding: 24px 28px 16px; }
-.page-title { font-size: 1.65em; font-weight: 800; }
-.mode, .hint { font-size: 0.95em; }
-.section { margin-top: 12px; font-weight: bold; }
+/* These labels carry the mode, consequences of applying and selected actions. */
+.gr8-editor label.subtitle,
+.gr8-editor label.dim-label,
+.gr8-editor label.dimmed {
+    opacity: 1;
+}
 
 .preview-canvas {
-    margin-top: 10px;
-    padding: 17px 25px;
-    background-color: alpha(#9964e6, 0.20);
-    border-radius: 16px;
+    padding: 16px;
+    border-radius: 18px;
+    background-color: alpha(@accent_bg_color, 0.19);
 }
-.preview, .settings-card {
-    background-color: @theme_base_color;
-    color: @theme_text_color;
-    border: 1px solid alpha(currentColor, 0.14);
-    border-radius: 12px;
-}
-.preview {
-    padding: 10px;
-    box-shadow: 0 3px 10px alpha(black, 0.1);
-    font-weight: 600;
-}
+
+.preview { padding: 12px; }
+
 .preview-icon {
-    border-radius: 99px;
-    background-color: alpha(currentColor, 0.10);
-    padding: 6px;
+    padding: 5px;
+    border-radius: 50%;
+    background-color: alpha(currentColor, 0.1);
 }
-.setting { padding: 6px 14px; min-height: 36px; }
-.footer {
-    padding: 14px 28px;
-    border-top: 1px solid alpha(currentColor, 0.14);
-}
-.footer button { min-width: 64px; border-radius: 10px; }
-.footer button.suggested-action:not(:disabled), .setting switch:checked:not(:disabled) {
-    background: #6934b6;
-    color: white;
-}
-.footer button.suggested-action:not(:disabled):hover { background: #8044cf; }
-.footer button.suggested-action:not(:disabled):active { background: #572699; }

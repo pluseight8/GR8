@@ -123,16 +123,6 @@ impl Store {
     }
 }
 
-pub const ACTIONS: [(&str, &str); 7] = [
-    ("toggle-maximize", "Toggle maximize"),
-    ("toggle-maximize-horizontally", "Toggle full width"),
-    ("toggle-maximize-vertically", "Toggle full height"),
-    ("minimize", "Minimize"),
-    ("menu", "Window menu"),
-    ("lower", "Send to back"),
-    ("none", "Do nothing"),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -30,10 +30,15 @@ fn main() -> glib::ExitCode {
         }
     };
     // A demo launch must never activate another instance in live mode.
-    let app = gtk::Application::builder()
+    let app = adw::Application::builder()
         .application_id("io.github.pluseight8.GR8.Settings")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
+    app.set_accels_for_action("window.close", &["<Control>w"]);
+    app.add_action_entries([gio::ActionEntry::builder("quit")
+        .activate(|app: &adw::Application, _, _| app.quit())
+        .build()]);
+    app.set_accels_for_action("app.quit", &["<Control>q"]);
     app.connect_activate(move |app| window::show(app, store.clone()));
     app.run_with_args(&["gr8-settings"])
 }

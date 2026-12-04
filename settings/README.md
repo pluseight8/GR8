@@ -1,13 +1,13 @@
 # GR8 Settings
 
-This standalone Rust prototype edits GNOME window preferences. GTK 4 and GIO are
-external libraries. The editor is original GR8 code and does not count toward
+This standalone Rust prototype edits GNOME window preferences. GTK 4, GIO and
+libadwaita are external libraries. The editor is original GR8 code and does not count toward
 the port of GNOME Control Center.
 
 ## Build and try
 
-Use Rust 1.92 or later, GTK 4.12 or later with development headers, pkg-config,
-and the compiled `org.gnome.desktop.wm.preferences` schema. From this directory
+Use Rust 1.92 or later, development headers for GTK 4.12+ and libadwaita 1.5+,
+pkg-config and the compiled `org.gnome.desktop.wm.preferences` schema. From this directory
 in a disposable test session, run
 
 ```sh
@@ -22,6 +22,24 @@ schema defaults. The preview follows your edits. **Apply** updates only that
 backend. **Discard** reloads the last applied values. Closing drops pending
 edits and ends the demo. The unit tests use memory backends and do not require
 a display.
+
+## Interface
+
+The editor follows the [GNOME Human Interface Guidelines](https://developer.gnome.org/hig/)
+using libadwaita's preferences page, grouped rows and toolbar view. Controls
+inherit the system appearance. The preview uses the theme's accent color.
+Switches update the draft immediately. The explicit Apply step protects the
+desktop profile while the prototype is under evaluation.
+
+Use Tab and Shift+Tab to move focus. Hold Alt to reveal access keys.
+
+| Keys | Action |
+| --- | --- |
+| Alt+L / Alt+R | Place the buttons on the left or right |
+| Alt+N / Alt+X | Toggle Minimize or Maximize |
+| Alt+B / Alt+M | Expand the double or middle click options |
+| Alt+A / Alt+D | Apply or discard pending edits |
+| Ctrl+W / Ctrl+Q | Close the window or quit |
 
 ## Optional live mode
 
