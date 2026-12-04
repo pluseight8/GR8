@@ -640,11 +640,18 @@ fn check_states(connection: &Connection, mixed_scale: bool) {
     });
     state_observation("maximized", &subject);
 
+    // Both sandbox layouts place the primary output at y = 0. Its
+    // maximized work area excludes the top panel and reaches the bottom.
+    let primary_fullscreen = Bounds {
+        x: maximized.x,
+        y: 0,
+        width: maximized.width,
+        height: u32::try_from(maximized.y).expect("maximized frame below primary origin")
+            + maximized.height,
+    };
     subject.set_state(true, FULLSCREEN, None);
-    subject.wait_for("fullscreen over maximized", |b| {
-        b.y < maximized.y && b.height > maximized.height
-    });
     until("fullscreen flag", || subject.has_state(FULLSCREEN));
+    subject.wait_for("fullscreen over maximized", |b| b == primary_fullscreen);
     state_observation("fullscreen-from-maximized", &subject);
 
     subject.set_state(false, FULLSCREEN, None);

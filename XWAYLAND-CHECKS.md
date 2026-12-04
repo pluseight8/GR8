@@ -126,6 +126,9 @@ input focus. It restores a maximized window after fullscreen, preserves
 tile state across minimize and unminimize, switches workspaces and moves
 between a landscape 100% output and an offset, rotated 125% output. X11
 coordinates can use a different scale from the logical Wayland layout.
+The primary fullscreen snapshot waits for both the EWMH flag and the
+entire primary output rectangle. A larger intermediate frame can arrive
+while fullscreen is being applied.
 The iconic case requests the initial minimized state via ICCCM hints.
 The preceding window keeps focus until the test restores and activates
 the new client.
