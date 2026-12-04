@@ -147,19 +147,8 @@ unsafe extern "C" fn mtk_rectangle_union(
 ) {
     // SAFETY: Inputs are initialized and readable. Copy before any write.
     let (a, b) = unsafe { (a.read(), b.read()) };
-    let x = a.x.min(b.x);
-    let y = a.y.min(b.y);
-    let width = narrow(a.right().max(b.right()) - i64::from(x));
-    let height = narrow(a.bottom().max(b.bottom()) - i64::from(y));
     // SAFETY: The destination is writable. It may alias either input.
-    unsafe {
-        dest.write(Rectangle {
-            x,
-            y,
-            width,
-            height,
-        })
-    };
+    unsafe { dest.write(a.union(b)) };
 }
 
 // SAFETY: Sole definition of the original C ABI symbol.

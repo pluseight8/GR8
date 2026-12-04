@@ -28,7 +28,7 @@ ownership or new non-Rust implementation code.
 | Monitor transforms | Six exported functions ported, C definitions removed | Physical rotation, scale and touch coordinate checks |
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
 | Window placement | Rust sequences monitor choice, geometry hints, transient centering, first fit, cascade, denied-focus fallback and automaximize | Exercise pointer-driven placement with physical output changes |
-| Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, region operations and anchored popup geometry | Port the remaining placement lifecycle, frame integrations and window-specific constraints |
+| Window constraints | Rust prepares geometry, chooses constraint monitors, handles initial placement and anchored popup lifecycles, and computes constraint applicability and onscreen requirements | Port the remaining providers for live workspace regions, size hints and protocol effects as their object owners move |
 | Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
@@ -377,6 +377,32 @@ has the same constraint and placement routines.
   the strict 80% work-area threshold. Five stacking cases matched across
   the reference and GR8, including multi-monitor placement, mapping
   maximized, restoration and mapping without an active output.
+- Rust prepares the initial constraint rectangle, action and fixed axes,
+  chooses the popup anchor or window candidate monitor with the original
+  fallback order, and computes fullscreen monitor bounds. It also decides
+  initial placement, deferred minimization, region requirements and the
+  applicability of size, single-monitor, fullscreen visibility, titlebar
+  and partial visibility checks. C supplies live effect arguments and
+  short-circuits inactive priorities. The exact-source fixture matched
+  8,192 cases each of setup, placement applicability and onscreen
+  requirements. Neither the per-call values nor the copied workspace
+  regions own persistent window state. Both native builds passed the
+  25 workflow scenarios and the seven focused placement and popup tests.
+  The four exported ELF symbol lists and normalized GIR files matched.
+
+The geometry pipeline already calls `window-geometry.rs` directly for
+request preparation and publication. Constraint setup reuses those move
+flags and the same rectangle union as Mtk. The popup and initial-constraint
+placement steps share the typed anchor rule, and X11 and general resize
+share the gravity anchors. Constraint rules use `window-mode.rs` for the
+mode predicates shared with the configuration paths.
+
+`window-dispatch.rs` still invokes live window-state effects through C
+and rechecks state between those effects. `window-state.rs` calculations
+and the move/resize pipeline can use shared Rust types where the data is
+already available by value. Combining the effects still requires access
+to the current GObject state, window references, compositor and backend.
+`gr8-placement.rs` links the modules with private entry points.
 
 ### Geometry operation identities
 
@@ -439,8 +465,8 @@ build/migration-inventory
 <!-- rust-inventory:start -->
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
-| Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 3206 | 217794 | 1.45% |
+| Mtk | 650 | 2889 | 18.37% |
+| Mutter core and backends | 3510 | 217778 | 1.59% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -120,6 +120,10 @@ struct _MetaWindow {
   MetaWindow *parent;
   MtkRectangle frame, minimum;
   MtkRectangle *config;
+  unsigned type, client_type;
+  gboolean fullscreen, decorated, has_frame, placed, minimized, maximized;
+  gboolean require_fully_onscreen, require_on_single_monitor, require_titlebar_visible;
+  void *target_monitor;
   struct {
     MetaPlacementRule *rule;
     unsigned state;
@@ -202,12 +206,13 @@ typedef struct {
   MtkRectangle work_area_monitor;
   int rel_x, rel_y;
   MtkRectangle temporary;
+  GList *usable_monitor_region;
 } ConstraintInfo;
 static MetaWindow *meta_window_get_transient_for (MetaWindow *window) { return window->parent; }
 static gboolean meta_window_is_attached_dialog (MetaWindow *window) { return TRUE; }
 static MetaPlacementRule *meta_window_get_placement_rule (MetaWindow *window) { return window->placement.rule; }
 static MtkRectangle meta_window_config_get_rect (MtkRectangle *rect) { return *rect; }
-static gboolean meta_window_is_fullscreen (MetaWindow *window) { return FALSE; }
+static gboolean meta_window_is_fullscreen (MetaWindow *window) { return window->fullscreen; }
 static void meta_window_get_frame_rect (MetaWindow *window, MtkRectangle *frame) { *frame = window->frame; }
 static void get_size_limits (MetaWindow *window, MtkRectangle *min, MtkRectangle *max) { *min = window->minimum; }
 "#,
@@ -240,6 +245,7 @@ gboolean constrain_region_reference (GList *region,
 "#,
     );
     append_anchored_reference(&mut source, &constraints);
+    append_context_reference(&mut source, &constraints);
     let code = directory.join("constraint-geometry-reference.c");
     let library = directory.join("constraint-geometry-reference.so");
     let mtk = fs::canonicalize("build/original/mtk/mtk").expect("built original Mtk");
@@ -268,6 +274,133 @@ gboolean constrain_region_reference (GList *region,
         .expect("compile reference comparison");
     assert!(status.success(), "compile reference comparison");
     CString::new(library.as_os_str().as_encoded_bytes()).expect("library path")
+}
+
+fn append_context_reference(source: &mut String, constraints: &str) {
+    let setup = definition(constraints, "setup_constraint_info");
+    let (_, setup) = setup
+        .split_once("  info->backend = backend;")
+        .expect("pinned setup start");
+    let (setup, _) = setup
+        .split_once("  meta_window_get_work_area_for_logical_monitor")
+        .expect("pinned setup ends with monitor and geometry selected");
+    source.push_str(
+        r#"
+#define HAVE_XWAYLAND 1
+#define meta_topic(topic, ...) ((void) 0)
+#define META_WINDOW_TITLEBAR_HEIGHT 32
+typedef unsigned MetaPlaceFlag;
+typedef void MetaFrame;
+enum {
+  META_WINDOW_DESKTOP = 1, META_WINDOW_DOCK = 2,
+  META_WINDOW_CLIENT_TYPE_X11 = 1,
+  META_MOVE_RESIZE_USER_ACTION = 1 << 1,
+  META_MOVE_RESIZE_MOVE_ACTION = 1 << 2,
+  META_MOVE_RESIZE_RESIZE_ACTION = 1 << 3,
+  META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE = 1 << 4,
+  META_MOVE_RESIZE_RECT_INVALID = 1 << 14,
+  META_PLACE_FLAG_CALCULATE = 1 << 2,
+  FIXED_DIRECTION_NONE = 0,
+};
+static gboolean meta_window_config_is_any_maximized (MtkRectangle *rect) { return rect != NULL; }
+static MetaFrame *meta_window_x11_get_frame (MetaWindow *window) { return window->has_frame ? window : NULL; }
+static gboolean mtk_rectangle_is_empty (const MtkRectangle *rect) { return !rect->width || !rect->height; }
+typedef struct {
+  MtkRectangle original, requested, current, anchor, parent;
+  unsigned flags;
+  gboolean x11, has_rule;
+  unsigned action;
+  gboolean user_action;
+  unsigned fixed_axes;
+} Setup;
+typedef struct {
+  MtkRectangle rects[3];
+  unsigned steps[3];
+  unsigned len, available;
+  gboolean anchored;
+} SetupLookup;
+typedef void MetaLogicalMonitor;
+static void *setup_lookup (void *context, unsigned source, const MtkRectangle *rect) {
+  SetupLookup *trace = context;
+  if (source != 3) {
+    trace->rects[trace->len] = *rect;
+    trace->steps[trace->len++] = source;
+  }
+  return trace->available & (1u << source) ? (void *)(uintptr_t)(source + 1u) : NULL;
+}
+static void *meta_monitor_manager_get_logical_monitor_from_rect (SetupLookup *lookup, const MtkRectangle *rect) {
+  return setup_lookup (lookup, lookup->anchored ? lookup->len : 2, rect);
+}
+static void *meta_monitor_manager_get_primary_logical_monitor (SetupLookup *lookup) {
+  return setup_lookup (lookup, 4, &(MtkRectangle) { 0 });
+}
+extern void *gr8_prepare_constraint_geometry (Setup *, void *, void * (*)(void *, unsigned, const MtkRectangle *));
+void *prepare_candidate (Setup *case_data, SetupLookup *lookup) {
+  return gr8_prepare_constraint_geometry (case_data, lookup, setup_lookup);
+}
+void *prepare_reference (Setup *case_data, SetupLookup *monitor_manager) {
+  MetaPlacementRule rule = { .anchor_rect = case_data->anchor, .parent_rect = case_data->parent };
+  MetaWindow fixture = {
+    .placement.rule = case_data->has_rule ? &rule : NULL,
+    .client_type = case_data->x11 ? META_WINDOW_CLIENT_TYPE_X11 : 0,
+    .target_monitor = monitor_manager->available & 8u ? (void *)(uintptr_t)4 : NULL,
+  };
+  MetaWindow *window = &fixture;
+  MetaLogicalMonitor *logical_monitor = NULL;
+  MetaPlacementRule *placement_rule;
+  const MtkRectangle *orig = &case_data->original, *new = &case_data->requested;
+  unsigned flags = case_data->flags, resize_gravity = 0;
+  struct {
+    MtkRectangle orig, current, temporary;
+    int rel_x, rel_y;
+    unsigned flags, action_type, resize_gravity, fixed_directions;
+    gboolean is_user_action;
+  } state, *info = &state;
+"#,
+    );
+    source.push_str(setup);
+    source.push_str(
+        r#"
+  case_data->current = state.current;
+  case_data->action = state.action_type;
+  case_data->user_action = state.is_user_action;
+  case_data->fixed_axes = state.fixed_directions;
+  return logical_monitor;
+}
+"#,
+    );
+    source.push_str(definition(constraints, "window_needs_placement"));
+    source.push_str(definition(constraints, "update_onscreen_requirements"));
+    source.push_str(
+        r#"
+gboolean needs_placement_reference (unsigned state, MetaPlaceFlag flags, const MtkRectangle *rect) {
+  MetaWindow window = {
+    .placed = (state & 1u) != 0,
+    .config = (state & 2u) ? (MtkRectangle *)rect : NULL,
+    .fullscreen = (state & 4u) != 0,
+    .minimized = (state & 8u) != 0,
+  };
+  ConstraintInfo info = { .current = *rect };
+  return window_needs_placement (&window, flags, &info);
+}
+unsigned requirements_reference (unsigned type, gboolean fullscreen, MtkRectangle rect,
+                                  GList *screen, GList *monitor, MtkRectangle *titlebar) {
+  MetaWindow window = {
+    .type = type, .fullscreen = fullscreen, .client_type = META_WINDOW_CLIENT_TYPE_X11,
+    .decorated = titlebar != NULL, .has_frame = titlebar != NULL,
+    .frame = titlebar ? *titlebar : (MtkRectangle) { 0 },
+  };
+  ConstraintInfo info = {
+    .current = rect, .usable_screen_region = screen, .usable_monitor_region = monitor,
+  };
+  update_onscreen_requirements (&window, &info);
+  if (type == META_WINDOW_DESKTOP || type == META_WINDOW_DOCK || fullscreen)
+    return 0;
+  return 1 | (window.require_fully_onscreen << 1) | (window.require_on_single_monitor << 2)
+    | ((titlebar != NULL) << 3) | (window.require_titlebar_visible << 4);
+}
+"#,
+    );
 }
 
 fn append_anchored_reference(source: &mut String, constraints: &str) {
@@ -1189,6 +1322,185 @@ fn check_popup_states(lib: &Library, sample: &mut Sample) {
     println!("seed={SEED:#x}: 8192 anchored popup state phases match Mutter 51.1");
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+struct ContextSetup {
+    original: Rect,
+    requested: Rect,
+    current: Rect,
+    anchor: Rect,
+    parent: Rect,
+    flags: c_uint,
+    x11: c_int,
+    has_rule: c_int,
+    action: c_uint,
+    user_action: c_int,
+    fixed_axes: c_uint,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+struct SetupLookup {
+    rects: [Rect; 3],
+    steps: [c_uint; 3],
+    len: c_uint,
+    available: c_uint,
+    anchored: c_int,
+}
+
+type Prepare = unsafe extern "C" fn(*mut ContextSetup, *mut SetupLookup) -> *mut c_void;
+type Requirements = unsafe extern "C" fn(
+    c_uint,
+    c_int,
+    Rect,
+    *const RegionNode,
+    *const RegionNode,
+    *const Rect,
+) -> c_uint;
+type NeedsPlacement = unsafe extern "C" fn(c_uint, c_uint, *const Rect) -> c_int;
+type Place = unsafe extern "C" fn(
+    c_uint,
+    c_uint,
+    *const c_void,
+    *mut PlacePosition,
+    *mut c_void,
+    unsafe extern "C" fn(*mut c_void, c_uint, *mut PlacePosition) -> c_int,
+);
+
+#[repr(C)]
+struct PlacePosition {
+    rect: Rect,
+    parent: Rect,
+    rel_x: c_int,
+    rel_y: c_int,
+}
+
+unsafe extern "C" fn remember_placement(
+    context: *mut c_void,
+    effect: c_uint,
+    _: *mut PlacePosition,
+) -> c_int {
+    if effect == 0 {
+        // SAFETY: The caller lends a bool for the duration of this call.
+        unsafe { context.cast::<bool>().write(true) };
+    }
+    0
+}
+
+fn check_constraint_context(lib: &Library, sample: &mut Sample) {
+    let before = symbol!(lib, c"prepare_reference", Prepare);
+    let after = symbol!(lib, c"prepare_candidate", Prepare);
+    let require_before = symbol!(lib, c"requirements_reference", Requirements);
+    let require_after = symbol!(lib, c"gr8_onscreen_requirements", Requirements);
+    let needs = symbol!(lib, c"needs_placement_reference", NeedsPlacement);
+    let place = symbol!(lib, c"gr8_place_window_for_constraints", Place);
+    for index in 0..8192 {
+        let original = sample.rect();
+        let requested = match index % 4 {
+            0 => Rect::new(original.x, original.y, original.width, index % 600 - 3),
+            1 => Rect::new(original.x, original.y, index % 600 - 3, original.height),
+            2 => original,
+            _ => sample.rect(),
+        };
+        let mut reference = ContextSetup {
+            original,
+            requested,
+            anchor: sample.rect(),
+            parent: sample.rect(),
+            flags: [1 << 2, 1 << 3, (1 << 2) | (1 << 3), 1 << 4][index as usize / 4 % 4]
+                | if index & 16 != 0 { 1 << 1 } else { 0 }
+                | if index & 32 != 0 { 1 << 14 } else { 0 },
+            x11: c_int::from(index & 64 != 0),
+            has_rule: c_int::from(index & 128 != 0),
+            ..ContextSetup::default()
+        };
+        let mut rust = reference;
+        let mut reference_lookup = SetupLookup {
+            anchored: reference.has_rule,
+            available: (index as c_uint / 256) % 32,
+            ..SetupLookup::default()
+        };
+        let mut rust_lookup = reference_lookup;
+        // SAFETY: Both synchronous models receive initialized state and
+        // their monitor fixtures hold the returned identities.
+        let (expected, actual) = unsafe {
+            (
+                before(&mut reference, &mut reference_lookup),
+                after(&mut rust, &mut rust_lookup),
+            )
+        };
+        assert_eq!(
+            (actual, rust, rust_lookup),
+            (expected, reference, reference_lookup),
+            "constraint setup seed={SEED:#x} case={index}"
+        );
+
+        let screen = [sample.rect(), original];
+        let monitor = [sample.rect()];
+        let screen = region_nodes(if index & 1 == 0 {
+            &screen
+        } else {
+            &screen[..1]
+        });
+        let monitor = region_nodes(if index & 2 == 0 {
+            &monitor
+        } else {
+            &monitor[..0]
+        });
+        let title_rect = Rect::new(original.x, original.y, original.width, 32);
+        let titlebar = if index & 4 == 0 {
+            &title_rect
+        } else {
+            std::ptr::null()
+        };
+        let kind = (index as c_uint / 8) % 5;
+        let fullscreen = c_int::from(index & 64 != 0);
+        let screen = screen.first().map_or(std::ptr::null(), std::ptr::from_ref);
+        let monitor = monitor.first().map_or(std::ptr::null(), std::ptr::from_ref);
+        // SAFETY: The test owns the linked lists and the possible titlebar.
+        let (expected, actual) = unsafe {
+            (
+                require_before(kind, fullscreen, requested, screen, monitor, titlebar),
+                require_after(kind, fullscreen, requested, screen, monitor, titlebar),
+            )
+        };
+        assert_eq!(
+            actual, expected,
+            "onscreen requirements seed={SEED:#x} case={index}"
+        );
+
+        let state = index as c_uint % 16;
+        let flags = (index as c_uint / 16) % 8;
+        let mut called = false;
+        let mut position = PlacePosition {
+            rect: requested,
+            parent: original,
+            rel_x: 0,
+            rel_y: 0,
+        };
+        // SAFETY: Place uses a live position and a bool for its synchronous
+        // callback. The null rule selects ordinary placement.
+        let expected = unsafe {
+            place(
+                state,
+                flags,
+                std::ptr::null(),
+                &mut position,
+                std::ptr::from_mut(&mut called).cast(),
+                remember_placement,
+            );
+            needs(state, flags, &requested) != 0
+        };
+        assert_eq!(
+            called, expected,
+            "placement eligibility seed={SEED:#x} case={index}"
+        );
+    }
+    println!(
+        "seed={SEED:#x}: 8192 each constraint setup, requirement and placement applicability phases match Mutter 51.1"
+    );
+}
+
 fn main() {
     let library = Library::open(&build_adapter());
     let mut sample = Sample::new();
@@ -1201,4 +1513,5 @@ fn main() {
     check_anchor_constraints(&library, &mut sample);
     check_popup_states(&library, &mut sample);
     check_visibility(&library, &mut sample);
+    check_constraint_context(&library, &mut sample);
 }

@@ -5,12 +5,295 @@
 //
 // Port of constraint solving and scalar geometry in Mutter 51.1.
 
+use crate::constraint_geometry::AnchorRule;
 use crate::geometry::Rectangle;
+use crate::window_geometry::{MOVE_ACTION, RESIZE_ACTION, USER_ACTION};
 use crate::window_mode::is_tiled_side_by_side;
 use core::{
     ffi::{c_char, c_int, c_uint, c_void},
     slice,
 };
+
+const RECT_INVALID: c_uint = 1 << 14;
+const CALCULATE_PLACEMENT: c_uint = 1 << 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum Action {
+    Move,
+    Resize,
+    MoveAndResize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum ConstraintMonitor {
+    Anchor,
+    Parent,
+    Proposed,
+    Target,
+    Primary,
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct ConstraintSetup {
+    original: Rectangle,
+    requested: Rectangle,
+    current: Rectangle,
+    anchor: Rectangle,
+    parent: Rectangle,
+    flags: c_uint,
+    x11: c_int,
+    has_rule: c_int,
+    action: c_uint,
+    user_action: c_int,
+    fixed_axes: c_uint,
+}
+
+impl ConstraintSetup {
+    fn prepare(&mut self) {
+        let moving = self.flags & MOVE_ACTION != 0;
+        let resizing = self.flags & RESIZE_ACTION != 0;
+        self.action = match (moving, resizing) {
+            (true, true) => Action::MoveAndResize,
+            (false, true) => Action::Resize,
+            (_, false) => Action::Move,
+        } as c_uint;
+        self.current = self.requested;
+        if self.x11 != 0 {
+            self.current.width = self.requested.width.max(1);
+            self.current.height = self.requested.height.max(1);
+        }
+
+        self.user_action = (self.flags & USER_ACTION) as c_int;
+        // Compare the unmodified request, even when the X11 extent was clamped.
+        let fixed_x =
+            self.original.x == self.requested.x && self.original.right() == self.requested.right();
+        let fixed_y = self.original.y == self.requested.y
+            && self.original.bottom() == self.requested.bottom();
+        self.fixed_axes = match (self.user_action != 0, fixed_x, fixed_y) {
+            (true, true, false) => 1,
+            (true, false, true) => 2,
+            _ => 0,
+        };
+    }
+
+    fn monitor<T>(
+        &self,
+        mut lookup: impl FnMut(ConstraintMonitor, Rectangle) -> Option<T>,
+    ) -> Option<T> {
+        use ConstraintMonitor::*;
+
+        let selected = if self.has_rule != 0 {
+            let anchor = Rectangle {
+                x: self.anchor.x.saturating_add(self.parent.x),
+                y: self.anchor.y.saturating_add(self.parent.y),
+                ..self.anchor
+            };
+            lookup(Anchor, anchor).or_else(|| lookup(Parent, self.parent))
+        } else {
+            let selected = if self.flags & RECT_INVALID == 0 {
+                lookup(Proposed, self.current)
+            } else {
+                None
+            };
+            selected.or_else(|| lookup(Target, Rectangle::default()))
+        };
+        selected.or_else(|| lookup(Primary, Rectangle::default()))
+    }
+}
+
+/// # Safety
+/// The caller supplies initialized, writable setup storage and a synchronous
+/// monitor lookup. The callback may use its context and the supplied rectangle
+/// during the call. It must not depend on the setup output until Rust returns.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_prepare_constraint_geometry(
+    setup: *mut ConstraintSetup,
+    context: *mut c_void,
+    lookup: unsafe extern "C" fn(*mut c_void, c_uint, *const Rectangle) -> *mut c_void,
+) -> *mut c_void {
+    // SAFETY: The setup is initialized and independent of callback storage.
+    let mut value = unsafe { setup.read() };
+    value.prepare();
+    let selected = value.monitor(|source, rect| {
+        // SAFETY: The caller keeps context live and the lookup borrows rect.
+        let result = unsafe { lookup(context, source as c_uint, &rect) };
+        (!result.is_null()).then_some(result)
+    });
+    // SAFETY: The caller provides writable setup storage.
+    unsafe { setup.write(value) };
+    selected.unwrap_or(core::ptr::null_mut())
+}
+
+/// # Safety
+/// The span is null or points to four initialized monitor rectangles.
+/// The selected rectangle is passed by value and the output is writable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_constraint_monitor_bounds(
+    selected: Rectangle,
+    span: *const [Rectangle; 4],
+    selected_only: c_int,
+    fullscreen: c_int,
+    output: *mut Rectangle,
+) -> c_int {
+    // SAFETY: Copy the optional span before writing the output.
+    let span = unsafe { span.as_ref().copied() };
+    let rect = span
+        .and_then(|rects| rects.into_iter().reduce(Rectangle::union))
+        .unwrap_or(selected);
+    // SAFETY: All inputs have been copied and output is writable.
+    unsafe { output.write(rect) };
+    c_int::from(fullscreen != 0 && (span.is_none() || selected_only != 0))
+}
+
+const PLACED: c_uint = 1 << 0;
+const MAXIMIZED: c_uint = 1 << 1;
+const FULLSCREEN: c_uint = 1 << 2;
+const MINIMIZED: c_uint = 1 << 3;
+const REPARENT_PENDING: c_uint = 1 << 4;
+const MINIMIZE_AFTER_PLACEMENT: c_uint = 1 << 5;
+
+const TILED: c_uint = 1 << 6;
+const MOVE_ONLY: c_uint = 1 << 7;
+const WAYLAND: c_uint = 1 << 8;
+const COMMIT: c_uint = 1 << 9;
+const REQUIRED: c_uint = 1 << 10;
+const USER: c_uint = 1 << 11;
+const CLIENT_MOVE: c_uint = 1 << 12;
+const ONE_MONITOR: c_uint = 1 << 13;
+const RULE: c_uint = 1 << 14;
+const UNCONSTRAINED_DRAG: c_uint = 1 << 15;
+const SAME_TOP_RESIZE: c_uint = 1 << 16;
+
+const INCREMENT_OR_ASPECT: c_uint = 0;
+const SIZE_LIMITS: c_uint = 1;
+const SINGLE_MONITOR: c_uint = 2;
+const FULLY_ONSCREEN: c_uint = 3;
+const TITLEBAR_VISIBLE: c_uint = 4;
+const PARTIALLY_ONSCREEN: c_uint = 5;
+
+fn constraint_applicable(
+    kind: c_uint,
+    state: c_uint,
+    window_type: c_uint,
+    rect: Rectangle,
+) -> bool {
+    let empty = rect.width == 0 || rect.height == 0;
+    match kind {
+        INCREMENT_OR_ASPECT => state & (MAXIMIZED | FULLSCREEN | TILED | MOVE_ONLY) == 0,
+        SIZE_LIMITS => {
+            !empty
+                && state & (MOVE_ONLY | COMMIT) == 0
+                && state & (WAYLAND | FULLSCREEN) != WAYLAND | FULLSCREEN
+        }
+        SINGLE_MONITOR..=PARTIALLY_ONSCREEN => {
+            if empty || matches!(window_type, 1 | 2) || state & RULE != 0 {
+                return false;
+            }
+            match kind {
+                SINGLE_MONITOR => state & (REQUIRED | USER | CLIENT_MOVE | ONE_MONITOR) == REQUIRED,
+                FULLY_ONSCREEN => state & (REQUIRED | USER | FULLSCREEN) == REQUIRED,
+                TITLEBAR_VISIBLE => {
+                    if state & USER != 0 && state & (UNCONSTRAINED_DRAG | SAME_TOP_RESIZE) != 0 {
+                        return false;
+                    }
+                    state & (REQUIRED | FULLSCREEN) == REQUIRED
+                }
+                _ => true,
+            }
+        }
+        _ => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_constraint_applicable(
+    kind: c_uint,
+    state: c_uint,
+    window_type: c_uint,
+    rect: Rectangle,
+) -> c_int {
+    constraint_applicable(kind, state, window_type, rect).into()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+enum PlacementEffect {
+    PlaceOnMonitor,
+    PublishPosition,
+    Minimize,
+}
+
+#[repr(C)]
+struct ConstraintPlacement {
+    rect: Rectangle,
+    parent: Rectangle,
+    rel_x: c_int,
+    rel_y: c_int,
+}
+
+fn place_if_needed(
+    mut state: c_uint,
+    flags: c_uint,
+    anchor: Option<AnchorRule>,
+    position: &mut ConstraintPlacement,
+    mut apply: impl FnMut(PlacementEffect, &mut ConstraintPlacement) -> Option<c_uint>,
+) {
+    let placed_now = state & (PLACED | MAXIMIZED | FULLSCREEN | MINIMIZED) == 0
+        && flags & CALCULATE_PLACEMENT != 0
+        && position.rect.width != 0
+        && position.rect.height != 0;
+    if placed_now {
+        if let Some(anchor) = anchor {
+            (position.rel_x, position.rel_y) = anchor.position();
+            position.rect.x = position.parent.x.saturating_add(position.rel_x);
+            position.rect.y = position.parent.y.saturating_add(position.rel_y);
+        } else if apply(PlacementEffect::PlaceOnMonitor, position).is_none() {
+            return;
+        }
+        let Some(live) = apply(PlacementEffect::PublishPosition, position) else {
+            return;
+        };
+        state = live;
+    }
+
+    if (placed_now || state & PLACED != 0)
+        && state & (REPARENT_PENDING | MINIMIZE_AFTER_PLACEMENT) == MINIMIZE_AFTER_PLACEMENT
+    {
+        apply(PlacementEffect::Minimize, position);
+    }
+}
+
+/// # Safety
+/// The caller supplies live mutable position storage, an optional readable
+/// rule prefix and a synchronous callback. The callback may use its context
+/// and the passed position during the call. Rust retains no GObject borrow.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_place_window_for_constraints(
+    state: c_uint,
+    flags: c_uint,
+    anchor: *const AnchorRule,
+    position: *mut ConstraintPlacement,
+    context: *mut c_void,
+    apply: unsafe extern "C" fn(*mut c_void, c_uint, *mut ConstraintPlacement) -> c_int,
+) {
+    // SAFETY: The optional rule is copied before invoking any callback.
+    let anchor = unsafe { anchor.as_ref().copied() };
+    // SAFETY: The position storage belongs to this synchronous invocation.
+    place_if_needed(
+        state,
+        flags,
+        anchor,
+        unsafe { &mut *position },
+        |effect, position| {
+            // SAFETY: The callback can use the live context and borrow position.
+            let state = unsafe { apply(context, effect as c_uint, position) };
+            c_uint::try_from(state).ok()
+        },
+    );
+}
 
 type ConstraintFn = unsafe extern "C" fn(*mut c_void, *mut c_void, c_uint, c_int) -> c_int;
 type ValidateConstraint = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
@@ -452,6 +735,129 @@ unsafe extern "C" fn gr8_constraint_visibility_margin(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_uses_live_reparent_state_before_minimizing() {
+        for (initial, live, monitor, expected) in [
+            (0, MINIMIZE_AFTER_PLACEMENT, true, [true, true, true]),
+            (
+                MINIMIZE_AFTER_PLACEMENT,
+                REPARENT_PENDING | MINIMIZE_AFTER_PLACEMENT,
+                true,
+                [true, true, false],
+            ),
+            (MINIMIZE_AFTER_PLACEMENT, 0, false, [true, false, false]),
+            (
+                PLACED | MINIMIZE_AFTER_PLACEMENT,
+                0,
+                false,
+                [false, false, true],
+            ),
+        ] {
+            let mut observed = [false; 3];
+            let mut position = ConstraintPlacement {
+                rect: Rectangle {
+                    x: 10,
+                    y: 40,
+                    width: 100,
+                    height: 80,
+                },
+                parent: Rectangle::default(),
+                rel_x: 0,
+                rel_y: 0,
+            };
+            place_if_needed(
+                initial,
+                CALCULATE_PLACEMENT,
+                None,
+                &mut position,
+                |effect, position| {
+                    observed[effect as usize] = true;
+                    match effect {
+                        PlacementEffect::PlaceOnMonitor => {
+                            position.rect.x = 53;
+                            monitor.then_some(0)
+                        }
+                        PlacementEffect::PublishPosition => {
+                            assert_eq!(position.rect.x, 53);
+                            Some(live)
+                        }
+                        PlacementEffect::Minimize => Some(0),
+                    }
+                },
+            );
+            assert_eq!(observed, expected);
+        }
+    }
+
+    #[test]
+    fn visibility_and_resize_exclusions_preserve_distinct_protocol_roles() {
+        let frame = Rectangle {
+            width: 300,
+            height: 180,
+            ..Rectangle::default()
+        };
+        assert!(constraint_applicable(SIZE_LIMITS, FULLSCREEN, 0, frame));
+        assert!(!constraint_applicable(
+            SIZE_LIMITS,
+            FULLSCREEN | WAYLAND,
+            0,
+            frame
+        ));
+        assert!(!constraint_applicable(
+            SIZE_LIMITS,
+            COMMIT | WAYLAND,
+            0,
+            frame
+        ));
+        assert!(!constraint_applicable(INCREMENT_OR_ASPECT, TILED, 0, frame));
+        assert!(constraint_applicable(
+            TITLEBAR_VISIBLE,
+            REQUIRED | USER,
+            0,
+            frame
+        ));
+        for exception in [UNCONSTRAINED_DRAG, SAME_TOP_RESIZE] {
+            assert!(constraint_applicable(
+                TITLEBAR_VISIBLE,
+                REQUIRED | exception,
+                0,
+                frame
+            ));
+            assert!(!constraint_applicable(
+                TITLEBAR_VISIBLE,
+                REQUIRED | USER | exception,
+                0,
+                frame
+            ));
+        }
+        assert!(constraint_applicable(FULLY_ONSCREEN, REQUIRED, 0, frame));
+        assert!(!constraint_applicable(
+            FULLY_ONSCREEN,
+            REQUIRED | USER,
+            0,
+            frame
+        ));
+        assert!(constraint_applicable(
+            PARTIALLY_ONSCREEN,
+            USER | FULLSCREEN,
+            0,
+            frame
+        ));
+        assert!(!constraint_applicable(PARTIALLY_ONSCREEN, 0, 2, frame));
+        assert!(!constraint_applicable(
+            SINGLE_MONITOR,
+            REQUIRED | CLIENT_MOVE,
+            0,
+            frame
+        ));
+        assert!(!constraint_applicable(
+            SINGLE_MONITOR,
+            REQUIRED | ONE_MONITOR,
+            0,
+            frame
+        ));
+    }
 
     #[test]
     fn limits_keep_the_maximized_axis_and_clamp_the_other() {

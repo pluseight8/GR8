@@ -145,6 +145,9 @@ The constraint geometry probe also builds the exact original
 five anchored popup states, checking the result, temporary rectangle,
 parent origin and pending coordinates. The existing anchor geometry
 probe still covers the empty-intersection fallback independently.
+The same probe compares constraint inputs, monitor fallback trace,
+onscreen requirements and placement eligibility against the original
+code for another 8,192 cases each.
 
 Build the fork with Meson first. The Rust probe extracts the original
 constraint functions from the pinned Git object and links the current Rust

@@ -126,7 +126,7 @@ fn anchored_coordinate(
 
 #[derive(Clone, Copy)]
 #[repr(C)]
-struct AnchorRule {
+pub(super) struct AnchorRule {
     anchor_rect: Rectangle,
     gravity: c_uint,
     anchor: c_uint,
@@ -138,7 +138,7 @@ struct AnchorRule {
 }
 
 impl AnchorRule {
-    fn position(self) -> (c_int, c_int) {
+    pub(super) fn position(self) -> (c_int, c_int) {
         (
             anchored_coordinate(
                 self.anchor_rect.x,
@@ -544,6 +544,49 @@ unsafe fn region_rectangles(mut node: *const RegionNode) -> impl Iterator<Item =
             Some(entry.rectangle.read())
         }
     })
+}
+
+const DESKTOP: c_uint = 1;
+const DOCK: c_uint = 2;
+const UPDATE_REQUIREMENTS: c_uint = 1;
+const REQUIRE_FULLY_ONSCREEN: c_uint = 1 << 1;
+const REQUIRE_SINGLE_MONITOR: c_uint = 1 << 2;
+const HAS_TITLEBAR: c_uint = 1 << 3;
+const REQUIRE_TITLEBAR_VISIBLE: c_uint = 1 << 4;
+
+/// # Safety
+/// Both regions are stable GLists of rectangles. The optional titlebar is
+/// readable. The calculation does not call back into the compositor.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_onscreen_requirements(
+    window_type: c_uint,
+    fullscreen: c_int,
+    current: Rectangle,
+    screen: *const RegionNode,
+    monitor: *const RegionNode,
+    titlebar: *const Rectangle,
+) -> c_uint {
+    if matches!(window_type, DESKTOP | DOCK) || fullscreen != 0 {
+        return 0;
+    }
+    // SAFETY: All region nodes and the optional titlebar are readable
+    // throughout the calculation.
+    let (screen_contains, monitor_contains, titlebar) = unsafe {
+        (
+            region_rectangles(screen).any(|span| span.contains(current)),
+            region_rectangles(monitor).any(|span| span.contains(current)),
+            titlebar.as_ref().copied(),
+        )
+    };
+    let mut requirements = UPDATE_REQUIREMENTS
+        | (c_uint::from(screen_contains) * REQUIRE_FULLY_ONSCREEN)
+        | (c_uint::from(monitor_contains) * REQUIRE_SINGLE_MONITOR);
+    if let Some(titlebar) = titlebar {
+        // SAFETY: The screen region remains readable for the second pass.
+        let visible = unsafe { region_rectangles(screen).any(|span| span.overlaps(titlebar)) };
+        requirements |= HAS_TITLEBAR | (c_uint::from(visible) * REQUIRE_TITLEBAR_VISIBLE);
+    }
+    requirements
 }
 
 #[repr(C)]

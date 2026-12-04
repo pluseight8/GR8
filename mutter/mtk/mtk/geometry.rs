@@ -43,4 +43,17 @@ impl Rectangle {
             && inner.right() <= self.right()
             && inner.bottom() <= self.bottom()
     }
+
+    pub(crate) fn union(self, other: Self) -> Self {
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        let extent =
+            |value: i64| value.clamp(i64::from(c_int::MIN), i64::from(c_int::MAX)) as c_int;
+        Self {
+            x,
+            y,
+            width: extent(self.right().max(other.right()) - i64::from(x)),
+            height: extent(self.bottom().max(other.bottom()) - i64::from(y)),
+        }
+    }
 }

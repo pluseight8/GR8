@@ -376,6 +376,82 @@ meta_window_constrain (MetaWindow          *window,
   return TRUE;
 }
 
+typedef struct
+{
+  MtkRectangle original, requested, current, anchor, parent;
+  MetaMoveResizeFlags flags;
+  gboolean x11;
+  gboolean has_rule;
+  ActionType action;
+  gboolean user_action;
+  FixedDirections fixed_axes;
+} Gr8ConstraintSetup;
+
+typedef struct
+{
+  MetaWindow *window;
+  MetaMonitorManager *manager;
+} Gr8ConstraintMonitors;
+
+enum
+{
+  GR8_CONSTRAINT_ANCHOR,
+  GR8_CONSTRAINT_PARENT,
+  GR8_CONSTRAINT_PROPOSED,
+  GR8_CONSTRAINT_TARGET,
+  GR8_CONSTRAINT_PRIMARY,
+};
+
+G_STATIC_ASSERT (sizeof (Gr8ConstraintSetup) == 26 * sizeof (int));
+G_STATIC_ASSERT (ACTION_MOVE == 0 && ACTION_RESIZE == 1 && ACTION_MOVE_AND_RESIZE == 2);
+G_STATIC_ASSERT (META_MOVE_RESIZE_USER_ACTION == 1 << 1);
+G_STATIC_ASSERT (META_MOVE_RESIZE_MOVE_ACTION == 1 << 2);
+G_STATIC_ASSERT (META_MOVE_RESIZE_RESIZE_ACTION == 1 << 3);
+G_STATIC_ASSERT (META_MOVE_RESIZE_RECT_INVALID == 1 << 14);
+G_STATIC_ASSERT (FIXED_DIRECTION_X == 1 && FIXED_DIRECTION_Y == 2);
+
+__attribute__ ((visibility ("hidden")))
+gpointer gr8_prepare_constraint_geometry (Gr8ConstraintSetup *setup,
+                                          gpointer            context,
+                                          gpointer          (*lookup) (gpointer, guint, const MtkRectangle *));
+
+static gpointer
+gr8_lookup_constraint_monitor (gpointer            context,
+                               guint               source,
+                               const MtkRectangle *rect)
+{
+  Gr8ConstraintMonitors *monitors = context;
+  MtkRectangle lookup_rect;
+
+  switch (source)
+    {
+    case GR8_CONSTRAINT_TARGET:
+      meta_topic (META_DEBUG_GEOMETRY,
+                  "Constraining using window target monitor");
+      return monitors->window->target_monitor;
+    case GR8_CONSTRAINT_PRIMARY:
+      g_warning ("No sensible logical monitor could be used for constraining");
+      return meta_monitor_manager_get_primary_logical_monitor (monitors->manager);
+    case GR8_CONSTRAINT_PROPOSED:
+      meta_topic (META_DEBUG_GEOMETRY,
+                  "Constraining using monitor from new rectangle");
+      G_GNUC_FALLTHROUGH;
+    case GR8_CONSTRAINT_ANCHOR:
+    case GR8_CONSTRAINT_PARENT:
+      lookup_rect = *rect;
+      return meta_monitor_manager_get_logical_monitor_from_rect (monitors->manager, &lookup_rect);
+    default:
+      g_assert_not_reached ();
+    }
+}
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constraint_monitor_bounds (MtkRectangle        selected,
+                                         const MtkRectangle *span,
+                                         gboolean            selected_only,
+                                         gboolean            fullscreen,
+                                         MtkRectangle       *output);
+
 static gboolean
 setup_constraint_info (MetaBackend         *backend,
                        ConstraintInfo      *info,
@@ -385,119 +461,45 @@ setup_constraint_info (MetaBackend         *backend,
                        const MtkRectangle  *orig,
                        MtkRectangle        *new)
 {
-  MetaMonitorManager *monitor_manager =
-    meta_backend_get_monitor_manager (backend);
-  MetaLogicalMonitor *logical_monitor = NULL;
+  MetaLogicalMonitor *logical_monitor;
   MetaWorkspace *cur_workspace;
-  MetaPlacementRule *placement_rule;
-
-  info->backend = backend;
-  info->orig    = *orig;
-  info->current = *new;
-  info->temporary = *orig;
-  info->rel_x = 0;
-  info->rel_y = 0;
-  info->flags = flags;
-
+  MtkRectangle span[4];
+  const MtkRectangle *span_rects = NULL;
+  gboolean fullscreen;
+  gboolean selected_only = FALSE;
+  MetaPlacementRule *placement_rule = meta_window_get_placement_rule (window);
+  Gr8ConstraintMonitors monitors = {
+    .window = window,
+    .manager = meta_backend_get_monitor_manager (backend),
+  };
+  Gr8ConstraintSetup setup = {
+    .original = *orig,
+    .requested = *new,
+    .flags = flags,
 #ifdef HAVE_XWAYLAND
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
-    {
-      if (info->current.width < 1)
-        info->current.width = 1;
-      if (info->current.height < 1)
-        info->current.height = 1;
-    }
+    .x11 = window->client_type == META_WINDOW_CLIENT_TYPE_X11,
 #endif
+    .has_rule = placement_rule != NULL,
+  };
 
-  if (flags & META_MOVE_RESIZE_MOVE_ACTION && flags & META_MOVE_RESIZE_RESIZE_ACTION)
-    info->action_type = ACTION_MOVE_AND_RESIZE;
-  else if (flags & META_MOVE_RESIZE_RESIZE_ACTION)
-    info->action_type = ACTION_RESIZE;
-  else if (flags & META_MOVE_RESIZE_MOVE_ACTION)
-    info->action_type = ACTION_MOVE;
-  else if (flags & META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE)
-    info->action_type = ACTION_MOVE;
-  else
-    g_assert_not_reached ();
-
-  info->is_user_action = (flags & META_MOVE_RESIZE_USER_ACTION);
-
-  info->resize_gravity = resize_gravity;
-
-  /* FIXME: fixed_directions might be more sane if we (a) made it
-   * depend on the grab_op type instead of current amount of movement
-   * (thus implying that it only has effect when user_action is true,
-   * and (b) ignored it for aspect ratio windows -- at least in those
-   * cases where both directions do actually change size.
-   */
-  info->fixed_directions = FIXED_DIRECTION_NONE;
-  /* If x directions don't change but either y direction does */
-  if ( orig->x == new->x && orig->x + orig->width  == new->x + new->width   &&
-      (orig->y != new->y || orig->y + orig->height != new->y + new->height))
-    {
-      info->fixed_directions = FIXED_DIRECTION_X;
-    }
-  /* If y directions don't change but either x direction does */
-  if ( orig->y == new->y && orig->y + orig->height == new->y + new->height  &&
-      (orig->x != new->x || orig->x + orig->width  != new->x + new->width ))
-    {
-      info->fixed_directions = FIXED_DIRECTION_Y;
-    }
-  /* The point of fixed directions is just that "move to nearest valid
-   * position" is sometimes a poorer choice than "move to nearest
-   * valid position but only change this coordinate" for windows the
-   * user is explicitly moving.  This isn't ever true for things that
-   * aren't explicit user interaction, though, so just clear it out.
-   */
-  if (!info->is_user_action)
-    info->fixed_directions = FIXED_DIRECTION_NONE;
-
-  placement_rule = meta_window_get_placement_rule (window);
   if (placement_rule)
     {
-      MtkRectangle rect;
-      MtkRectangle parent_rect;
-
-      rect = placement_rule->anchor_rect;
-
-      parent_rect = placement_rule->parent_rect;
-      rect.x += parent_rect.x;
-      rect.y += parent_rect.y;
-      logical_monitor =
-        meta_monitor_manager_get_logical_monitor_from_rect (monitor_manager,
-                                                            &rect);
-      if (!logical_monitor)
-        {
-          logical_monitor =
-            meta_monitor_manager_get_logical_monitor_from_rect (monitor_manager,
-                                                                &parent_rect);
-        }
-    }
-  else
-    {
-      if (!(flags & META_MOVE_RESIZE_RECT_INVALID))
-        {
-          meta_topic (META_DEBUG_GEOMETRY,
-                      "Constraining using monitor from new rectangle");
-          logical_monitor =
-            meta_monitor_manager_get_logical_monitor_from_rect (monitor_manager,
-                                                                &info->current);
-        }
-
-      if (!logical_monitor)
-        {
-          meta_topic (META_DEBUG_GEOMETRY,
-                      "Constraining using window target monitor");
-          logical_monitor = window->target_monitor;
-        }
+      setup.anchor = placement_rule->anchor_rect;
+      setup.parent = placement_rule->parent_rect;
     }
 
-  if (!logical_monitor)
-    {
-      g_warning ("No sensible logical monitor could be used for constraining");
-      logical_monitor =
-        meta_monitor_manager_get_primary_logical_monitor (monitor_manager);
-    }
+  logical_monitor = gr8_prepare_constraint_geometry (&setup, &monitors,
+                                                     gr8_lookup_constraint_monitor);
+  info->backend = backend;
+  info->orig = *orig;
+  info->current = setup.current;
+  info->temporary = *orig;
+  info->rel_x = info->rel_y = 0;
+  info->flags = flags;
+  info->resize_gravity = resize_gravity;
+  info->action_type = setup.action;
+  info->is_user_action = setup.user_action;
+  info->fixed_directions = setup.fixed_axes;
 
   if (!logical_monitor)
     return FALSE;
@@ -506,31 +508,24 @@ setup_constraint_info (MetaBackend         *backend,
                                                  logical_monitor,
                                                  &info->work_area_monitor);
 
-  if (meta_window_is_fullscreen (window) &&
-      meta_window_has_fullscreen_monitors (window))
+  fullscreen = meta_window_is_fullscreen (window);
+  if (fullscreen && meta_window_has_fullscreen_monitors (window))
     {
-      info->entire_monitor = window->fullscreen_monitors.top->rect;
-      mtk_rectangle_union (&info->entire_monitor,
-                           &window->fullscreen_monitors.bottom->rect,
-                           &info->entire_monitor);
-      mtk_rectangle_union (&info->entire_monitor,
-                           &window->fullscreen_monitors.left->rect,
-                           &info->entire_monitor);
-      mtk_rectangle_union (&info->entire_monitor,
-                           &window->fullscreen_monitors.right->rect,
-                           &info->entire_monitor);
-      if (window->fullscreen_monitors.top == logical_monitor &&
-          window->fullscreen_monitors.bottom == logical_monitor &&
-          window->fullscreen_monitors.left == logical_monitor &&
-          window->fullscreen_monitors.right == logical_monitor)
-        meta_window_adjust_fullscreen_monitor_rect (window, &info->entire_monitor);
+      span[0] = window->fullscreen_monitors.top->rect;
+      span[1] = window->fullscreen_monitors.bottom->rect;
+      span[2] = window->fullscreen_monitors.left->rect;
+      span[3] = window->fullscreen_monitors.right->rect;
+      span_rects = span;
+      selected_only =
+        window->fullscreen_monitors.top == logical_monitor &&
+        window->fullscreen_monitors.bottom == logical_monitor &&
+        window->fullscreen_monitors.left == logical_monitor &&
+        window->fullscreen_monitors.right == logical_monitor;
     }
-  else
-    {
-      info->entire_monitor = logical_monitor->rect;
-      if (meta_window_is_fullscreen (window))
-        meta_window_adjust_fullscreen_monitor_rect (window, &info->entire_monitor);
-    }
+
+  if (gr8_constraint_monitor_bounds (logical_monitor->rect, span_rects, selected_only,
+                                     fullscreen, &info->entire_monitor))
+    meta_window_adjust_fullscreen_monitor_rect (window, &info->entire_monitor);
 
   cur_workspace = window->display->workspace_manager->active_workspace;
   if (!cur_workspace)
@@ -588,30 +583,105 @@ get_start_rect_for_resize (MetaWindow     *window,
     return &info->orig;
 }
 
-static gboolean
-window_needs_placement (MetaWindow     *window,
-                        MetaPlaceFlag   place_flags,
-                        ConstraintInfo *info)
+typedef struct
 {
-  if (window->placed)
-    return FALSE;
+  MtkRectangle rect, parent;
+  int rel_x, rel_y;
+} Gr8ConstraintPlacement;
 
-  if (!(place_flags & META_PLACE_FLAG_CALCULATE))
-    return FALSE;
+typedef struct
+{
+  MetaWindow *window;
+  ConstraintInfo *info;
+  MetaPlaceFlag flags;
+} Gr8ConstraintPlacementContext;
 
-  if (meta_window_config_is_any_maximized (window->config))
-    return FALSE;
+enum
+{
+  GR8_PLACEMENT_PLACED = 1 << 0,
+  GR8_PLACEMENT_MAXIMIZED = 1 << 1,
+  GR8_PLACEMENT_FULLSCREEN = 1 << 2,
+  GR8_PLACEMENT_MINIMIZED = 1 << 3,
+  GR8_PLACEMENT_REPARENT_PENDING = 1 << 4,
+  GR8_PLACEMENT_MINIMIZE_AFTER = 1 << 5,
+};
 
-  if (meta_window_is_fullscreen (window))
-    return FALSE;
+enum
+{
+  GR8_PLACEMENT_PLACE_ON_MONITOR,
+  GR8_PLACEMENT_PUBLISH_POSITION,
+  GR8_PLACEMENT_MINIMIZE,
+};
 
-  if (window->minimized)
-    return FALSE;
+G_STATIC_ASSERT (META_PLACE_FLAG_CALCULATE == 1 << 2);
 
-  if (mtk_rectangle_is_empty (&info->current))
-    return FALSE;
+__attribute__ ((visibility ("hidden")))
+void gr8_place_window_for_constraints (guint                   state,
+                                       MetaPlaceFlag           flags,
+                                       const MetaPlacementRule *rule,
+                                       Gr8ConstraintPlacement  *position,
+                                       gpointer                 context,
+                                       int                    (*apply) (gpointer, guint, Gr8ConstraintPlacement *));
 
-  return TRUE;
+static guint
+gr8_constraint_placement_state (MetaWindow *window)
+{
+  return (window->placed ? GR8_PLACEMENT_PLACED : 0) |
+         (meta_window_config_is_any_maximized (window->config) ? GR8_PLACEMENT_MAXIMIZED : 0) |
+         (meta_window_is_fullscreen (window) ? GR8_PLACEMENT_FULLSCREEN : 0) |
+         (window->minimized ? GR8_PLACEMENT_MINIMIZED : 0) |
+         (window->reparents_pending ? GR8_PLACEMENT_REPARENT_PENDING : 0) |
+         (window->minimize_after_placement ? GR8_PLACEMENT_MINIMIZE_AFTER : 0);
+}
+
+static int
+gr8_apply_constraint_placement (gpointer                context,
+                                guint                   effect,
+                                Gr8ConstraintPlacement *position)
+{
+  Gr8ConstraintPlacementContext *placement = context;
+  MetaWindow *window = placement->window;
+  ConstraintInfo *info = placement->info;
+
+  switch (effect)
+    {
+    case GR8_PLACEMENT_PLACE_ON_MONITOR:
+      {
+        MetaMonitorManager *manager = meta_backend_get_monitor_manager (info->backend);
+        MetaLogicalMonitor *monitor;
+
+        meta_window_place (window, placement->flags, info->orig.x, info->orig.y,
+                           position->rect.width, position->rect.height,
+                           &position->rect.x, &position->rect.y);
+        if (!constraint_is_current (window, info))
+          return -1;
+
+        monitor = meta_monitor_manager_get_logical_monitor_from_rect (manager, &position->rect);
+        if (!monitor)
+          return -1;
+
+        info->entire_monitor = monitor->rect;
+        meta_window_get_work_area_for_logical_monitor (window, monitor, &info->work_area_monitor);
+        g_list_free_full (info->usable_monitor_region, (GDestroyNotify) mtk_rectangle_free);
+        info->usable_monitor_region =
+          g_list_copy_deep (meta_workspace_get_onmonitor_region (info->workspace, monitor),
+                            copy_region_rectangle, NULL);
+        return 0;
+      }
+    case GR8_PLACEMENT_PUBLISH_POSITION:
+      info->current.x = position->rect.x;
+      info->current.y = position->rect.y;
+      info->rel_x = position->rel_x;
+      info->rel_y = position->rel_y;
+      info->fixed_directions = FIXED_DIRECTION_NONE;
+      return gr8_constraint_placement_state (window);
+    case GR8_PLACEMENT_MINIMIZE:
+      window->minimize_after_placement = FALSE;
+      meta_window_minimize (window);
+      return 0;
+    default:
+      g_assert_not_reached ();
+    }
 }
 
 static void
@@ -619,176 +689,81 @@ place_window_if_needed (MetaWindow     *window,
                         MetaPlaceFlag   place_flags,
                         ConstraintInfo *info)
 {
-  gboolean did_placement;
+  MetaPlacementRule *rule = meta_window_get_placement_rule (window);
+  Gr8ConstraintPlacement position = {
+    .rect = info->current,
+    .rel_x = info->rel_x,
+    .rel_y = info->rel_y,
+  };
+  Gr8ConstraintPlacementContext context = { window, info, place_flags };
 
-  /* Do placement if any, so we go ahead and apply position
-   * constraints in a move-only context. Don't place
-   * maximized/minimized/fullscreen windows until they are
-   * unmaximized, unminimized and unfullscreened.
-   */
-  did_placement = FALSE;
-  if (window_needs_placement (window, place_flags, info))
-    {
-      MetaMonitorManager *monitor_manager =
-        meta_backend_get_monitor_manager (info->backend);
-      MtkRectangle orig_rect;
-      MtkRectangle placed_rect;
-      MetaLogicalMonitor *logical_monitor;
-      int x, y;
+  if (rule)
+    position.parent = rule->parent_rect;
 
-      meta_window_config_get_position (window->config, &x, &y);
-      placed_rect = (MtkRectangle) {
-        .x = x,
-        .y = y,
-        .width = info->current.width,
-        .height = info->current.height
-      };
-
-      orig_rect = info->orig;
-
-      if (window->placement.rule)
-        {
-          meta_window_process_placement (window,
-                                         window->placement.rule,
-                                         &info->rel_x, &info->rel_y);
-          placed_rect.x = window->placement.rule->parent_rect.x + info->rel_x;
-          placed_rect.y = window->placement.rule->parent_rect.y + info->rel_y;
-        }
-      else
-        {
-          meta_window_place (window, place_flags,
-                             orig_rect.x, orig_rect.y,
-                             info->current.width, info->current.height,
-                             &placed_rect.x, &placed_rect.y);
-
-          /* placing the window may have changed the monitor.  Find the
-           * new monitor and update the ConstraintInfo
-           */
-          logical_monitor =
-            meta_monitor_manager_get_logical_monitor_from_rect (monitor_manager,
-                                                                &placed_rect);
-          if (!logical_monitor)
-            return;
-
-          info->entire_monitor = logical_monitor->rect;
-          meta_window_get_work_area_for_logical_monitor (window,
-                                                         logical_monitor,
-                                                         &info->work_area_monitor);
-          g_list_free_full (info->usable_monitor_region, (GDestroyNotify) mtk_rectangle_free);
-          info->usable_monitor_region =
-            g_list_copy_deep (meta_workspace_get_onmonitor_region (info->workspace, logical_monitor),
-                              copy_region_rectangle, NULL);
-        }
-      did_placement = TRUE;
-
-      info->current.x = placed_rect.x;
-      info->current.y = placed_rect.y;
-
-      /* Since we just barely placed the window, there's no reason to
-       * consider any of the directions fixed.
-       */
-      info->fixed_directions = FIXED_DIRECTION_NONE;
-    }
-
-  if (window->reparents_pending == 0 && (window->placed || did_placement))
-    {
-      if (window->minimize_after_placement)
-        {
-          window->minimize_after_placement = FALSE;
-          meta_window_minimize (window);
-        }
-    }
+  gr8_place_window_for_constraints (gr8_constraint_placement_state (window),
+                                    place_flags, rule, &position, &context,
+                                    gr8_apply_constraint_placement);
 }
+
+enum
+{
+  GR8_UPDATE_ONSCREEN_REQUIREMENTS = 1 << 0,
+  GR8_REQUIRE_FULLY_ONSCREEN = 1 << 1,
+  GR8_REQUIRE_SINGLE_MONITOR = 1 << 2,
+  GR8_HAS_TITLEBAR = 1 << 3,
+  GR8_REQUIRE_TITLEBAR_VISIBLE = 1 << 4,
+};
+
+G_STATIC_ASSERT (META_WINDOW_DESKTOP == 1 && META_WINDOW_DOCK == 2);
+
+__attribute__ ((visibility ("hidden")))
+guint gr8_onscreen_requirements (MetaWindowType      window_type,
+                                 gboolean            fullscreen,
+                                 MtkRectangle        current,
+                                 const GList        *screen,
+                                 const GList        *monitor,
+                                 const MtkRectangle *titlebar);
 
 static void
 update_onscreen_requirements (MetaWindow     *window,
                               ConstraintInfo *info)
 {
-  gboolean old;
-
-  /* We only apply the various onscreen requirements to normal windows */
-  if (window->type == META_WINDOW_DESKTOP ||
-      window->type == META_WINDOW_DOCK)
-    return;
-
-  /* We don't want to update the requirements for fullscreen windows;
-   * fullscreen windows are specially handled anyway, and it updating
-   * the requirements when windows enter fullscreen mode mess up the
-   * handling of the window when it leaves that mode (especially when
-   * the application sends a bunch of configurerequest events).  See
-   * #353699.
-   */
-  if (meta_window_is_fullscreen (window))
-    return;
-
-  /* USABILITY NOTE: Naturally, I only want the require_fully_onscreen,
-   * require_on_single_monitor, and require_titlebar_visible flags to
-   * *become false* due to user interactions (which is allowed since
-   * certain constraints are ignored for user interactions regardless of
-   * the setting of these flags).  However, whether to make these flags
-   * *become true* due to just an application interaction is a little
-   * trickier.  It's possible that users may find not doing that strange
-   * since two application interactions that resize in opposite ways don't
-   * necessarily end up cancelling--but it may also be strange for the user
-   * to have an application resize the window so that it's onscreen, the
-   * user forgets about it, and then later the app is able to resize itself
-   * off the screen.  Anyway, for now, I think the latter is the more
-   * problematic case but this may need to be revisited.
-   */
-
-  /* Update whether we want future constraint runs to require the
-   * window to be on fully onscreen.
-   */
-  old = window->require_fully_onscreen;
-  window->require_fully_onscreen =
-    meta_rectangle_contained_in_region (info->usable_screen_region,
-                                        &info->current);
-  if (old != window->require_fully_onscreen)
-    meta_topic (META_DEBUG_GEOMETRY,
-                "require_fully_onscreen for %s toggled to %s",
-                window->desc,
-                window->require_fully_onscreen ? "TRUE" : "FALSE");
-
-  /* Update whether we want future constraint runs to require the
-   * window to be on a single monitor.
-   */
-  old = window->require_on_single_monitor;
-  window->require_on_single_monitor =
-    meta_rectangle_contained_in_region (info->usable_monitor_region,
-                                        &info->current);
-  if (old != window->require_on_single_monitor)
-    meta_topic (META_DEBUG_GEOMETRY,
-                "require_on_single_monitor for %s toggled to %s",
-                window->desc,
-                window->require_on_single_monitor ? "TRUE" : "FALSE");
-
-  /* Update whether we want future constraint runs to require the
-   * titlebar to be visible.
-   */
+  const MtkRectangle *titlebar = NULL;
+  guint requirements;
 #ifdef HAVE_XWAYLAND
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 && window->decorated)
+  MtkRectangle titlebar_rect;
+
+  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
+      window->decorated && meta_window_x11_get_frame (window))
     {
-      MtkRectangle frame_rect;
-      MetaFrame *frame = meta_window_x11_get_frame (window);
-
-      if (!frame)
-        return;
-
-      meta_window_get_frame_rect (window, &frame_rect);
-      /* translate into screen coordinates */
-      frame_rect.height = META_WINDOW_TITLEBAR_HEIGHT;
-
-      old = window->require_titlebar_visible;
-      window->require_titlebar_visible =
-        meta_rectangle_overlaps_with_region (info->usable_screen_region,
-                                             &frame_rect);
-      if (old != window->require_titlebar_visible)
-        meta_topic (META_DEBUG_GEOMETRY,
-                    "require_titlebar_visible for %s toggled to %s",
-                    window->desc,
-                    window->require_titlebar_visible ? "TRUE" : "FALSE");
+      meta_window_get_frame_rect (window, &titlebar_rect);
+      titlebar_rect.height = META_WINDOW_TITLEBAR_HEIGHT;
+      titlebar = &titlebar_rect;
     }
 #endif
+
+  requirements = gr8_onscreen_requirements (window->type, meta_window_is_fullscreen (window),
+                                            info->current, info->usable_screen_region,
+                                            info->usable_monitor_region, titlebar);
+  if (!(requirements & GR8_UPDATE_ONSCREEN_REQUIREMENTS))
+    return;
+
+#define APPLY_REQUIREMENT(field, flag) G_STMT_START                         \
+  {                                                                         \
+    gboolean required = (requirements & (flag)) != 0;                       \
+    gboolean changed = window->field != required;                            \
+    window->field = required;                                               \
+    if (changed)                                                            \
+      meta_topic (META_DEBUG_GEOMETRY, #field " for %s toggled to %s",         \
+                  window->desc, required ? "TRUE" : "FALSE");                 \
+  } G_STMT_END
+
+  APPLY_REQUIREMENT (require_fully_onscreen, GR8_REQUIRE_FULLY_ONSCREEN);
+  APPLY_REQUIREMENT (require_on_single_monitor, GR8_REQUIRE_SINGLE_MONITOR);
+  if (requirements & GR8_HAS_TITLEBAR)
+    APPLY_REQUIREMENT (require_titlebar_visible, GR8_REQUIRE_TITLEBAR_VISIBLE);
+
+#undef APPLY_REQUIREMENT
 }
 
 static inline void
@@ -1201,6 +1176,58 @@ resize_client_with_gravity (MetaWindow     *window,
                                       client_rect->height);
 }
 
+enum
+{
+  GR8_INCREMENT_OR_ASPECT,
+  GR8_SIZE_LIMITS,
+  GR8_SINGLE_MONITOR,
+  GR8_FULLY_ONSCREEN,
+  GR8_TITLEBAR_VISIBLE,
+  GR8_PARTIALLY_ONSCREEN,
+};
+
+enum
+{
+  GR8_CONSTRAINT_MAXIMIZED = 1 << 1,
+  GR8_CONSTRAINT_FULLSCREEN = 1 << 2,
+  GR8_CONSTRAINT_TILED = 1 << 6,
+  GR8_CONSTRAINT_MOVE_ONLY = 1 << 7,
+  GR8_CONSTRAINT_WAYLAND = 1 << 8,
+  GR8_CONSTRAINT_COMMIT = 1 << 9,
+  GR8_CONSTRAINT_REQUIRED = 1 << 10,
+  GR8_CONSTRAINT_USER = 1 << 11,
+  GR8_CONSTRAINT_CLIENT_MOVE = 1 << 12,
+  GR8_CONSTRAINT_ONE_MONITOR = 1 << 13,
+  GR8_CONSTRAINT_RULE = 1 << 14,
+  GR8_CONSTRAINT_UNCONSTRAINED_DRAG = 1 << 15,
+  GR8_CONSTRAINT_SAME_TOP_RESIZE = 1 << 16,
+};
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constraint_applicable (guint          kind,
+                                     guint          state,
+                                     MetaWindowType type,
+                                     MtkRectangle   rect);
+
+static guint
+gr8_resize_constraint_facts (MetaWindow     *window,
+                             ConstraintInfo *info)
+{
+  return (meta_window_is_maximized (window) ? GR8_CONSTRAINT_MAXIMIZED : 0) |
+         (meta_window_is_fullscreen (window) ? GR8_CONSTRAINT_FULLSCREEN : 0) |
+         (meta_window_is_tiled_side_by_side (window) ? GR8_CONSTRAINT_TILED : 0) |
+         (info->action_type == ACTION_MOVE ? GR8_CONSTRAINT_MOVE_ONLY : 0);
+}
+
+static guint
+gr8_visibility_constraint_facts (MetaWindow     *window,
+                                 ConstraintInfo *info)
+{
+  return (meta_window_is_fullscreen (window) ? GR8_CONSTRAINT_FULLSCREEN : 0) |
+         (meta_window_get_placement_rule (window) ? GR8_CONSTRAINT_RULE : 0) |
+         (info->is_user_action ? GR8_CONSTRAINT_USER : 0);
+}
+
 static gboolean
 constrain_size_increments (MetaWindow         *window,
                            ConstraintInfo     *info,
@@ -1211,10 +1238,9 @@ constrain_size_increments (MetaWindow         *window,
   MtkRectangle client_rect;
 
   if (priority > PRIORITY_SIZE_HINTS_INCREMENTS ||
-      meta_window_is_maximized (window) ||
-      meta_window_is_fullscreen (window) ||
-      meta_window_is_tiled_side_by_side (window) ||
-      info->action_type == ACTION_MOVE)
+      !gr8_constraint_applicable (GR8_INCREMENT_OR_ASPECT,
+                                 gr8_resize_constraint_facts (window, info),
+                                 window->type, info->current))
     return TRUE;
 
   meta_window_frame_rect_to_client_rect (window, &info->current, &client_rect);
@@ -1240,13 +1266,17 @@ constrain_size_limits (MetaWindow         *window,
 {
   Gr8ResizeSize size;
   MtkRectangle min_size, max_size;
+  guint facts;
 
-  if (priority > PRIORITY_SIZE_HINTS_LIMITS ||
-      info->action_type == ACTION_MOVE ||
-      (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND &&
-       meta_window_is_fullscreen (window)) ||
-      mtk_rectangle_is_empty (&info->current) ||
-      (info->flags & META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE))
+  if (priority > PRIORITY_SIZE_HINTS_LIMITS)
+    return TRUE;
+
+  facts =
+    (info->action_type == ACTION_MOVE ? GR8_CONSTRAINT_MOVE_ONLY : 0) |
+    (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND ? GR8_CONSTRAINT_WAYLAND : 0) |
+    (meta_window_is_fullscreen (window) ? GR8_CONSTRAINT_FULLSCREEN : 0) |
+    ((info->flags & META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE) ? GR8_CONSTRAINT_COMMIT : 0);
+  if (!gr8_constraint_applicable (GR8_SIZE_LIMITS, facts, window->type, info->current))
     return TRUE;
 
   get_size_limits (window, &min_size, &max_size);
@@ -1283,11 +1313,9 @@ constrain_aspect_ratio (MetaWindow         *window,
                (double) window->size_hints.min_aspect.y;
   max_aspect = window->size_hints.max_aspect.x /
                (double) window->size_hints.max_aspect.y;
-  if (min_aspect > max_aspect ||
-      meta_window_is_maximized (window) ||
-      meta_window_is_fullscreen (window) ||
-      meta_window_is_tiled_side_by_side (window) ||
-      info->action_type == ACTION_MOVE)
+  if (!gr8_constraint_applicable (GR8_INCREMENT_OR_ASPECT,
+                                  gr8_resize_constraint_facts (window, info),
+                                  window->type, info->current))
     return TRUE;
 
   meta_window_frame_rect_to_client_rect (window, &info->current, &client_rect);
@@ -1373,6 +1401,7 @@ constrain_to_single_monitor (MetaWindow         *window,
    * by themselves when doing interactive moves.
    */
   gboolean client_driven_interactive_move = TRUE;
+  guint facts;
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (info->backend);
 
@@ -1384,19 +1413,12 @@ constrain_to_single_monitor (MetaWindow         *window,
     client_driven_interactive_move = meta_window_x11_get_frame (window) == NULL;
 #endif
 
-  /* Exit early if we know the constraint won't apply--note that this constraint
-   * is only meant for normal windows (e.g. we don't want docks to be shoved
-   * "onscreen" by their own strut) and we can't apply it to frameless windows
-   * or else users will be unable to move windows such as XMMS across monitors.
-   */
-  if (window->type == META_WINDOW_DESKTOP ||
-      window->type == META_WINDOW_DOCK ||
-      meta_monitor_manager_get_num_logical_monitors (monitor_manager) == 1 ||
-      !window->require_on_single_monitor ||
-      client_driven_interactive_move ||
-      info->is_user_action ||
-      mtk_rectangle_is_empty (&info->current) ||
-      meta_window_get_placement_rule (window))
+  facts = gr8_visibility_constraint_facts (window, info) |
+          (window->require_on_single_monitor ? GR8_CONSTRAINT_REQUIRED : 0) |
+          (client_driven_interactive_move ? GR8_CONSTRAINT_CLIENT_MOVE : 0) |
+          (meta_monitor_manager_get_num_logical_monitors (monitor_manager) == 1
+           ? GR8_CONSTRAINT_ONE_MONITOR : 0);
+  if (!gr8_constraint_applicable (GR8_SINGLE_MONITOR, facts, window->type, info->current))
     return TRUE;
 
   /* Have a helper function handle the constraint for us */
@@ -1412,20 +1434,14 @@ constrain_fully_onscreen (MetaWindow         *window,
                           ConstraintPriority  priority,
                           gboolean            check_only)
 {
+  guint facts;
+
   if (priority > PRIORITY_ENTIRELY_VISIBLE_ON_WORKAREA)
     return TRUE;
 
-  /* Exit early if we know the constraint won't apply--note that this constraint
-   * is only meant for normal windows (e.g. we don't want docks to be shoved
-   * "onscreen" by their own strut).
-   */
-  if (window->type == META_WINDOW_DESKTOP ||
-      window->type == META_WINDOW_DOCK    ||
-      meta_window_is_fullscreen (window)  ||
-      !window->require_fully_onscreen     ||
-      info->is_user_action                ||
-      mtk_rectangle_is_empty (&info->current) ||
-      meta_window_get_placement_rule (window))
+  facts = gr8_visibility_constraint_facts (window, info) |
+          (window->require_fully_onscreen ? GR8_CONSTRAINT_REQUIRED : 0);
+  if (!gr8_constraint_applicable (GR8_FULLY_ONSCREEN, facts, window->type, info->current))
     return TRUE;
 
   /* Have a helper function handle the constraint for us */
@@ -1491,49 +1507,25 @@ constrain_titlebar_visible (MetaWindow         *window,
                             ConstraintPriority  priority,
                             gboolean            check_only)
 {
-  gboolean unconstrained_user_action;
-  gboolean user_nonnorthern_resize;
   MetaWindowDrag *window_drag;
+  guint facts;
 
   if (priority > PRIORITY_TITLEBAR_VISIBLE)
     return TRUE;
 
   window_drag = meta_compositor_get_current_window_drag (window->display->compositor);
+  facts = gr8_visibility_constraint_facts (window, info) |
+          (window->require_titlebar_visible ? GR8_CONSTRAINT_REQUIRED : 0);
+  if (!window_drag ||
+      (meta_window_drag_get_grab_op (window_drag) & META_GRAB_OP_WINDOW_FLAG_UNCONSTRAINED) != 0)
+    facts |= GR8_CONSTRAINT_UNCONSTRAINED_DRAG;
 
-  /* Allow the titlebar beyond the top of the screen only if the user wasn't
-   * clicking on the frame to start the move.
-   */
-  unconstrained_user_action =
-    info->is_user_action &&
-    (!window_drag ||
-     (meta_window_drag_get_grab_op (window_drag) &
-      META_GRAB_OP_WINDOW_FLAG_UNCONSTRAINED) != 0);
+  if (window_drag &&
+      meta_grab_op_is_resizing (meta_window_drag_get_grab_op (window_drag)) &&
+      info->orig.y == info->current.y)
+    facts |= GR8_CONSTRAINT_SAME_TOP_RESIZE;
 
-  /* If the user is resizing anything other than the top, then don't check if
-   * the titlebar is beyond the top of the screen.  This resize might be
-   * immediately following an unconstrained move that placed the titlebar above
-   * the top of the screen, in which case we don't want the titlebar
-   * immediately popping back below the top of the screen or other glitching
-   * (https://gitlab.gnome.org/GNOME/mutter/-/issues/1206).
-   */
-  user_nonnorthern_resize =
-    info->is_user_action &&
-    window_drag &&
-    meta_grab_op_is_resizing (meta_window_drag_get_grab_op (window_drag)) &&
-    info->orig.y == info->current.y;
-
-  /* Exit early if we know the constraint won't apply--note that this constraint
-   * is only meant for normal windows (e.g. we don't want docks to be shoved
-   * "onscreen" by their own strut).
-   */
-  if (window->type == META_WINDOW_DESKTOP ||
-      window->type == META_WINDOW_DOCK    ||
-      meta_window_is_fullscreen (window)  ||
-      !window->require_titlebar_visible   ||
-      unconstrained_user_action           ||
-      user_nonnorthern_resize             ||
-      mtk_rectangle_is_empty (&info->current) ||
-      meta_window_get_placement_rule (window))
+  if (!gr8_constraint_applicable (GR8_TITLEBAR_VISIBLE, facts, window->type, info->current))
     return TRUE;
 
   return constrain_visible_region (window, info, check_only, TRUE);
@@ -1548,14 +1540,9 @@ constrain_partially_onscreen (MetaWindow         *window,
   if (priority > PRIORITY_PARTIALLY_VISIBLE_ON_WORKAREA)
     return TRUE;
 
-  /* Exit early if we know the constraint won't apply--note that this constraint
-   * is only meant for normal windows (e.g. we don't want docks to be shoved
-   * "onscreen" by their own strut).
-   */
-  if (window->type == META_WINDOW_DESKTOP ||
-      window->type == META_WINDOW_DOCK    ||
-      mtk_rectangle_is_empty (&info->current) ||
-      meta_window_get_placement_rule (window))
+  if (!gr8_constraint_applicable (GR8_PARTIALLY_ONSCREEN,
+                                  gr8_visibility_constraint_facts (window, info),
+                                  window->type, info->current))
     return TRUE;
 
   return constrain_visible_region (window, info, check_only, FALSE);
