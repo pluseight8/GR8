@@ -47,8 +47,12 @@ struct Probe {
 #[repr(C)]
 struct Decisions {
     restore: Rect,
+    restore_target: Rect,
+    fullscreen_target: Rect,
     tile_area: Rect,
     uses_unconstrained: c_int,
+    restore_flags: c_uint,
+    fullscreen_flags: c_uint,
     maximize_actions: c_uint,
     tile_fraction: f64,
 }
@@ -212,6 +216,10 @@ fn main() {
             unsafe { port(&input, &mut actual) };
             assert!(
                 actual.restore == expected.restore
+                    && actual.restore_target == expected.restore_target
+                    && actual.fullscreen_target == expected.fullscreen_target
+                    && actual.restore_flags == expected.restore_flags
+                    && actual.fullscreen_flags == expected.fullscreen_flags
                     && actual.tile_area == expected.tile_area
                     && actual.uses_unconstrained == expected.uses_unconstrained
                     && actual.maximize_actions == expected.maximize_actions
@@ -360,8 +368,9 @@ typedef struct {
     double tile_fraction, match_fraction;
 } Probe;
 typedef struct {
-    MtkRectangle restore, tile_area;
+    MtkRectangle restore, restore_target, fullscreen_target, tile_area;
     int uses_unconstrained;
+    unsigned int restore_flags, fullscreen_flags;
     unsigned int maximize_actions;
     double tile_fraction;
 } Decisions;
@@ -406,6 +415,20 @@ void eval_reference(const Probe *input, Decisions *output) {
     };
     restore_frame(&window, input, &output->restore);
     output->uses_unconstrained = uses_unconstrained(&window);
+    output->restore_target = output->uses_unconstrained ? input->unconstrained : output->restore;
+    output->fullscreen_target = output->uses_unconstrained ? input->unconstrained : input->saved;
+    unsigned placement_flags = 0;
+    if (output->uses_unconstrained) {
+        placement_flags |= 1;
+        if (!(input->old_maximize & META_MAXIMIZE_HORIZONTAL))
+            placement_flags |= 2;
+    }
+    output->restore_flags = placement_flags;
+    if (output->restore_target.width > 0 && output->restore_target.height > 0)
+        output->restore_flags |= 4;
+    output->fullscreen_flags = placement_flags;
+    if (output->fullscreen_target.width > 0 && output->fullscreen_target.height > 0)
+        output->fullscreen_flags |= 4;
     apply_maximize_config(&window, &new_config);
     output->maximize_actions = window.actions;
     meta_window_get_tile_fraction_with_mode(&window, &new_config, input->tile_mode, &output->tile_fraction);
@@ -414,9 +437,13 @@ void eval_reference(const Probe *input, Decisions *output) {
 }
 
 #ifndef REFERENCE_ONLY
-void gr8_restore_maximized_frame(const MtkRectangle *, const MtkRectangle *, const MtkRectangle *,
-                                  int, int, unsigned int, MtkRectangle *);
-int gr8_window_restore_uses_unconstrained(int, const MtkRectangle *);
+typedef struct {
+    MtkRectangle frame, saved, work_area, unconstrained;
+    int min_width, min_height;
+    unsigned int axes;
+    int placed, unconstrained_valid, restore_fullscreen;
+} Gr8RestoreGeometry;
+unsigned int gr8_plan_restore_geometry(const Gr8RestoreGeometry *, MtkRectangle *);
 typedef struct { unsigned current, requested; int blocked, defer; } Gr8MaximizeTransition;
 typedef struct { Gr8MaximizeTransition state; unsigned actions; } MaximizeProbe;
 void gr8_apply_maximize_transition(void *, Gr8MaximizeTransition (*)(void *),
@@ -447,9 +474,17 @@ static void apply_axes(void *context, unsigned action) {
 }
 
 void eval_port(const Probe *input, Decisions *output) {
-    gr8_restore_maximized_frame(&input->frame, &input->saved, &input->work_area,
-                                 input->min_width, input->min_height, input->axes, &output->restore);
-    output->uses_unconstrained = gr8_window_restore_uses_unconstrained(input->placed, &input->unconstrained);
+    Gr8RestoreGeometry restore = {
+        input->frame, input->saved, input->work_area, input->unconstrained,
+        input->min_width, input->min_height, input->axes, 1,
+        !!(input->old_maximize & META_MAXIMIZE_HORIZONTAL), 0
+    };
+    gr8_plan_restore_geometry(&restore, &output->restore);
+    restore.placed = input->placed;
+    output->restore_flags = gr8_plan_restore_geometry(&restore, &output->restore_target);
+    output->uses_unconstrained = (output->restore_flags & 1) != 0;
+    restore.restore_fullscreen = 1;
+    output->fullscreen_flags = gr8_plan_restore_geometry(&restore, &output->fullscreen_target);
     MaximizeProbe maximize = { .state = { input->old_maximize, input->new_maximize, 0, 0 } };
     gr8_apply_maximize_transition(&maximize, read_axes, apply_axes);
     output->maximize_actions = maximize.actions;

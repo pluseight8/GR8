@@ -2885,18 +2885,48 @@ G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.bottom) -
 G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.left) -
                  G_STRUCT_OFFSET (MetaWindow, edge_constraints.top) == 3 * sizeof (guint));
 
-__attribute__ ((visibility ("hidden")))
-gboolean gr8_window_restore_uses_unconstrained (gboolean            placed,
-                                                 const MtkRectangle *unconstrained);
+typedef struct
+{
+  MtkRectangle frame;
+  MtkRectangle saved;
+  MtkRectangle work_area;
+  MtkRectangle unconstrained;
+  int min_width;
+  int min_height;
+  guint axes;
+  gboolean placed;
+  gboolean unconstrained_valid;
+  gboolean restore_fullscreen;
+} Gr8RestoreGeometry;
+
+enum
+{
+  GR8_RESTORE_PLACE = 1,
+  GR8_RESTORE_RECT_INVALID = 2,
+  GR8_RESTORE_HAS_SIZE = 4,
+};
 
 __attribute__ ((visibility ("hidden")))
-void gr8_restore_maximized_frame (const MtkRectangle *frame,
-                                  const MtkRectangle *saved,
-                                  const MtkRectangle *work_area,
-                                  int                 min_width,
-                                  int                 min_height,
-                                  guint               axes,
-                                  MtkRectangle       *restored);
+guint gr8_plan_restore_geometry (const Gr8RestoreGeometry *input,
+                                  MtkRectangle             *target);
+
+static gboolean
+prepare_restore_geometry (const Gr8RestoreGeometry *input,
+                          MtkRectangle             *target,
+                          MetaPlaceFlag            *place_flags,
+                          MetaMoveResizeFlags      *move_flags)
+{
+  guint plan = gr8_plan_restore_geometry (input, target);
+
+  if (plan & GR8_RESTORE_PLACE)
+    {
+      *place_flags |= META_PLACE_FLAG_CALCULATE;
+      *move_flags |= META_MOVE_RESIZE_CONSTRAIN;
+    }
+  if (plan & GR8_RESTORE_RECT_INVALID)
+    *move_flags |= META_MOVE_RESIZE_RECT_INVALID;
+  return (plan & GR8_RESTORE_HAS_SIZE) != 0;
+}
 
 __attribute__ ((visibility ("hidden")))
 void gr8_tile_window_area (const MtkRectangle *work_area,
@@ -3569,30 +3599,24 @@ unmaximize_window (MetaWindow       *window,
        */
       meta_window_frame_size_changed (window);
 
-      if (gr8_window_restore_uses_unconstrained (window->placed,
-                                                   &window->unconstrained_rect))
-        {
-          place_flags |= META_PLACE_FLAG_CALCULATE;
-          flags |= META_MOVE_RESIZE_CONSTRAIN;
-
-          if (!window->unconstrained_rect_valid)
-            flags |= META_MOVE_RESIZE_RECT_INVALID;
-
-          target_rect = window->unconstrained_rect;
-        }
-      else
-        {
-          gr8_restore_maximized_frame (&old_frame_rect, &window->saved_rect, &work_area,
-                                         window->size_hints.min_width,
-                                         window->size_hints.min_height,
-                                         directions, &target_rect);
-        }
+      Gr8RestoreGeometry restore = {
+        .frame = old_frame_rect,
+        .saved = window->saved_rect,
+        .work_area = work_area,
+        .unconstrained = window->unconstrained_rect,
+        .min_width = window->size_hints.min_width,
+        .min_height = window->size_hints.min_height,
+        .axes = directions,
+        .placed = window->placed,
+        .unconstrained_valid = window->unconstrained_rect_valid,
+      };
 
       /* Window's size hints may have changed while maximized, making
        * saved_rect invalid.  #329152
        * Do not enforce limits, if no previous 'saved_rect' has been stored.
        */
-      has_target_size = (target_rect.width > 0 && target_rect.height > 0);
+      has_target_size = prepare_restore_geometry (&restore, &target_rect,
+                                                   &place_flags, &flags);
       if (has_target_size)
         {
           meta_window_maybe_apply_size_hints (window, &target_rect);
@@ -3752,21 +3776,15 @@ unfullscreen_window (MetaWindow       *window,
 
       meta_window_config_set_is_fullscreen (window->config, FALSE);
 
-
-      if (gr8_window_restore_uses_unconstrained (window->placed,
-                                                   &window->unconstrained_rect))
-        {
-          place_flags |= META_PLACE_FLAG_CALCULATE;
-          flags |= META_MOVE_RESIZE_CONSTRAIN;
-          if (!window->unconstrained_rect_valid)
-            flags |= META_MOVE_RESIZE_RECT_INVALID;
-
-          target_rect = window->unconstrained_rect;
-        }
-      else
-        {
-          target_rect = window->saved_rect_fullscreen;
-        }
+      Gr8RestoreGeometry restore = {
+        .saved = window->saved_rect_fullscreen,
+        .unconstrained = window->unconstrained_rect,
+        .placed = window->placed,
+        .unconstrained_valid = window->unconstrained_rect_valid,
+        .restore_fullscreen = TRUE,
+      };
+      has_target_size = prepare_restore_geometry (&restore, &target_rect,
+                                                   &place_flags, &flags);
 
       meta_window_frame_size_changed (window);
       meta_window_get_frame_rect (window, &old_frame_rect);
@@ -3776,7 +3794,6 @@ unfullscreen_window (MetaWindow       *window,
        * saved_rect invalid.  #329152
        * Do not enforce limits, if no previous 'saved_rect' has been stored.
        */
-      has_target_size = (target_rect.width > 0 && target_rect.height > 0);
       if (has_target_size)
         {
           meta_window_maybe_apply_size_hints (window, &target_rect);

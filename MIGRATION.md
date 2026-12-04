@@ -219,9 +219,14 @@ comparisons, the axis regressions, and 11 upstream stacking cases passed.
 ELF symbols and GIR remained equal across the four libraries.
 
 C still owns the grouped effects that call the compositor, emit GObject
-signals and apply restored geometry. The two restore helpers contain
-some internal steps that can reenter before returning to Rust. Hardware
-hotplug and arbitrary callbacks inside those groups remain unverified.
+signals and apply restored geometry. One Rust restore plan now chooses
+between the unconstrained request, the saved fullscreen rectangle and
+the axis-specific saved maximize rectangle. It also selects placement,
+rectangle validity and the positive-size hint path. The probe compares
+these choices and both rectangles across the 79,321 original inputs.
+The two restore helpers contain some internal steps that can reenter
+before returning to Rust. Hardware hotplug and arbitrary callbacks
+inside those groups remain unverified.
 
 ## Rust source by component
 
@@ -245,7 +250,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2013 | 218157 | 0.91% |
+| Mutter core and backends | 2034 | 218175 | 0.92% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -104,8 +104,20 @@ window state, window configuration and window dispatch differential probes. Intr
 comparisons normalize source line numbers and checkout paths. The pinned
 GVDB commit comes from the GNOME mirror on GitHub.
 
-Graphical checks, dependency auditing and the release license review require
-separate verification.
+The native job also runs the selected upstream stacking cases with a private
+mock bus and software rendering. The GNOME Shell session checks below use
+separately staged Mutter and Shell builds. Dependency auditing and the release
+license review require separate verification.
+
+The Wayland part of `map-after-headless` can intermittently fail at
+`assert_size w/1 200 200` with a 100 × 147 window. Paired diagnostics
+reproduced this on Mutter 51.1 and GR8. Both send the initial 0 × 0
+configure and the GTK test client sometimes commits 100 × 147 on that
+configure, before the output returns. The test and its assertion remain
+enabled on both builds.
+
+The workflow accepts manual dispatch when a GitHub push event does not
+produce a run. Verify the run's head SHA against the revision under test.
 
 ## Window constraint comparison
 

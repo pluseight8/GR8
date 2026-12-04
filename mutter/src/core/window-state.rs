@@ -100,41 +100,64 @@ unsafe extern "C" fn gr8_window_edge_constraints(
     unsafe { edges.write([top, right, bottom, left]) };
 }
 
-/// # Safety
-///
-/// The rectangle points to initialized, readable, aligned storage.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_window_restore_uses_unconstrained(
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct RestoreGeometry {
+    frame: Rectangle,
+    saved: Rectangle,
+    work_area: Rectangle,
+    unconstrained: Rectangle,
+    min_width: c_int,
+    min_height: c_int,
+    axes: c_uint,
     placed: c_int,
-    unconstrained: *const Rectangle,
-) -> c_int {
-    if placed != 0 {
-        return 0;
-    }
-    // SAFETY: The caller provides a readable rectangle.
-    let rect = unsafe { unconstrained.read() };
-    c_int::from(rect.width != 0 && rect.height != 0)
+    unconstrained_valid: c_int,
+    restore_fullscreen: c_int,
 }
 
 /// # Safety
 ///
-/// Each input points to an initialized, readable rectangle. The output
-/// points to aligned writable storage and may alias one input.
+/// The caller provides an initialized, aligned snapshot and an aligned
+/// writable rectangle. The output may alias a rectangle in the snapshot.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_restore_maximized_frame(
-    frame: *const Rectangle,
-    saved: *const Rectangle,
-    work: *const Rectangle,
-    min_width: c_int,
-    min_height: c_int,
-    axes: c_uint,
+unsafe extern "C" fn gr8_plan_restore_geometry(
+    input: *const RestoreGeometry,
     output: *mut Rectangle,
-) {
-    // SAFETY: Copy the input rectangles before writing the output.
-    let (frame, saved, work) = unsafe { (frame.read(), saved.read(), work.read()) };
-    let restored = restore_maximized_frame(frame, saved, work, min_width, min_height, axes);
+) -> c_uint {
+    const PLACE: c_uint = 1;
+    const RECT_INVALID: c_uint = 2;
+    const HAS_SIZE: c_uint = 4;
+
+    // SAFETY: Copy the snapshot before writing potentially aliased storage.
+    let input = unsafe { input.read() };
+    let use_unconstrained =
+        input.placed == 0 && input.unconstrained.width != 0 && input.unconstrained.height != 0;
+    let mut flags = 0;
+    let target = if use_unconstrained {
+        flags |= PLACE;
+        if input.unconstrained_valid == 0 {
+            flags |= RECT_INVALID;
+        }
+        input.unconstrained
+    } else if input.restore_fullscreen != 0 {
+        input.saved
+    } else {
+        restore_maximized_frame(
+            input.frame,
+            input.saved,
+            input.work_area,
+            input.min_width,
+            input.min_height,
+            input.axes,
+        )
+    };
+    if target.width > 0 && target.height > 0 {
+        flags |= HAS_SIZE;
+    }
+
     // SAFETY: The caller provides writable aligned rectangle storage.
-    unsafe { output.write(restored) };
+    unsafe { output.write(target) };
+    flags
 }
 
 /// # Safety
