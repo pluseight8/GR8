@@ -5,6 +5,8 @@
 //
 // Port of constraint solving and scalar geometry in Mutter 51.1.
 
+use crate::geometry::Rectangle;
+use crate::window_mode::is_tiled_side_by_side;
 use core::{
     ffi::{c_char, c_int, c_uint, c_void},
     slice,
@@ -63,6 +65,133 @@ unsafe extern "C" fn gr8_solve_constraints(
             break;
         }
     }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ModeConstraint {
+    kind: c_uint,
+    priority: c_uint,
+    threshold: c_uint,
+    max_flags: c_uint,
+    tile_mode: c_uint,
+    fullscreen: c_int,
+    x11: c_int,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+enum TargetSource {
+    Tile = 0,
+    WorkArea = 1,
+    HorizontalStruts = 2,
+    VerticalStruts = 3,
+    Monitor = 4,
+    BoundedMonitor = 5,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct ModeTarget {
+    rect: Rectangle,
+    min: Rectangle,
+    max: Rectangle,
+}
+
+type ResolveTarget = unsafe extern "C" fn(*mut c_void, *mut c_void, c_uint, *mut ModeTarget);
+
+/// # Safety
+///
+/// The request is initialized and readable. The current rectangle is
+/// readable and writable through the call. The resolver accepts the live
+/// window and constraint info, and writes the requested target and bounds
+/// without retaining any pointer. Rust borrows none of the C objects.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_constrain_window_mode(
+    window: *mut c_void,
+    info: *mut c_void,
+    current: *mut Rectangle,
+    request: *const ModeConstraint,
+    check_only: c_int,
+    resolve: ResolveTarget,
+) -> c_int {
+    const MAXIMIZE: c_uint = 0;
+    const TILE: c_uint = 1;
+    const FULLSCREEN: c_uint = 2;
+    const BOTH_AXES: c_uint = 3;
+    const TILE_MAXIMIZED: c_uint = 3;
+
+    // SAFETY: The caller guarantees a complete readable request. It can
+    // be copied before interacting with live window state.
+    let rule = unsafe { request.read() };
+    if rule.priority > rule.threshold {
+        return 1;
+    }
+    let tiled = is_tiled_side_by_side(rule.max_flags, rule.tile_mode);
+    let (source, axes) = match rule.kind {
+        MAXIMIZE if rule.max_flags != 0 && !tiled => {
+            let source = if rule.max_flags == BOTH_AXES {
+                if rule.tile_mode == TILE_MAXIMIZED {
+                    TargetSource::Tile
+                } else {
+                    TargetSource::WorkArea
+                }
+            } else if rule.max_flags & 1 != 0 {
+                TargetSource::HorizontalStruts
+            } else {
+                TargetSource::VerticalStruts
+            };
+            (source, rule.max_flags)
+        }
+        TILE if tiled => (TargetSource::Tile, BOTH_AXES),
+        FULLSCREEN if rule.fullscreen != 0 => {
+            let source = if rule.x11 != 0 {
+                TargetSource::BoundedMonitor
+            } else {
+                TargetSource::Monitor
+            };
+            (source, BOTH_AXES)
+        }
+        _ => return 1,
+    };
+
+    let mut target = ModeTarget::default();
+    // SAFETY: The caller supplies live C objects and a resolver that writes
+    // the requested target through the local output.
+    unsafe { resolve(window, info, source as c_uint, &mut target) };
+
+    let [horizontal, vertical] = maximized_axes(axes);
+    if source != TargetSource::Monitor
+        && ((horizontal && target.rect.width < target.min.width)
+            || (vertical && target.rect.height < target.min.height))
+    {
+        return 1;
+    }
+    if source == TargetSource::BoundedMonitor
+        && (target.rect.width > target.max.width || target.rect.height > target.max.height)
+    {
+        return 1;
+    }
+
+    // SAFETY: Read the current geometry after the target is resolved.
+    let before = unsafe { current.read() };
+    let mut after = before;
+    if horizontal {
+        after.x = target.rect.x;
+        after.width = target.rect.width;
+    }
+    if vertical {
+        after.y = target.rect.y;
+        after.height = target.rect.height;
+    }
+    if check_only != 0 {
+        return c_int::from(before == after);
+    }
+    if before != after {
+        // SAFETY: The caller grants writable current geometry during this call.
+        unsafe { current.write(after) };
+    }
+    1
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

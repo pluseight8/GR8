@@ -58,6 +58,7 @@ const RULES: [&CStr; 13] = [
 type Apply = unsafe extern "C" fn(*mut SolverCase, usize, c_uint, c_int, *mut Rect) -> c_int;
 type Log = unsafe extern "C" fn(*mut SolverCase, *const c_char, c_int, *const Rect);
 type Solve = unsafe extern "C" fn(c_int, *mut SolverCase, *mut Rect, Apply, Log);
+type SolveMode = unsafe extern "C" fn(c_uint, *const ModeProbe, c_int, *mut ModeResult);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
@@ -66,6 +67,88 @@ struct Rect {
     y: c_int,
     width: c_int,
     height: c_int,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+struct ModeProbe {
+    current: Rect,
+    monitor: Rect,
+    work_area: Rect,
+    tile: Rect,
+    strut_horizontal: Rect,
+    strut_vertical: Rect,
+    min: Rect,
+    max: Rect,
+    max_flags: c_uint,
+    tile_mode: c_uint,
+    fullscreen: c_int,
+    x11: c_int,
+    priority: c_uint,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+struct ModeResult {
+    rect: Rect,
+    reference_satisfied: c_int,
+    port_satisfied: c_int,
+    reference_events: c_uint,
+    port_events: c_uint,
+    matches: c_int,
+}
+
+fn compare_modes(solve: SolveMode) {
+    let mut cases = 0;
+    for seed in 0u32..=2047 {
+        let mut state = seed;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) as c_int
+        };
+        let mut rectangle = || Rect {
+            x: next() % 161 - 80,
+            y: next() % 161 - 80,
+            width: next() % 41 - 2,
+            height: next() % 41 - 2,
+        };
+        let mut probe = ModeProbe {
+            current: rectangle(),
+            monitor: rectangle(),
+            work_area: rectangle(),
+            tile: rectangle(),
+            strut_horizontal: rectangle(),
+            strut_vertical: rectangle(),
+            min: rectangle(),
+            max: rectangle(),
+            max_flags: next() as c_uint % 8,
+            tile_mode: next() as c_uint % 5,
+            fullscreen: next() % 2,
+            x11: next() % 2,
+            priority: next() as c_uint % 6,
+        };
+        for kind in 0..=2 {
+            if seed % 4 == 0 {
+                probe.current = match kind {
+                    0 => probe.work_area,
+                    1 => probe.tile,
+                    _ => probe.monitor,
+                };
+            }
+            for check_only in [0, 1] {
+                let mut result = ModeResult::default();
+                // SAFETY: The adapter reads the initialized probe, writes the
+                // distinct result and retains neither pointer.
+                unsafe { solve(kind, &probe, check_only, &mut result) };
+                assert_eq!(
+                    result.matches, 1,
+                    "mode seed={seed} kind={kind} check_only={check_only} {probe:?} result={result:?}"
+                );
+                cases += 1;
+            }
+        }
+    }
+    println!("{cases} window mode constraint cases matched Mutter 51.1 (seeds 0..=2047)");
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -287,6 +370,15 @@ fn build_adapter(directory: &Path) -> std::path::PathBuf {
         ));
     }
     source.push_str(ADAPTER_BODY);
+    source.push_str(MODE_HEADER);
+    for symbol in [
+        "constrain_maximization",
+        "constrain_tiling",
+        "constrain_fullscreen",
+    ] {
+        source.push_str(definition(&constraints, "static gboolean", symbol));
+    }
+    source.push_str(MODE_BODY);
     let (_, table) = constraints
         .split_once("static const Constraint all_constraints[] = {")
         .expect("pinned constraint table");
@@ -363,6 +455,12 @@ fn main() {
     // SAFETY: The pointer remains valid until dlclose below.
     let solve: Solve = unsafe { std::mem::transmute(symbol) };
     compare_solver(solve);
+    // SAFETY: The adapter exports this exact SolveMode signature.
+    let symbol = unsafe { dlsym(handle, c"compare_mode".as_ptr()) };
+    assert!(!symbol.is_null(), "missing mode comparison adapter");
+    // SAFETY: The pointer remains valid until dlclose below.
+    let solve: SolveMode = unsafe { std::mem::transmute(symbol) };
+    compare_modes(solve);
     let test = |kind, probe: Probe, count: &mut usize| {
         let mut reference = Size::default();
         let mut rust = Size::default();
@@ -494,6 +592,8 @@ typedef struct {
   int base_width, base_height, width_inc, height_inc;
   Aspect min_aspect, max_aspect;
 } SizeHints;
+typedef struct ModeProbe ModeProbe;
+typedef struct Display Display;
 typedef gboolean (*Apply)(void *, size_t, unsigned int, gboolean, MtkRectangle *);
 typedef void (*Log)(void *, const char *, gboolean, const MtkRectangle *);
 typedef struct {
@@ -503,8 +603,17 @@ typedef struct {
   void *solver_case;
   Apply apply;
   Log log;
+  const ModeProbe *mode;
+  Display *display;
+  unsigned int events;
 } MetaWindow;
-typedef struct { MtkRectangle current; unsigned int resize_gravity; int action_type; int flags; } ConstraintInfo;
+typedef struct {
+  MtkRectangle current;
+  unsigned int resize_gravity;
+  int action_type;
+  int flags;
+  MtkRectangle entire_monitor, work_area_monitor;
+} ConstraintInfo;
 typedef unsigned int ConstraintPriority;
 #define TRUE 1
 #define FALSE 0
@@ -545,6 +654,9 @@ typedef struct { ConstraintFunc func; const char *name; } Constraint;
 #define constrain_size_increments solver_size_increments
 #define constrain_size_limits solver_size_limits
 #define constrain_aspect_ratio solver_aspect_ratio
+#define constrain_maximization solver_maximization
+#define constrain_tiling solver_tiling
+#define constrain_fullscreen solver_fullscreen
 
 #define PRIORITY_MINIMUM 0
 #define PRIORITY_MAXIMUM 5
@@ -566,6 +678,119 @@ static void report_reference(MetaWindow *window, ConstraintInfo *info, gboolean 
 
 #undef meta_topic
 #define meta_topic(topic, ...) report_reference(window, info, check_only, __VA_ARGS__)
+"#;
+
+const MODE_HEADER: &str = r#"
+struct ModeProbe {
+  MtkRectangle current, monitor, work_area, tile, strut_horizontal, strut_vertical, min, max;
+  unsigned int max_flags, tile_mode;
+  gboolean fullscreen, x11;
+  ConstraintPriority priority;
+};
+typedef struct {
+  MtkRectangle rect;
+  gboolean reference_satisfied, port_satisfied;
+  unsigned int reference_events, port_events;
+  gboolean matches;
+} ModeResult;
+typedef unsigned int MetaTileMode;
+typedef unsigned int MetaDirection;
+typedef struct { MetaWindow *all_struts; } Workspace;
+typedef struct { Workspace *active_workspace; } MetaWorkspaceManager;
+struct Display { MetaWorkspaceManager *workspace_manager; };
+typedef MetaWindow GSList;
+
+/* Fixture-only display and workspace access via the same window. */
+#define PRIORITY_MAXIMIZATION 2
+#define PRIORITY_TILING 2
+#define PRIORITY_FULLSCREEN 2
+#define META_DIRECTION_HORIZONTAL 1
+#define META_DIRECTION_VERTICAL 2
+#define META_TILE_MAXIMIZED 3
+#define META_WINDOW_CLIENT_TYPE_X11 2
+#define HAVE_XWAYLAND 1
+#undef meta_window_is_maximized
+#undef meta_window_is_fullscreen
+#undef meta_window_is_tiled_side_by_side
+#define meta_window_is_maximized(w) ((w)->config == 3)
+#define meta_window_is_fullscreen(w) ((w)->mode->fullscreen)
+#define meta_window_is_tiled_side_by_side(w) (((w)->config & 3) == 2 && (w)->mode->tile_mode != 0)
+#define meta_window_config_is_any_maximized(config) ((config) != 0)
+#define meta_window_config_get_tile_mode(config) ((window)->mode->tile_mode)
+static int mtk_rectangle_equal(const MtkRectangle *a, const MtkRectangle *b) {
+  return a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height;
+}
+static void meta_window_get_tile_area(MetaWindow *window, MetaTileMode mode, MtkRectangle *out) {
+  window->events = window->events * 7 + 1;
+  *out = window->mode->tile;
+}
+static void meta_rectangle_expand_to_avoiding_struts(MtkRectangle *out, const MtkRectangle *area,
+                                                       MetaDirection direction, GSList *struts) {
+  struts->events = struts->events * 7 + (direction == META_DIRECTION_HORIZONTAL ? 2 : 3);
+  *out = direction == META_DIRECTION_HORIZONTAL ? struts->mode->strut_horizontal : struts->mode->strut_vertical;
+}
+static void mode_size_limits(MetaWindow *window, MtkRectangle *min, MtkRectangle *max) {
+  window->events = window->events * 7 + 4;
+  *min = window->mode->min;
+  *max = window->mode->max;
+}
+#define get_size_limits mode_size_limits
+"#;
+
+const MODE_BODY: &str = r#"
+typedef struct {
+  unsigned int kind, priority, threshold, max_flags, tile_mode;
+  gboolean fullscreen, x11;
+} ModeConstraint;
+typedef struct { MtkRectangle rect, min, max; } ModeTarget;
+extern int gr8_constrain_window_mode(MetaWindow *, ConstraintInfo *, MtkRectangle *,
+                                     const ModeConstraint *, gboolean,
+                                     void (*)(MetaWindow *, ConstraintInfo *, unsigned int, ModeTarget *));
+
+static void mode_target(MetaWindow *window, ConstraintInfo *info, unsigned int source, ModeTarget *target) {
+  switch (source) {
+    case 0: meta_window_get_tile_area(window, window->mode->tile_mode, &target->rect); break;
+    case 1: target->rect = info->work_area_monitor; break;
+    case 2: case 3:
+      target->rect = info->current;
+      meta_rectangle_expand_to_avoiding_struts(&target->rect, &info->entire_monitor,
+                                                source == 2 ? META_DIRECTION_HORIZONTAL : META_DIRECTION_VERTICAL,
+                                                window);
+      break;
+    case 4: case 5: target->rect = info->entire_monitor; break;
+  }
+  if (source != 4)
+    mode_size_limits(window, &target->min, &target->max);
+}
+
+void compare_mode(unsigned int kind, const ModeProbe *probe, gboolean check_only, ModeResult *result) {
+  MetaWindow window = { .config = probe->max_flags, .mode = probe,
+                        .client_type = probe->x11 ? META_WINDOW_CLIENT_TYPE_X11 : 0 };
+  Workspace workspace = { .all_struts = &window };
+  MetaWorkspaceManager manager = { .active_workspace = &workspace };
+  Display display = { .workspace_manager = &manager };
+  window.display = &display;
+  ConstraintInfo info = { .current = probe->current, .entire_monitor = probe->monitor,
+                          .work_area_monitor = probe->work_area };
+  switch (kind) {
+    case 0: result->reference_satisfied = constrain_maximization(&window, &info, probe->priority, check_only); break;
+    case 1: result->reference_satisfied = constrain_tiling(&window, &info, probe->priority, check_only); break;
+    case 2: result->reference_satisfied = constrain_fullscreen(&window, &info, probe->priority, check_only); break;
+  }
+  result->rect = info.current;
+  result->reference_events = window.events;
+  window.events = 0;
+  info.current = probe->current;
+  ModeConstraint constraint = { kind, probe->priority, 2, probe->max_flags, probe->tile_mode,
+                                 probe->fullscreen, probe->x11 };
+  result->port_satisfied = gr8_constrain_window_mode(&window, &info, &info.current,
+                                                    &constraint, check_only, mode_target);
+  result->port_events = window.events;
+  result->matches = mtk_rectangle_equal(&result->rect, &info.current)
+                    && result->reference_satisfied == result->port_satisfied
+                    && result->reference_events == result->port_events;
+}
+#undef get_size_limits
 "#;
 
 const SOLVER_BODY: &str = r#"

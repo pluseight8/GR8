@@ -84,6 +84,12 @@ windows being unmanaged. Those changes are separate from this port.
   evaluations with seed `0xc13f571c64b29abd`, including empty regions
   and warning counts. Nine upstream box tests, four ELF and four GIR
   comparisons and the Wayland and XWayland session comparisons passed.
+- The tile, maximize and fullscreen constraints use a shared Rust
+  implementation for applicability, target selection, per-axis updates
+  and check-only and apply semantics. A C provider supplies live work
+  areas, tile rectangles, struts and frame limits. Exact-source comparison
+  matched 12,288 cases for seeds 0 through 2047, including call order.
+  Seventeen upstream stacking scenarios passed with each build.
 - Monitor selection matched 64,260 queries against the original C functions
   using empty, offset, negative-origin, equal-scale and multi-output layouts.
   The compositor also evaluated both versions on live window transitions.
@@ -221,7 +227,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 1672 | 218108 | 0.76% |
+| Mutter core and backends | 1795 | 218067 | 0.82% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

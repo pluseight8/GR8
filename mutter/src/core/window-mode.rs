@@ -11,6 +11,10 @@ const MAXIMIZED: c_uint = 1;
 const FLOATING: c_uint = 2;
 const TILED_SIDE_BY_SIDE: c_uint = 4;
 
+pub(super) fn is_tiled_side_by_side(maximized: c_uint, tile: c_uint) -> bool {
+    tile != 0 && maximized & BOTH == VERTICAL
+}
+
 /// Inline storage inside the existing GObject. New requests continue to
 /// clone MetaWindowConfig as before. Rust holds no second live configuration.
 #[derive(Clone, Copy, Default)]
@@ -33,7 +37,7 @@ impl WindowMode {
         } else if self.fullscreen == 0 && self.tile == 0 {
             status |= FLOATING;
         }
-        if self.tile != 0 && self.maximized & BOTH == VERTICAL {
+        if is_tiled_side_by_side(self.maximized, self.tile) {
             status |= TILED_SIDE_BY_SIDE;
         }
         status

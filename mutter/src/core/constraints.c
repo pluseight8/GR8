@@ -1278,102 +1278,126 @@ constrain_modal_dialog (MetaWindow         *window,
                                                      check_only);
 }
 
+typedef enum
+{
+  GR8_MODE_CONSTRAINT_MAXIMIZE = 0,
+  GR8_MODE_CONSTRAINT_TILE = 1,
+  GR8_MODE_CONSTRAINT_FULLSCREEN = 2,
+} Gr8ModeConstraintKind;
+
+typedef enum
+{
+  GR8_TARGET_TILE = 0,
+  GR8_TARGET_WORK_AREA = 1,
+  GR8_TARGET_HORIZONTAL_STRUTS = 2,
+  GR8_TARGET_VERTICAL_STRUTS = 3,
+  GR8_TARGET_MONITOR = 4,
+  GR8_TARGET_BOUNDED_MONITOR = 5,
+} Gr8TargetSource;
+
+typedef struct
+{
+  guint kind, priority, threshold, max_flags, tile_mode;
+  gboolean fullscreen, x11;
+} Gr8ModeConstraint;
+
+typedef struct
+{
+  MtkRectangle rect, min, max;
+} Gr8ModeTarget;
+
+G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
+G_STATIC_ASSERT (META_MAXIMIZE_VERTICAL == 2);
+G_STATIC_ASSERT (META_TILE_MAXIMIZED == 3);
+
+typedef void (*Gr8ResolveModeTarget) (MetaWindow     *window,
+                                     ConstraintInfo *info,
+                                     guint           source,
+                                     Gr8ModeTarget  *target);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constrain_window_mode (MetaWindow              *window,
+                                   ConstraintInfo          *info,
+                                   MtkRectangle            *current,
+                                   const Gr8ModeConstraint *request,
+                                   gboolean                 check_only,
+                                   Gr8ResolveModeTarget     resolve);
+
+static void
+resolve_mode_target (MetaWindow     *window,
+                     ConstraintInfo *info,
+                     guint           source,
+                     Gr8ModeTarget  *target)
+{
+  switch ((Gr8TargetSource) source)
+    {
+    case GR8_TARGET_TILE:
+      meta_window_get_tile_area (window,
+                                 meta_window_config_get_tile_mode (window->config),
+                                 &target->rect);
+      break;
+    case GR8_TARGET_WORK_AREA:
+      target->rect = info->work_area_monitor;
+      break;
+    case GR8_TARGET_HORIZONTAL_STRUTS:
+    case GR8_TARGET_VERTICAL_STRUTS:
+      {
+        MetaWorkspaceManager *manager = window->display->workspace_manager;
+        MetaDirection direction = source == GR8_TARGET_HORIZONTAL_STRUTS
+          ? META_DIRECTION_HORIZONTAL : META_DIRECTION_VERTICAL;
+
+        target->rect = info->current;
+        meta_rectangle_expand_to_avoiding_struts (&target->rect,
+                                                  &info->entire_monitor,
+                                                  direction,
+                                                  manager->active_workspace->all_struts);
+        break;
+      }
+    case GR8_TARGET_MONITOR:
+      target->rect = info->entire_monitor;
+      return;
+    case GR8_TARGET_BOUNDED_MONITOR:
+      target->rect = info->entire_monitor;
+      break;
+    default:
+      g_assert_not_reached ();
+    }
+
+  get_size_limits (window, &target->min, &target->max);
+}
+
+static gboolean
+constrain_window_mode (MetaWindow            *window,
+                       ConstraintInfo        *info,
+                       ConstraintPriority     priority,
+                       ConstraintPriority     threshold,
+                       gboolean               check_only,
+                       Gr8ModeConstraintKind  kind)
+{
+  Gr8ModeConstraint request = {
+    .kind = kind,
+    .priority = priority,
+    .threshold = threshold,
+    .max_flags = meta_window_config_get_maximize_flags (window->config),
+    .tile_mode = meta_window_config_get_tile_mode (window->config),
+    .fullscreen = meta_window_is_fullscreen (window),
+#ifdef HAVE_XWAYLAND
+    .x11 = window->client_type == META_WINDOW_CLIENT_TYPE_X11,
+#endif
+  };
+
+  return gr8_constrain_window_mode (window, info, &info->current,
+                                   &request, check_only, resolve_mode_target);
+}
+
 static gboolean
 constrain_maximization (MetaWindow         *window,
                         ConstraintInfo     *info,
                         ConstraintPriority  priority,
                         gboolean            check_only)
 {
-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-  gboolean is_maximized_horizontally, is_maximized_vertically;
-  MtkRectangle target_size;
-  MtkRectangle min_size, max_size;
-  gboolean hminbad, vminbad;
-  gboolean horiz_equal, vert_equal;
-  gboolean constraint_already_satisfied;
-  MetaTileMode tile_mode;
-
-  if (priority > PRIORITY_MAXIMIZATION)
-    return TRUE;
-
-  /* Determine whether constraint applies; exit if it doesn't */
-  if (!meta_window_config_is_any_maximized (window->config) ||
-      meta_window_is_tiled_side_by_side (window))
-    return TRUE;
-
-  is_maximized_horizontally =
-    meta_window_config_is_maximized_horizontally (window->config);
-  is_maximized_vertically =
-    meta_window_config_is_maximized_vertically (window->config);
-
-  /* Calculate target_size = maximized size of (window + frame) */
-  tile_mode = meta_window_config_get_tile_mode (window->config);
-  if (meta_window_is_maximized (window) &&
-      tile_mode == META_TILE_MAXIMIZED)
-    {
-      meta_window_get_tile_area (window, tile_mode, &target_size);
-    }
-  else if (meta_window_is_maximized (window))
-    {
-      target_size = info->work_area_monitor;
-    }
-  else
-    {
-      /* Amount of maximization possible in a single direction depends
-       * on which struts could occlude the window given its current
-       * position.  For example, a vertical partial strut on the right
-       * is only relevant for a horizontally maximized window when the
-       * window is at a vertical position where it could be occluded
-       * by that partial strut.
-       */
-      MetaDirection  direction;
-      GSList        *active_workspace_struts;
-
-      if (is_maximized_horizontally)
-        direction = META_DIRECTION_HORIZONTAL;
-      else
-        direction = META_DIRECTION_VERTICAL;
-      active_workspace_struts = workspace_manager->active_workspace->all_struts;
-
-      target_size = info->current;
-      meta_rectangle_expand_to_avoiding_struts (&target_size,
-                                                &info->entire_monitor,
-                                                direction,
-                                                active_workspace_struts);
-   }
-
-  /* Check min size constraints; max size constraints are ignored for maximized
-   * windows, as per bug 327543.
-   */
-  get_size_limits (window, &min_size, &max_size);
-  hminbad = target_size.width < min_size.width && is_maximized_horizontally;
-  vminbad = target_size.height < min_size.height && is_maximized_vertically;
-  if (hminbad || vminbad)
-    return TRUE;
-
-  /* Determine whether constraint is already satisfied; exit if it is */
-  horiz_equal = target_size.x      == info->current.x &&
-                target_size.width  == info->current.width;
-  vert_equal  = target_size.y      == info->current.y &&
-                target_size.height == info->current.height;
-  constraint_already_satisfied =
-    (horiz_equal || !is_maximized_horizontally) &&
-    (vert_equal  || !is_maximized_vertically);
-  if (check_only || constraint_already_satisfied)
-    return constraint_already_satisfied;
-
-  /*** Enforce constraint ***/
-  if (is_maximized_horizontally)
-    {
-      info->current.x      = target_size.x;
-      info->current.width  = target_size.width;
-    }
-  if (is_maximized_vertically)
-    {
-      info->current.y      = target_size.y;
-      info->current.height = target_size.height;
-    }
-  return TRUE;
+  return constrain_window_mode (window, info, priority, PRIORITY_MAXIMIZATION,
+                                check_only, GR8_MODE_CONSTRAINT_MAXIMIZE);
 }
 
 static gboolean
@@ -1382,53 +1406,9 @@ constrain_tiling (MetaWindow         *window,
                   ConstraintPriority  priority,
                   gboolean            check_only)
 {
-  MetaTileMode tile_mode;
-  MtkRectangle target_size;
-  MtkRectangle min_size, max_size;
-  gboolean hminbad, vminbad;
-  gboolean horiz_equal, vert_equal;
-  gboolean constraint_already_satisfied;
-
-  if (priority > PRIORITY_TILING)
-    return TRUE;
-
-  /* Determine whether constraint applies; exit if it doesn't */
-  if (!meta_window_is_tiled_side_by_side (window))
-    return TRUE;
-
-  /* Calculate target_size - as the tile previews need this as well, we
-   * use an external function for the actual calculation
-   */
-  tile_mode = meta_window_config_get_tile_mode (window->config);
-  meta_window_get_tile_area (window, tile_mode, &target_size);
-
-  /* Check min size constraints; max size constraints are ignored as for
-   * maximized windows.
-   */
-  get_size_limits (window, &min_size, &max_size);
-  hminbad = target_size.width < min_size.width;
-  vminbad = target_size.height < min_size.height;
-  if (hminbad || vminbad)
-    return TRUE;
-
-  /* Determine whether constraint is already satisfied; exit if it is */
-  horiz_equal = target_size.x      == info->current.x &&
-                target_size.width  == info->current.width;
-  vert_equal  = target_size.y      == info->current.y &&
-                target_size.height == info->current.height;
-  constraint_already_satisfied = horiz_equal && vert_equal;
-  if (check_only || constraint_already_satisfied)
-    return constraint_already_satisfied;
-
-  /*** Enforce constraint ***/
-  info->current.x      = target_size.x;
-  info->current.width  = target_size.width;
-  info->current.y      = target_size.y;
-  info->current.height = target_size.height;
-
-  return TRUE;
+  return constrain_window_mode (window, info, priority, PRIORITY_TILING,
+                                check_only, GR8_MODE_CONSTRAINT_TILE);
 }
-
 
 static gboolean
 constrain_fullscreen (MetaWindow         *window,
@@ -1436,41 +1416,8 @@ constrain_fullscreen (MetaWindow         *window,
                       ConstraintPriority  priority,
                       gboolean            check_only)
 {
-  MtkRectangle monitor;
-  gboolean constraint_already_satisfied;
-
-  if (priority > PRIORITY_FULLSCREEN)
-    return TRUE;
-
-  /* Determine whether constraint applies; exit if it doesn't */
-  if (!meta_window_is_fullscreen (window))
-    return TRUE;
-
-  monitor = info->entire_monitor;
-
-#ifdef HAVE_XWAYLAND
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
-    {
-      MtkRectangle min_size, max_size;
-      gboolean too_big, too_small;
-
-      get_size_limits (window, &min_size, &max_size);
-      too_big = !mtk_rectangle_could_fit_rect (&monitor, &min_size);
-      too_small = !mtk_rectangle_could_fit_rect (&max_size, &monitor);
-      if (too_big || too_small)
-        return TRUE;
-    }
-#endif /* HAVE_XWAYLAND */
-
-  /* Determine whether constraint is already satisfied; exit if it is */
-  constraint_already_satisfied =
-    mtk_rectangle_equal (&info->current, &monitor);
-  if (check_only || constraint_already_satisfied)
-    return constraint_already_satisfied;
-
-  /*** Enforce constraint ***/
-  info->current = monitor;
-  return TRUE;
+  return constrain_window_mode (window, info, priority, PRIORITY_FULLSCREEN,
+                                check_only, GR8_MODE_CONSTRAINT_FULLSCREEN);
 }
 
 /* The Rust snapshot contains only the scalar inputs to each calculation. */
