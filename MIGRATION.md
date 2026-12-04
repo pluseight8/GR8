@@ -31,7 +31,7 @@ ownership or new non-Rust implementation code.
 | Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, anchored coordinates and region operations | Port the remaining popup, fixed-size and stateful placement rules |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
-| Window state | Rust updates canonical mode fields, dispatches configuration requests, owns pending-slot operations and computes edge constraints, restore geometry and tile geometry | Port the operations within each transition and focus handoff once their signal boundaries are covered |
+| Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
@@ -209,9 +209,19 @@ newer request during reentry, and continued Shell operation after
 synchronous unmanagement. The pinned original crashed in that last
 workload.
 
-The original effect routines still contain synchronous signal emission
-followed by more operations within one C call. Arbitrary reentry within
-those routines and physical display hotplug remain outside this evidence.
+Rust also selects tile versus untile and fullscreen entry versus exit.
+It sequences mode changes, compositor effects, notification and resize
+steps, checking the live request and output availability at their
+boundaries. The tile path retains match and drag handling. Fullscreen
+entry retains animation before setting the mode, followed by raise,
+notification and geometry. Native probes, live Wayland and XWayland
+comparisons, the axis regressions, and 11 upstream stacking cases passed.
+ELF symbols and GIR remained equal across the four libraries.
+
+C still owns the grouped effects that call the compositor, emit GObject
+signals and apply restored geometry. The two restore helpers contain
+some internal steps that can reenter before returning to Rust. Hardware
+hotplug and arbitrary callbacks inside those groups remain unverified.
 
 ## Rust source by component
 
@@ -235,7 +245,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 1896 | 218053 | 0.86% |
+| Mutter core and backends | 2013 | 218157 | 0.91% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

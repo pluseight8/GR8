@@ -2925,6 +2925,15 @@ meta_window_save_rect (MetaWindow *window)
 }
 
 static void
+notify_maximize_axes (MetaWindow *window)
+{
+  g_object_freeze_notify (G_OBJECT (window));
+  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_MAXIMIZED_HORIZONTALLY]);
+  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_MAXIMIZED_VERTICALLY]);
+  g_object_thaw_notify (G_OBJECT (window));
+}
+
+static void
 set_maximize_state (MetaWindow         *window,
                     MetaMaximizeFlags   directions,
                     const MtkRectangle *saved_rect)
@@ -2974,15 +2983,12 @@ set_maximize_state (MetaWindow         *window,
   if (window->monitor && window->monitor->in_fullscreen)
     meta_display_queue_check_fullscreen (window->display);
 
-  g_object_freeze_notify (G_OBJECT (window));
-  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_MAXIMIZED_HORIZONTALLY]);
-  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_MAXIMIZED_VERTICALLY]);
-  g_object_thaw_notify (G_OBJECT (window));
+  notify_maximize_axes (window);
 }
 
 static void
-maximize_window (MetaWindow       *window,
-                 MetaWindowConfig *config)
+prepare_maximize_window (MetaWindow       *window,
+                         MetaWindowConfig *config)
 {
   MetaMaximizeFlags directions = meta_window_config_get_maximize_flags (config);
   MtkRectangle *saved_rect = NULL;
@@ -3008,8 +3014,6 @@ maximize_window (MetaWindow       *window,
   if ((maximize_horizontally && !was_maximized_horizontally) ||
       (maximize_vertically   && !was_maximized_vertically))
     {
-      MetaMoveResizeFlags flags;
-
       if (meta_window_config_get_tile_mode (window->config) != META_TILE_NONE)
         {
           saved_rect = &window->saved_rect;
@@ -3021,24 +3025,19 @@ maximize_window (MetaWindow       *window,
         }
 
       set_maximize_state (window, directions, saved_rect);
-
-      MtkRectangle old_frame_rect, old_buffer_rect;
-
-      meta_window_get_frame_rect (window, &old_frame_rect);
-      meta_window_get_buffer_rect (window, &old_buffer_rect);
-
-      meta_compositor_size_change_window (window->display->compositor, window,
-                                          META_SIZE_CHANGE_MAXIMIZE,
-                                          &old_frame_rect, &old_buffer_rect);
-
-      flags = (META_MOVE_RESIZE_MOVE_ACTION |
-               META_MOVE_RESIZE_RESIZE_ACTION |
-               META_MOVE_RESIZE_STATE_CHANGED |
-               META_MOVE_RESIZE_CONSTRAIN |
-               META_MOVE_RESIZE_RECT_INVALID);
-
-      meta_window_move_resize (window, flags, window->unconstrained_rect);
     }
+}
+
+static void
+animate_maximize_window (MetaWindow *window)
+{
+  MtkRectangle old_frame_rect, old_buffer_rect;
+
+  meta_window_get_frame_rect (window, &old_frame_rect);
+  meta_window_get_buffer_rect (window, &old_buffer_rect);
+  meta_compositor_size_change_window (window->display->compositor, window,
+                                      META_SIZE_CHANGE_MAXIMIZE,
+                                      &old_frame_rect, &old_buffer_rect);
 }
 
 void
@@ -3323,19 +3322,17 @@ meta_window_is_tiled_right (MetaWindow *window)
          meta_window_is_tiled_side_by_side (window);
 }
 
-static void
-tile_window (MetaWindow       *window,
-             MetaWindowConfig *config)
+static gboolean
+prepare_tile_window (MetaWindow       *window,
+                     MetaWindowConfig *config)
 {
   MetaTileMode tile_mode = meta_window_config_get_tile_mode (config);
   const MtkRectangle *saved_rect = meta_window_config_get_saved_rect (config);
   MetaMaximizeFlags directions;
-  MetaWindowDrag *window_drag;
-  MetaWindow *tile_match;
   double old_tile_hfraction;
   double new_tile_hfraction;
 
-  g_return_if_fail (META_IS_WINDOW (window));
+  g_return_val_if_fail (META_IS_WINDOW (window), FALSE);
 
   meta_window_get_tile_fraction (window, config, &new_tile_hfraction);
   old_tile_hfraction = meta_window_config_get_tile_hfraction (window->config);
@@ -3346,7 +3343,7 @@ tile_window (MetaWindow       *window,
       meta_window_config_get_tile_monitor_number (config) ==
       meta_window_config_get_tile_monitor_number (window->config) &&
       old_tile_hfraction == new_tile_hfraction)
-    return;
+    return FALSE;
 
   meta_window_config_set_tile_mode (window->config, tile_mode);
 
@@ -3370,6 +3367,15 @@ tile_window (MetaWindow       *window,
 
   set_maximize_state (window, directions, saved_rect);
 
+  return TRUE;
+}
+
+static void
+animate_tile_window (MetaWindow *window)
+{
+  MetaWindowDrag *window_drag;
+  MetaWindow *tile_match;
+
   window_drag =
     meta_compositor_get_current_window_drag (window->display->compositor);
 
@@ -3378,41 +3384,15 @@ tile_window (MetaWindow       *window,
       !window_drag ||
       tile_match != meta_window_drag_get_window (window_drag))
     {
-      MtkRectangle old_frame_rect, old_buffer_rect;
-
-      meta_window_get_frame_rect (window, &old_frame_rect);
-      meta_window_get_buffer_rect (window, &old_buffer_rect);
-
-      meta_compositor_size_change_window (window->display->compositor, window,
-                                          META_SIZE_CHANGE_MAXIMIZE,
-                                          &old_frame_rect, &old_buffer_rect);
+      animate_maximize_window (window);
     }
-
-  meta_window_move_resize (window,
-                           (META_MOVE_RESIZE_MOVE_ACTION |
-                            META_MOVE_RESIZE_RESIZE_ACTION |
-                            META_MOVE_RESIZE_STATE_CHANGED |
-                            META_MOVE_RESIZE_CONSTRAIN),
-                           window->unconstrained_rect);
 }
 
 static void
-untile_window (Gr8ConfigDispatch *dispatch)
+untile_window (MetaWindow *window)
 {
-  MetaWindow *window = dispatch->window;
-
   meta_window_config_set_tile_monitor_number (window->config, -1);
   meta_window_config_set_tile_mode (window->config, META_TILE_NONE);
-  apply_maximize_config (dispatch);
-}
-
-static void
-apply_tile_config (Gr8ConfigDispatch *dispatch)
-{
-  if (meta_window_config_get_tile_mode (dispatch->config) != META_TILE_NONE)
-    tile_window (dispatch->window, dispatch->config);
-  else
-    untile_window (dispatch);
 }
 
 void
@@ -3634,20 +3614,21 @@ unmaximize_window (MetaWindow       *window,
                                           META_SIZE_CHANGE_UNMAXIMIZE,
                                           &old_frame_rect, &old_buffer_rect);
 
+      if (window->unmanaging)
+        return;
+
       meta_window_move_resize_internal (window, flags, place_flags,
                                         target_rect,
                                         NULL);
 
+      if (window->unmanaging)
+        return;
+
       meta_window_recalc_features (window);
       set_net_wm_state (window);
-      if (!window->monitor->in_fullscreen)
+      if (window->monitor && !window->monitor->in_fullscreen)
         meta_display_queue_check_fullscreen (window->display);
     }
-
-  g_object_freeze_notify (G_OBJECT (window));
-  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_MAXIMIZED_HORIZONTALLY]);
-  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_MAXIMIZED_VERTICALLY]);
-  g_object_thaw_notify (G_OBJECT (window));
 }
 
 void
@@ -3709,59 +3690,44 @@ meta_window_set_above (MetaWindow *window,
 static void
 set_fullscreen_state (MetaWindow  *window)
 {
-  if (!meta_window_is_fullscreen (window))
-    {
-      meta_topic (META_DEBUG_WINDOW_OPS,
-                  "Fullscreening %s", window->desc);
+  meta_topic (META_DEBUG_WINDOW_OPS,
+              "Fullscreening %s", window->desc);
 
-      window->saved_rect_fullscreen = meta_window_config_get_rect (window->config);
-
-      meta_window_config_set_is_fullscreen (window->config, TRUE);
-
-      meta_stack_freeze (window->display->stack);
-
-      meta_window_raise (window);
-      meta_stack_thaw (window->display->stack);
-
-      meta_window_recalc_features (window);
-      set_net_wm_state (window);
-
-      /* For the auto-minimize feature, if we fail to get focus */
-      meta_display_queue_check_fullscreen (window->display);
-
-      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_FULLSCREEN]);
-    }
+  window->saved_rect_fullscreen = meta_window_config_get_rect (window->config);
+  meta_window_config_set_is_fullscreen (window->config, TRUE);
 }
 
 static void
-fullscreen_window (MetaWindow       *window,
-                   MetaWindowConfig *config)
+raise_fullscreen_window (MetaWindow *window)
 {
-  g_return_if_fail (meta_window_config_get_is_fullscreen (config));
-  g_return_if_fail (META_IS_WINDOW (window));
-  g_return_if_fail (!window->override_redirect);
+  meta_stack_freeze (window->display->stack);
+  meta_window_raise (window);
+  meta_stack_thaw (window->display->stack);
+}
 
-  if (!meta_window_is_fullscreen (window))
-    {
-      MtkRectangle old_frame_rect, old_buffer_rect;
-      MetaMoveResizeFlags flags;
+static void
+publish_fullscreen_window (MetaWindow *window)
+{
+  meta_window_recalc_features (window);
+  set_net_wm_state (window);
 
-      meta_window_get_frame_rect (window, &old_frame_rect);
-      meta_window_get_buffer_rect (window, &old_buffer_rect);
+  /* For the auto-minimize feature, if we fail to get focus */
+  meta_display_queue_check_fullscreen (window->display);
 
-      meta_compositor_size_change_window (window->display->compositor,
-                                          window, META_SIZE_CHANGE_FULLSCREEN,
-                                          &old_frame_rect, &old_buffer_rect);
+  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_FULLSCREEN]);
+}
 
-      set_fullscreen_state (window);
+static void
+animate_fullscreen_window (MetaWindow *window)
+{
+  MtkRectangle old_frame_rect, old_buffer_rect;
 
-      flags = (META_MOVE_RESIZE_MOVE_ACTION |
-               META_MOVE_RESIZE_RESIZE_ACTION |
-               META_MOVE_RESIZE_STATE_CHANGED |
-               META_MOVE_RESIZE_CONSTRAIN |
-               META_MOVE_RESIZE_RECT_INVALID);
-      meta_window_move_resize (window, flags, window->unconstrained_rect);
-    }
+  meta_window_get_frame_rect (window, &old_frame_rect);
+  meta_window_get_buffer_rect (window, &old_buffer_rect);
+
+  meta_compositor_size_change_window (window->display->compositor,
+                                      window, META_SIZE_CHANGE_FULLSCREEN,
+                                      &old_frame_rect, &old_buffer_rect);
 }
 
 static void
@@ -3826,24 +3792,13 @@ unfullscreen_window (MetaWindow       *window,
                                           window, META_SIZE_CHANGE_UNFULLSCREEN,
                                           &old_frame_rect, &old_buffer_rect);
 
+      if (window->unmanaging)
+        return;
+
       meta_window_move_resize_internal (window, flags, place_flags,
                                         target_rect,
                                         NULL);
-
-      meta_display_queue_check_fullscreen (window->display);
-
-      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_FULLSCREEN]);
     }
-}
-
-static void
-apply_fullscreen_config (MetaWindow       *window,
-                         MetaWindowConfig *config)
-{
-  if (meta_window_config_get_is_fullscreen (config))
-    fullscreen_window (window, config);
-  else
-    unfullscreen_window (window, config);
 }
 
 static void
@@ -8855,6 +8810,9 @@ enum
   GR8_REMOVE_MAXIMIZE_AXES = 0,
   GR8_ADD_MAXIMIZE_AXES = 1,
   GR8_DEFER_MAXIMIZE = 2,
+  GR8_ANIMATE_MAXIMIZE = 3,
+  GR8_RESIZE_MAXIMIZE = 4,
+  GR8_NOTIFY_UNMAXIMIZE = 5,
 };
 
 __attribute__ ((visibility ("hidden")))
@@ -8890,11 +8848,26 @@ gr8_maximize_apply (gpointer context,
       unmaximize_window (dispatch->window, dispatch->config);
       return;
     case GR8_ADD_MAXIMIZE_AXES:
-      maximize_window (dispatch->window, dispatch->config);
+      prepare_maximize_window (dispatch->window, dispatch->config);
       return;
     case GR8_DEFER_MAXIMIZE:
       meta_window_queue_config (dispatch->window, dispatch->config,
                                 GR8_CONFIG_CONTINUE_MAXIMIZE);
+      return;
+    case GR8_ANIMATE_MAXIMIZE:
+      animate_maximize_window (dispatch->window);
+      return;
+    case GR8_RESIZE_MAXIMIZE:
+      meta_window_move_resize (dispatch->window,
+                               (META_MOVE_RESIZE_MOVE_ACTION |
+                                META_MOVE_RESIZE_RESIZE_ACTION |
+                                META_MOVE_RESIZE_STATE_CHANGED |
+                                META_MOVE_RESIZE_CONSTRAIN |
+                                META_MOVE_RESIZE_RECT_INVALID),
+                               dispatch->window->unconstrained_rect);
+      return;
+    case GR8_NOTIFY_UNMAXIMIZE:
+      notify_maximize_axes (dispatch->window);
       return;
     }
 
@@ -8905,6 +8878,137 @@ static void
 apply_maximize_config (Gr8ConfigDispatch *dispatch)
 {
   gr8_apply_maximize_transition (dispatch, gr8_maximize_read, gr8_maximize_apply);
+}
+
+enum
+{
+  GR8_MODE_CURRENT = 1 << 0,
+  GR8_MODE_HAS_OUTPUT = 1 << 1,
+  GR8_MODE_WANTS_TILE = 1 << 2,
+  GR8_MODE_TILE_MATCHES = 1 << 3,
+  GR8_MODE_WANTS_FULLSCREEN = 1 << 4,
+  GR8_MODE_IS_FULLSCREEN = 1 << 5,
+};
+
+enum
+{
+  GR8_MODE_CLEAR_TILE = 0,
+  GR8_MODE_APPLY_MAXIMIZE = 1,
+  GR8_MODE_PREPARE_TILE = 2,
+  GR8_MODE_ANIMATE_TILE = 3,
+  GR8_MODE_RESIZE_TILE = 4,
+  GR8_MODE_ANIMATE_FULLSCREEN = 5,
+  GR8_MODE_SET_FULLSCREEN = 6,
+  GR8_MODE_RAISE_FULLSCREEN = 7,
+  GR8_MODE_PUBLISH_FULLSCREEN = 8,
+  GR8_MODE_RESIZE_FULLSCREEN = 9,
+  GR8_MODE_RESTORE_FULLSCREEN = 10,
+  GR8_MODE_NOTIFY_UNFULLSCREEN = 11,
+  GR8_MODE_DEFER_FULLSCREEN = 12,
+};
+
+__attribute__ ((visibility ("hidden")))
+void gr8_apply_window_mode_transition (gpointer   context,
+                                       gboolean   fullscreen,
+                                       guint    (*read) (gpointer context),
+                                       gboolean (*apply) (gpointer context, guint effect));
+
+static guint
+gr8_mode_read (gpointer context)
+{
+  Gr8ConfigDispatch *dispatch = context;
+  MetaWindow *window = dispatch->window;
+  MetaTileMode requested_tile;
+  guint state = GR8_MODE_CURRENT;
+
+  if (window->unmanaging || gr8_config_is_superseded (dispatch))
+    return 0;
+
+  requested_tile = meta_window_config_get_tile_mode (dispatch->config);
+  if (!gr8_config_should_defer (window))
+    state |= GR8_MODE_HAS_OUTPUT;
+  if (requested_tile != META_TILE_NONE)
+    state |= GR8_MODE_WANTS_TILE;
+  if (meta_window_config_get_tile_mode (window->config) == requested_tile)
+    state |= GR8_MODE_TILE_MATCHES;
+  if (meta_window_config_get_is_fullscreen (dispatch->config))
+    state |= GR8_MODE_WANTS_FULLSCREEN;
+  if (meta_window_is_fullscreen (window))
+    state |= GR8_MODE_IS_FULLSCREEN;
+  return state;
+}
+
+static gboolean
+gr8_mode_apply (gpointer context,
+                 guint    effect)
+{
+  Gr8ConfigDispatch *dispatch = context;
+  MetaWindow *window = dispatch->window;
+  MetaMoveResizeFlags flags = (META_MOVE_RESIZE_MOVE_ACTION |
+                               META_MOVE_RESIZE_RESIZE_ACTION |
+                               META_MOVE_RESIZE_STATE_CHANGED |
+                               META_MOVE_RESIZE_CONSTRAIN);
+
+  switch (effect)
+    {
+    case GR8_MODE_CLEAR_TILE:
+      untile_window (window);
+      break;
+    case GR8_MODE_APPLY_MAXIMIZE:
+      apply_maximize_config (dispatch);
+      break;
+    case GR8_MODE_PREPARE_TILE:
+      return prepare_tile_window (window, dispatch->config);
+    case GR8_MODE_ANIMATE_TILE:
+      animate_tile_window (window);
+      break;
+    case GR8_MODE_RESIZE_FULLSCREEN:
+      flags |= META_MOVE_RESIZE_RECT_INVALID;
+      G_GNUC_FALLTHROUGH;
+    case GR8_MODE_RESIZE_TILE:
+      meta_window_move_resize (window, flags, window->unconstrained_rect);
+      break;
+    case GR8_MODE_ANIMATE_FULLSCREEN:
+      animate_fullscreen_window (window);
+      break;
+    case GR8_MODE_SET_FULLSCREEN:
+      set_fullscreen_state (window);
+      break;
+    case GR8_MODE_RAISE_FULLSCREEN:
+      raise_fullscreen_window (window);
+      break;
+    case GR8_MODE_PUBLISH_FULLSCREEN:
+      publish_fullscreen_window (window);
+      break;
+    case GR8_MODE_RESTORE_FULLSCREEN:
+      unfullscreen_window (window, dispatch->config);
+      break;
+    case GR8_MODE_NOTIFY_UNFULLSCREEN:
+      meta_display_queue_check_fullscreen (window->display);
+      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_FULLSCREEN]);
+      break;
+    case GR8_MODE_DEFER_FULLSCREEN:
+      meta_window_queue_config (window, dispatch->config, GR8_CONFIG_CONTINUE_FULLSCREEN);
+      break;
+    default:
+      g_assert_not_reached ();
+    }
+
+  return TRUE;
+}
+
+static void
+apply_tile_config (Gr8ConfigDispatch *dispatch)
+{
+  gr8_apply_window_mode_transition (dispatch, FALSE, gr8_mode_read, gr8_mode_apply);
+}
+
+static void
+apply_fullscreen_config (Gr8ConfigDispatch *dispatch)
+{
+  g_return_if_fail (!dispatch->window->override_redirect);
+
+  gr8_apply_window_mode_transition (dispatch, TRUE, gr8_mode_read, gr8_mode_apply);
 }
 
 /* Shared with window-dispatch.rs. The callbacks observe and apply the live
@@ -8999,7 +9103,7 @@ gr8_config_apply (gpointer context,
       apply_maximize_config (dispatch);
       return;
     case GR8_CONFIG_FULLSCREEN:
-      apply_fullscreen_config (window, config);
+      apply_fullscreen_config (dispatch);
       return;
     case GR8_CONFIG_MOVE_RESIZE:
       window->placed = TRUE;

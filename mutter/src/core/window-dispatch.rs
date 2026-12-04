@@ -129,6 +129,9 @@ enum MaximizeAction {
     RemoveAxes = 0,
     AddAxes = 1,
     Defer = 2,
+    AnimateAxes = 3,
+    ResizeAxes = 4,
+    NotifyRemovedAxes = 5,
 }
 
 fn maximize_transition<T>(
@@ -143,18 +146,31 @@ fn maximize_transition<T>(
 
     if state.current & !state.requested != 0 {
         apply(context, MaximizeAction::RemoveAxes);
+        if read(context).blocked != 0 {
+            return;
+        }
+        apply(context, MaximizeAction::NotifyRemovedAxes);
         // The unmaximize effect can synchronously reenter Mutter. Layout
         // changes, teardown and a nested request all affect the next step.
         state = read(context);
     }
 
     if state.blocked == 0 && state.requested & !state.current != 0 {
-        let action = if state.defer != 0 {
-            MaximizeAction::Defer
-        } else {
-            MaximizeAction::AddAxes
+        if state.defer != 0 {
+            apply(context, MaximizeAction::Defer);
+            return;
+        }
+        let can_resize = |view: MaximizeTransition| {
+            let axes = view.requested & 3;
+            view.blocked == 0 && view.defer == 0 && axes != 0 && view.current & axes == axes
         };
-        apply(context, action);
+        apply(context, MaximizeAction::AddAxes);
+        if can_resize(read(context)) {
+            apply(context, MaximizeAction::AnimateAxes);
+            if can_resize(read(context)) {
+                apply(context, MaximizeAction::ResizeAxes);
+            }
+        }
     }
 }
 
@@ -175,6 +191,113 @@ unsafe extern "C" fn gr8_apply_maximize_transition(
         |context| unsafe { read(*context) },
         // SAFETY: No GObject field is borrowed across an effect or reentry.
         |context, action| unsafe { apply(*context, action as c_uint) },
+    );
+}
+
+// Shared with window.c. A snapshot contains no borrowed GObject fields.
+const CURRENT: c_uint = 1 << 0;
+const HAS_OUTPUT: c_uint = 1 << 1;
+const WANTS_TILE: c_uint = 1 << 2;
+const TILE_MATCHES: c_uint = 1 << 3;
+const WANTS_FULLSCREEN: c_uint = 1 << 4;
+const IS_FULLSCREEN: c_uint = 1 << 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum ModeEffect {
+    ClearTile = 0,
+    ApplyMaximize = 1,
+    PrepareTile = 2,
+    AnimateTile = 3,
+    ResizeTile = 4,
+    AnimateFullscreen = 5,
+    SetFullscreen = 6,
+    RaiseFullscreen = 7,
+    PublishFullscreen = 8,
+    ResizeFullscreen = 9,
+    RestoreFullscreen = 10,
+    NotifyUnfullscreen = 11,
+    DeferFullscreen = 12,
+}
+
+fn mode_transition<T>(
+    context: &mut T,
+    fullscreen: bool,
+    mut read: impl FnMut(&mut T) -> c_uint,
+    mut apply: impl FnMut(&mut T, ModeEffect) -> bool,
+) {
+    let active = CURRENT | HAS_OUTPUT;
+    let before = read(context);
+    if before & active != active {
+        return;
+    }
+
+    if !fullscreen {
+        if before & WANTS_TILE == 0 {
+            apply(context, ModeEffect::ClearTile);
+            apply(context, ModeEffect::ApplyMaximize);
+        } else if apply(context, ModeEffect::PrepareTile)
+            && read(context) & (active | TILE_MATCHES) == active | TILE_MATCHES
+        {
+            apply(context, ModeEffect::AnimateTile);
+            if read(context) & (active | TILE_MATCHES) == active | TILE_MATCHES {
+                apply(context, ModeEffect::ResizeTile);
+            }
+        }
+        return;
+    }
+
+    let wants_fullscreen = before & WANTS_FULLSCREEN != 0;
+    if wants_fullscreen == (before & IS_FULLSCREEN != 0) {
+        return;
+    }
+    if wants_fullscreen {
+        apply(context, ModeEffect::AnimateFullscreen);
+        let state = read(context);
+        if state & (CURRENT | WANTS_FULLSCREEN | IS_FULLSCREEN) != CURRENT | WANTS_FULLSCREEN {
+            return;
+        }
+        if state & HAS_OUTPUT == 0 {
+            apply(context, ModeEffect::DeferFullscreen);
+            return;
+        }
+        apply(context, ModeEffect::SetFullscreen);
+        apply(context, ModeEffect::RaiseFullscreen);
+        let fullscreen_live = CURRENT | WANTS_FULLSCREEN | IS_FULLSCREEN;
+        if read(context) & fullscreen_live != fullscreen_live {
+            return;
+        }
+        apply(context, ModeEffect::PublishFullscreen);
+        let ready_fullscreen = fullscreen_live | HAS_OUTPUT;
+        if read(context) & ready_fullscreen == ready_fullscreen {
+            apply(context, ModeEffect::ResizeFullscreen);
+        }
+    } else {
+        apply(context, ModeEffect::RestoreFullscreen);
+        if read(context) & (CURRENT | IS_FULLSCREEN | WANTS_FULLSCREEN) == CURRENT {
+            apply(context, ModeEffect::NotifyUnfullscreen);
+        }
+    }
+}
+
+/// # Safety
+///
+/// The synchronous callbacks observe the pinned window and request and apply
+/// one of the listed effects. They may reenter with an independent context.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_apply_window_mode_transition(
+    mut context: *mut c_void,
+    fullscreen: c_int,
+    read: unsafe extern "C" fn(*mut c_void) -> c_uint,
+    apply: unsafe extern "C" fn(*mut c_void, c_uint) -> c_int,
+) {
+    mode_transition(
+        &mut context,
+        fullscreen != 0,
+        // SAFETY: The caller provides a synchronous snapshot of live fields.
+        |context| unsafe { read(*context) },
+        // SAFETY: Rust holds no GObject field references across the effect.
+        |context, effect| unsafe { apply(*context, effect as c_uint) != 0 },
     );
 }
 
@@ -369,12 +492,94 @@ mod tests {
                         window.current = axes;
                         window.blocked = blocked;
                         window.defer = defer;
-                    } else {
+                    } else if matches!(effect, AddAxes | Defer) {
                         actions[1] = Some(effect);
                     }
                 },
             );
             assert_eq!(context.1, [Some(RemoveAxes), expected]);
         }
+    }
+
+    #[test]
+    fn fullscreen_order_rechecks_after_effects() {
+        use ModeEffect::*;
+
+        let sequence = |change: Option<(ModeEffect, c_uint)>| {
+            let mut context = (CURRENT | HAS_OUTPUT | WANTS_FULLSCREEN, [None; 5], 0);
+            mode_transition(
+                &mut context,
+                true,
+                |(state, _, _)| *state,
+                |(state, effects, count), effect| {
+                    effects[*count] = Some(effect);
+                    *count += 1;
+                    if effect == SetFullscreen {
+                        *state |= IS_FULLSCREEN;
+                    }
+                    if let Some((after, clear)) = change
+                        && effect == after
+                    {
+                        *state &= !clear;
+                    }
+                    true
+                },
+            );
+            context.1
+        };
+        assert_eq!(
+            sequence(None),
+            [
+                Some(AnimateFullscreen),
+                Some(SetFullscreen),
+                Some(RaiseFullscreen),
+                Some(PublishFullscreen),
+                Some(ResizeFullscreen)
+            ]
+        );
+        assert_eq!(
+            sequence(Some((AnimateFullscreen, HAS_OUTPUT))),
+            [
+                Some(AnimateFullscreen),
+                Some(DeferFullscreen),
+                None,
+                None,
+                None
+            ]
+        );
+        assert_eq!(
+            sequence(Some((PublishFullscreen, CURRENT))),
+            [
+                Some(AnimateFullscreen),
+                Some(SetFullscreen),
+                Some(RaiseFullscreen),
+                Some(PublishFullscreen),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn tiling_does_not_resize_after_animation_supersedes_it() {
+        use ModeEffect::*;
+
+        let mut context = (CURRENT | HAS_OUTPUT | WANTS_TILE | TILE_MATCHES, [None; 3]);
+        mode_transition(
+            &mut context,
+            false,
+            |(state, _)| *state,
+            |(state, effects), effect| {
+                match effect {
+                    PrepareTile => effects[0] = Some(effect),
+                    AnimateTile => {
+                        effects[1] = Some(effect);
+                        *state &= !CURRENT;
+                    }
+                    _ => effects[2] = Some(effect),
+                }
+                true
+            },
+        );
+        assert_eq!(context.1, [Some(PrepareTile), Some(AnimateTile), None]);
     }
 }

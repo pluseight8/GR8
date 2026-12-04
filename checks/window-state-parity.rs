@@ -430,10 +430,20 @@ static Gr8MaximizeTransition read_axes(void *context) {
 
 static void apply_axes(void *context, unsigned action) {
     MaximizeProbe *probe = context;
-    assert(action < 2);
-    probe->actions |= 1U << action;
-    if (action == 0)
+    switch (action) {
+    case 0:
+        probe->actions |= 1;
         probe->state.current &= probe->state.requested;
+        break;
+    case 1:
+        probe->actions |= 2;
+        probe->state.current |= probe->state.requested;
+        break;
+    case 3: case 4: case 5:
+        break;
+    default:
+        assert(0);
+    }
 }
 
 void eval_port(const Probe *input, Decisions *output) {
