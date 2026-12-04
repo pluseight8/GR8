@@ -260,8 +260,74 @@ jobs:
           done
           build/probe-focus-reentry || status=1
           exit "$status"
+      - name: Compare live Wayland and XWayland activation requests
+        id: focus-activation-live
+        if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
+        env:
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          GLYCIN_DISABLE_SANDBOX: i-know-the-risks
+          LIBGL_ALWAYS_SOFTWARE: 1
+          __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
+        run: |
+          cargo build --locked --manifest-path settings/Cargo.toml --target-dir build/focus-client \
+            --example wayland-activation-replay
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY XAUTHORITY
+          install -d -m 700 /run/test /home/test
+          install -d -m 1777 /tmp/.X11-unix
+          export XDG_RUNTIME_DIR=/run/test WAYLAND_DISPLAY=wayland-0 HOME=/home/test
+          status=0
+          for tree in original mutter; do
+            mkdir -p "build/focus-activation-live/$tree"
+            for mode in wayland-replay x11-stale; do
+              timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" <<'SESSION' || status=1
+          set -euo pipefail
+          workspace="$PWD"
+          native_build="$workspace/build/$1"
+          log="$workspace/build/focus-activation-live/$1/$2"
+          export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+          export GSETTINGS_SCHEMA_DIR="$native_build/data"
+          cd "$native_build"
+          options=(--wayland --headless --virtual-monitor 1280x800)
+          if [[ "$2" == wayland-replay ]]; then options+=(--no-x11); fi
+          ./src/mutter --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" \
+            "${options[@]}" > "$log-compositor.log" 2>&1 &
+          compositor=$!
+          cleanup() {
+            kill "$compositor" 2>/dev/null || true
+            wait "$compositor" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in {1..80}; do
+            if [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then break; fi
+            kill -0 "$compositor"
+            sleep .1
+          done
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          if [[ "$2" == wayland-replay ]]; then
+            gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
+            WAYLAND_DEBUG=client "$workspace/build/focus-client/debug/examples/wayland-activation-replay" \
+              > "$log-trace.log" 2> "$log-client.log"
+          else
+            DISPLAY=$(sed -nE 's/.*Using public X11 display (:[[:digit:]]+),.*/\1/p' "$log-compositor.log")
+            XAUTHORITY=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type f -name '.mutter-Xwaylandauth.*')
+            test -S "/tmp/.X11-unix/X${DISPLAY#:}"
+            test -s "$XAUTHORITY"
+            export DISPLAY XAUTHORITY
+            GR8_XWAYLAND_STATE_TEST=stale-activation "$workspace/build/probe-xwayland-geometry" \
+              > "$log-trace.log" 2> "$log-client.log"
+          fi
+          kill -0 "$compositor"
+          SESSION
+            done
+          done
+          for mode in wayland-replay x11-stale; do
+            diff -u "build/focus-activation-live/original/$mode-trace.log" \
+              "build/focus-activation-live/mutter/$mode-trace.log" || status=1
+          done
+          exit "$status"
       - name: Preserve failing native test diagnostics
-        if: ${{ failure() && (steps.native-scenarios.outcome == 'failure' || steps.focus-reentry.outcome == 'failure') }}
+        if: ${{ failure() && (steps.native-scenarios.outcome == 'failure' || steps.focus-reentry.outcome == 'failure' || steps.focus-activation-live.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutter-native-test-results-${{ github.run_attempt }}
@@ -269,3 +335,4 @@ jobs:
             build/*/meson-logs/geometry-*.junit.xml
             build/*/meson-logs/focus-*.junit.xml
             build/focus-reentry/*/*.log
+            build/focus-activation-live/*/*.log

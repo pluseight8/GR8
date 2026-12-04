@@ -285,6 +285,16 @@ switching workspaces, raising the window and requesting attention.
 Wayland token lifetime and serial validation and X11 protocol effects
 remain in their backend implementations.
 
+The standalone activation probes also compare live compositor sessions.
+A valid Wayland token is consumed on its issuer, then replayed against
+another mapped window with the same seat, surface and serial. Replay
+leaves focus unchanged. A fresh token transfers focus in `leave → enter`
+order. In the XWayland probe a real X server timestamp comes from
+`PropertyNotify`. A stale `_NET_ACTIVE_WINDOW` request keeps the active
+window and marks the minimized target for attention. A fresh request
+restores and focuses the target and clears attention. CI compares the
+stable client traces and retains raw logs on failure.
+
 The focus selection probe checks 4,096 generated and 72 directed traces
 against the pinned workspace source. It covers click, mouse and sloppy
 policy, pointer hit testing at fractional and shared edges, ancestor

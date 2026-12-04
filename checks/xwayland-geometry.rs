@@ -46,10 +46,24 @@ struct ConfigureEvent {
     override_redirect: c_int,
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct PropertyEvent {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut Display,
+    window: Window,
+    atom: c_ulong,
+    time: c_ulong,
+    state: c_int,
+}
+
 #[repr(C)]
 union Event {
     client_message: ClientMessage,
     configure: ConfigureEvent,
+    property: PropertyEvent,
     pad: [c_long; 24],
 }
 
@@ -135,6 +149,22 @@ unsafe extern "C" {
     fn XNextEvent(display: *mut Display, event: *mut Event) -> c_int;
     fn XSelectInput(display: *mut Display, window: Window, mask: c_long) -> c_int;
     fn XGetGeometry(
+    fn XChangeProperty(
+        display: *mut Display,
+        window: Window,
+        property: c_ulong,
+        type_: c_ulong,
+        format: c_int,
+        mode: c_int,
+        data: *const c_uchar,
+        count: c_int,
+    ) -> c_int;
+    fn XCheckWindowEvent(
+        display: *mut Display,
+        window: Window,
+        mask: c_long,
+        event: *mut Event,
+    ) -> c_int;
         display: *mut Display,
         window: Window,
         root: *mut Window,
@@ -245,6 +275,51 @@ impl Connection {
         }
     }
 }
+
+    fn set_cardinal(&self, window: Window, property: c_ulong, value: u32) {
+        let value = c_ulong::from(value);
+        // SAFETY: Xlib copies one format-32 XA_CARDINAL from the live slot.
+        unsafe {
+            XChangeProperty(
+                self.0,
+                window,
+                property,
+                6,
+                32,
+                0,
+                (&raw const value).cast(),
+                1,
+            );
+            XSync(self.0, 0);
+        }
+    }
+
+    fn server_time(&self, window: Window) -> u32 {
+        const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
+        let sample = self.atom(c"_GR8_TEST_TIMESTAMP");
+        // SAFETY: This test window belongs to the live local connection.
+        unsafe { XSelectInput(self.0, window, PROPERTY_CHANGE_MASK) };
+        self.set_cardinal(window, sample, 1);
+        let mut timestamp = None;
+        until("X server timestamp from PropertyNotify", || {
+            let mut event = Event { pad: [0; 24] };
+            // SAFETY: The mask selects PropertyNotify. Xlib writes a full
+            // event before returning true. The storage and window are live.
+            unsafe {
+                while XCheckWindowEvent(self.0, window, PROPERTY_CHANGE_MASK, &mut event) != 0 {
+                    let property = event.property;
+                    if property.atom == sample {
+                        timestamp = Some(property.time as u32);
+                        return true;
+                    }
+                }
+            }
+            false
+        });
+        let timestamp = timestamp.unwrap();
+        assert_ne!(timestamp, 0, "X server time must differ from CurrentTime");
+        timestamp
+    }
 
 impl Drop for Connection {
     fn drop(&mut self) {
@@ -611,7 +686,7 @@ impl VirtualKeyboard {
     }
 }
 
-fn until(name: &str, check: impl Fn() -> bool) {
+fn until(name: &str, mut check: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !check() {
         assert!(Instant::now() < deadline, "timed out waiting for {name}");
@@ -624,6 +699,48 @@ const MAX_V: &CStr = c"_NET_WM_STATE_MAXIMIZED_VERT";
 const FULLSCREEN: &CStr = c"_NET_WM_STATE_FULLSCREEN";
 const HIDDEN: &CStr = c"_NET_WM_STATE_HIDDEN";
 
+const DEMANDS_ATTENTION: &CStr = c"_NET_WM_STATE_DEMANDS_ATTENTION";
+
+fn check_stale_activation(connection: &Connection) {
+    let subject = Client::open(connection, SizeHints::default(), 280, 190);
+    until("activation target managed", || subject.is_managed());
+    subject.minimize();
+    until("activation target minimized", || {
+        subject.wm_state() == Some(3)
+    });
+    let front = Client::open(connection, SizeHints::default(), 440, 300);
+    until("foreground window managed", || front.is_managed());
+    front.activate();
+    until("foreground window focused", || front.active());
+    assert!(!subject.has_state(DEMANDS_ATTENTION));
+
+    let user_time = connection.server_time(front.id);
+    connection.set_cardinal(front.id, connection.atom(c"_NET_WM_USER_TIME"), user_time);
+    let mut stale = user_time.wrapping_sub(250);
+    if stale == 0 {
+        stale = stale.wrapping_sub(1);
+    }
+    let request = |timestamp| {
+        connection.send(
+            subject.root,
+            subject.id,
+            c"_NET_ACTIVE_WINDOW",
+            [1, timestamp as c_long, front.id as c_long, 0, 0],
+        );
+    };
+    request(stale);
+    until("stale window requests attention", || {
+        subject.has_state(DEMANDS_ATTENTION)
+    });
+    assert!(front.active() && !subject.active() && subject.wm_state() == Some(3));
+    println!("activation stale: foreground retained, target minimized, demands-attention set");
+
+    request(connection.server_time(front.id));
+    until("fresh activation restores and focuses the target", || {
+        subject.active() && subject.is_managed() && !subject.has_state(DEMANDS_ATTENTION)
+    });
+    println!("activation fresh: target focused and restored, demands-attention cleared");
+}
 fn state_observation(name: &str, client: &Client<'_>) {
     println!(
         "state {name} {:?} wm={} active={} max_h={} max_v={} fullscreen={} hidden={}",
@@ -1012,7 +1129,8 @@ fn main() {
         match mode.as_str() {
             "single" | "mixed" => check_states(&connection, mode == "mixed"),
             "iconic" => check_initial_iconic_state(&connection),
-            _ => panic!("Expected single, mixed, or iconic state probe"),
+            "stale-activation" => check_stale_activation(&connection),
+            _ => panic!("Expected single, mixed, iconic, or stale-activation probe"),
         }
         return;
     }

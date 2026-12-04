@@ -19,13 +19,17 @@ path = "../checks/window-placement.rs"
 name = "wayland-config-trace"
 path = "../checks/wayland-config-trace.rs"
 
+[[example]]
+name = "wayland-activation-replay"
+path = "../checks/wayland-activation-replay.rs"
+
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
 
 [dev-dependencies]
 wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32.13", features = ["client"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
 [lints.rust]
 unsafe_code = "forbid"
