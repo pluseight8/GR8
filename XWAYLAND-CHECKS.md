@@ -12,6 +12,8 @@ set -euo pipefail
 meson install -C build/original --no-rebuild --destdir "$W/placement-original"
 meson install -C build/mutter --no-rebuild --destdir "$W/placement-fork"
 rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o "$W/xwayland-geometry"
+rustc --edition 2024 -D warnings --crate-type cdylib \
+  checks/window-config-signals.rs -o "$W/window-config-signals.so"
 
 xwayland_probe() {
   local tree="$1" monitor="$2" stage="$3" scenario="${4:-geometry}" pattern expected
@@ -28,6 +30,7 @@ xwayland_probe() {
     --setenv MESA_LOADER_DRIVER_OVERRIDE swrast --setenv GIO_USE_VFS local \
     --setenv GR8_XWAYLAND_STATE_TEST "$scenario" \
     --ro-bind "$W/xwayland-geometry" /geometry-probe \
+    --ro-bind "$W/window-config-signals.so" /window-config-signals.so \
     --ro-bind "$M/$lib" /reference.so --ro-bind "$M/$mtk" /reference-mtk.so \
     --bind "$out" /output \
     timeout 55 dbus-run-session bash -ec '
@@ -36,7 +39,12 @@ xwayland_probe() {
       glib-compile-schemas /usr/share/glib-2.0/schemas
       monitors=(--virtual-monitor "$1")
       if [[ "$GR8_XWAYLAND_STATE_TEST" == mixed ]]; then monitors+=(--virtual-monitor 1600x1000); fi
-      gnome-shell --wayland --headless "${monitors[@]}" >/output/shell.log 2>&1 &
+      trace=()
+      if [[ "$GR8_XWAYLAND_STATE_TEST" == mixed ]]; then
+        trace=(GR8_WINDOW_CONFIG_TRACE=xwayland LD_PRELOAD=/window-config-signals.so)
+      fi
+      env "${trace[@]}" gnome-shell --wayland --headless "${monitors[@]}" \
+        >/output/shell.log 2>&1 &
       pid=$!
       trap "kill \"$pid\"; wait \"$pid\"" EXIT
       gdbus wait --session org.gnome.Shell --timeout 12
@@ -91,6 +99,13 @@ for scenario in single mixed iconic; do
   cmp "$W/xwayland-original-1440x900-$scenario/coordinates.txt" \
       "$W/xwayland-fork-1440x900-$scenario/coordinates.txt"
 done
+
+for tree in original fork; do
+  out="$W/xwayland-$tree-1440x900-mixed"
+  grep '^gobject ' "$out/shell.log" >"$out/gobject.txt"
+done
+cmp "$W/xwayland-original-1440x900-mixed/gobject.txt" \
+    "$W/xwayland-fork-1440x900-mixed/gobject.txt"
 ```
 
 The probe maps X11 clients with standard `WM_NORMAL_HINTS`. It waits for
@@ -114,5 +129,13 @@ coordinates can use a different scale from the logical Wayland layout.
 The iconic case requests the initial minimized state via ICCCM hints.
 The preceding window keeps focus until the test restores and activates
 the new client.
+
+The mixed run also compares the order and values of Mutter's GObject
+signals from the actual XWayland windows. It recorded 113 matching
+events with the pinned reference and cleaned fork. The comparison uses
+coordinates, property values and workspace indices without X11 window
+IDs or timestamps. XWayland's internal Wayland messages and X11 request
+serials are outside this trace.
+
 Hardware acceleration, clipboard and broader X11 input behavior require
 separate checks.

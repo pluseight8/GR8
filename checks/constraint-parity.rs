@@ -119,7 +119,7 @@ fn build_adapter(directory: &Path) -> std::path::PathBuf {
         ])
         .arg(&code)
         .arg("build/mutter/src/gr8-placement.o")
-        .args(["-lglib-2.0", "-lm", "-o"])
+        .args(["-lgobject-2.0", "-lglib-2.0", "-lm", "-o"])
         .arg(&library)
         .status()
         .expect("run native compiler");

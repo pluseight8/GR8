@@ -160,3 +160,26 @@ for tree in original mutter; do
 done
 cmp build/window-config-original.txt build/window-config-mutter.txt
 ```
+
+## Window configuration dispatch and edge comparison
+
+After building the fork, compare its linked Rust entry points with the
+dispatcher, queue, and edge updater extracted from the pinned 51.1 commit.
+The native fixture supplies observable window effects and uses real GObjects
+in the pending slot.
+
+```bash
+set -euo pipefail
+rustc --edition 2024 -D warnings checks/window-dispatch-parity.rs \
+  -o build/window-dispatch-parity-check
+build/window-dispatch-parity-check
+```
+
+The test covers the ordering of tile, maximize, fullscreen and geometry,
+including booleans changed by a synchronous callback. Separate lifecycle
+assertions cover unmanage and loss of all outputs between actions, pending
+request replacement and reentry during weak notification. The edge check
+covers both maximization axes, four tile modes, tile matches, and unrecognized
+input values. Run the [live Wayland trace](DISPLAY-CHECKS.md#configure-and-signal-order)
+and [XWayland checks](XWAYLAND-CHECKS.md) to verify compositor and client
+effects with the same staged Shell.

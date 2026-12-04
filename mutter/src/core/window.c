@@ -2851,6 +2851,18 @@ G_STATIC_ASSERT (META_TILE_NONE == 0);
 G_STATIC_ASSERT (META_TILE_LEFT == 1);
 G_STATIC_ASSERT (META_TILE_RIGHT == 2);
 G_STATIC_ASSERT (META_TILE_MAXIMIZED == 3);
+G_STATIC_ASSERT (META_EDGE_CONSTRAINT_NONE == 0);
+G_STATIC_ASSERT (META_EDGE_CONSTRAINT_WINDOW == 1);
+G_STATIC_ASSERT (META_EDGE_CONSTRAINT_MONITOR == 2);
+G_STATIC_ASSERT (sizeof (MetaEdgeConstraint) == sizeof (guint));
+G_STATIC_ASSERT (G_ALIGNOF (MetaEdgeConstraint) == G_ALIGNOF (guint));
+G_STATIC_ASSERT (sizeof (((MetaWindow *) 0)->edge_constraints) == 4 * sizeof (guint));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.right) -
+                 G_STRUCT_OFFSET (MetaWindow, edge_constraints.top) == sizeof (guint));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.bottom) -
+                 G_STRUCT_OFFSET (MetaWindow, edge_constraints.top) == 2 * sizeof (guint));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.left) -
+                 G_STRUCT_OFFSET (MetaWindow, edge_constraints.top) == 3 * sizeof (guint));
 
 enum
 {
@@ -2880,6 +2892,12 @@ void gr8_tile_window_area (const MtkRectangle *work_area,
                            double              fraction,
                            guint               mode,
                            MtkRectangle       *tile_area);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_window_edge_constraints (guint    tile_mode,
+                                   guint    maximize,
+                                   gboolean has_match,
+                                   gpointer edges);
 
 __attribute__ ((visibility ("hidden")))
 double gr8_tile_fraction (guint    mode,
@@ -3266,58 +3284,12 @@ meta_window_update_tile_fraction (MetaWindow *window,
 static void
 update_edge_constraints (MetaWindow *window)
 {
-  switch (meta_window_config_get_tile_mode (window->config))
-    {
-    case META_TILE_NONE:
-      window->edge_constraints.top = META_EDGE_CONSTRAINT_NONE;
-      window->edge_constraints.right = META_EDGE_CONSTRAINT_NONE;
-      window->edge_constraints.bottom = META_EDGE_CONSTRAINT_NONE;
-      window->edge_constraints.left = META_EDGE_CONSTRAINT_NONE;
-      break;
+  MetaWindowConfig *config = window->config;
 
-    case META_TILE_MAXIMIZED:
-      window->edge_constraints.top = META_EDGE_CONSTRAINT_MONITOR;
-      window->edge_constraints.right = META_EDGE_CONSTRAINT_MONITOR;
-      window->edge_constraints.bottom = META_EDGE_CONSTRAINT_MONITOR;
-      window->edge_constraints.left = META_EDGE_CONSTRAINT_MONITOR;
-      break;
-
-    case META_TILE_LEFT:
-      window->edge_constraints.top = META_EDGE_CONSTRAINT_MONITOR;
-
-      if (meta_window_config_get_tile_match (window->config))
-        window->edge_constraints.right = META_EDGE_CONSTRAINT_WINDOW;
-      else
-        window->edge_constraints.right = META_EDGE_CONSTRAINT_NONE;
-
-      window->edge_constraints.bottom = META_EDGE_CONSTRAINT_MONITOR;
-      window->edge_constraints.left = META_EDGE_CONSTRAINT_MONITOR;
-      break;
-
-    case META_TILE_RIGHT:
-      window->edge_constraints.top = META_EDGE_CONSTRAINT_MONITOR;
-      window->edge_constraints.right = META_EDGE_CONSTRAINT_MONITOR;
-      window->edge_constraints.bottom = META_EDGE_CONSTRAINT_MONITOR;
-
-      if (meta_window_config_get_tile_match (window->config))
-        window->edge_constraints.left = META_EDGE_CONSTRAINT_WINDOW;
-      else
-        window->edge_constraints.left = META_EDGE_CONSTRAINT_NONE;
-      break;
-    }
-
-  /* h/vmaximize also modify the edge constraints */
-  if (meta_window_config_is_maximized_vertically (window->config))
-    {
-      window->edge_constraints.top = META_EDGE_CONSTRAINT_MONITOR;
-      window->edge_constraints.bottom = META_EDGE_CONSTRAINT_MONITOR;
-    }
-
-  if (meta_window_config_is_maximized_horizontally (window->config))
-    {
-      window->edge_constraints.right = META_EDGE_CONSTRAINT_MONITOR;
-      window->edge_constraints.left = META_EDGE_CONSTRAINT_MONITOR;
-    }
+  gr8_window_edge_constraints (meta_window_config_get_tile_mode (config),
+                               meta_window_config_get_maximize_flags (config),
+                               meta_window_config_get_tile_match (config) != NULL,
+                               &window->edge_constraints);
 }
 
 gboolean
@@ -4794,6 +4766,7 @@ meta_window_idle_move_resize (MetaWindow *window)
   MetaBackend *backend = backend_from_window (window);
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
+  g_autoptr (MetaWindowConfig) pending = NULL;
   MetaMoveResizeFlags flags;
 
   meta_window_unqueue (window, META_QUEUE_MOVE_RESIZE);
@@ -4804,10 +4777,10 @@ meta_window_idle_move_resize (MetaWindow *window)
   if (!meta_window_is_ready (window))
     return;
 
-  if (priv->pending_config)
+  pending = meta_window_take_pending_config (window);
+  if (pending)
     {
-      meta_window_process_config (window, priv->pending_config);
-      g_clear_object (&priv->pending_config);
+      meta_window_process_config (window, pending);
       return;
     }
 
@@ -8824,13 +8797,20 @@ tile_config_changed (MetaWindow       *window,
   return FALSE;
 }
 
+__attribute__ ((visibility ("hidden")))
+void gr8_queue_window_config (gpointer *slot,
+                              gpointer  config);
+
+__attribute__ ((visibility ("hidden")))
+gpointer gr8_take_window_config (gpointer *slot);
+
 static void
 meta_window_queue_config (MetaWindow       *window,
                           MetaWindowConfig *config)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  g_set_object (&priv->pending_config, config);
+  gr8_queue_window_config ((gpointer *) &priv->pending_config, config);
 }
 
 MetaWindowConfig *
@@ -8838,69 +8818,128 @@ meta_window_take_pending_config (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  return g_steal_pointer (&priv->pending_config);
+  return gr8_take_window_config ((gpointer *) &priv->pending_config);
+}
+
+/* Shared with window-dispatch.rs. The callbacks observe and apply the live
+ * GObject state on the compositor thread. */
+typedef enum
+{
+  GR8_CONFIG_UNMANAGING = 0,
+  GR8_CONFIG_DEFER = 1,
+  GR8_CONFIG_TILE_CHANGED = 2,
+  GR8_CONFIG_MAXIMIZE_CHANGED = 3,
+  GR8_CONFIG_FULLSCREEN_CHANGED = 4,
+  GR8_CONFIG_FLOATING_GEOMETRY = 5,
+  GR8_CONFIG_HAS_POSITION = 6,
+} Gr8ConfigQuery;
+
+typedef enum
+{
+  GR8_CONFIG_QUEUE = 0,
+  GR8_CONFIG_TILE = 1,
+  GR8_CONFIG_MAXIMIZE = 2,
+  GR8_CONFIG_FULLSCREEN = 3,
+  GR8_CONFIG_MOVE_RESIZE = 4,
+  GR8_CONFIG_RESIZE = 5,
+  GR8_CONFIG_QUEUE_IF_EMPTY = 6,
+} Gr8ConfigAction;
+
+typedef struct
+{
+  MetaWindow *window;
+  MetaWindowConfig *config;
+} Gr8ConfigDispatch;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_process_window_config (gpointer   context,
+                                gboolean (*probe) (gpointer context, guint query),
+                                void     (*apply) (gpointer context, guint action));
+
+static gboolean
+gr8_config_probe (gpointer context,
+                  guint    query)
+{
+  Gr8ConfigDispatch *dispatch = context;
+  MetaWindow *window = dispatch->window;
+  MetaWindowConfig *config = dispatch->config;
+
+  switch ((Gr8ConfigQuery) query)
+    {
+    case GR8_CONFIG_UNMANAGING:
+      return window->unmanaging;
+    case GR8_CONFIG_DEFER:
+      return meta_monitor_manager_is_headless (
+               meta_backend_get_monitor_manager (backend_from_window (window))) ||
+             !meta_window_is_ready (window);
+    case GR8_CONFIG_TILE_CHANGED:
+      return tile_config_changed (window, config);
+    case GR8_CONFIG_MAXIMIZE_CHANGED:
+      return meta_window_config_get_maximize_flags (config) !=
+             meta_window_config_get_maximize_flags (window->config);
+    case GR8_CONFIG_FULLSCREEN_CHANGED:
+      return meta_window_config_get_is_fullscreen (config) !=
+             meta_window_config_get_is_fullscreen (window->config);
+    case GR8_CONFIG_FLOATING_GEOMETRY:
+      return meta_window_config_is_floating (config) && !window->override_redirect;
+    case GR8_CONFIG_HAS_POSITION:
+      return meta_window_config_has_position (config);
+    }
+
+  g_assert_not_reached ();
+}
+
+static void
+gr8_config_apply (gpointer context,
+                  guint    action)
+{
+  Gr8ConfigDispatch *dispatch = context;
+  MetaWindow *window = dispatch->window;
+  MetaWindowConfig *config = dispatch->config;
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  MetaMoveResizeFlags flags = (META_MOVE_RESIZE_RESIZE_ACTION |
+                               META_MOVE_RESIZE_CONSTRAIN);
+
+  switch ((Gr8ConfigAction) action)
+    {
+    case GR8_CONFIG_QUEUE_IF_EMPTY:
+      /* A nested request may have already filled the pending slot. */
+      if (priv->pending_config)
+        return;
+      G_GNUC_FALLTHROUGH;
+    case GR8_CONFIG_QUEUE:
+      meta_window_queue_config (window, config);
+      return;
+    case GR8_CONFIG_TILE:
+      apply_tile_config (window, config);
+      return;
+    case GR8_CONFIG_MAXIMIZE:
+      apply_maximize_config (window, config);
+      return;
+    case GR8_CONFIG_FULLSCREEN:
+      apply_fullscreen_config (window, config);
+      return;
+    case GR8_CONFIG_MOVE_RESIZE:
+      window->placed = TRUE;
+      flags |= META_MOVE_RESIZE_MOVE_ACTION;
+      G_GNUC_FALLTHROUGH;
+    case GR8_CONFIG_RESIZE:
+      meta_window_move_resize (window, flags, meta_window_config_get_rect (config));
+      return;
+    }
+
+  g_assert_not_reached ();
 }
 
 void
 meta_window_process_config (MetaWindow       *window,
                             MetaWindowConfig *config)
 {
-  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
-  MetaBackend *backend = backend_from_window (window);
-  MetaMonitorManager *monitor_manager =
-    meta_backend_get_monitor_manager (backend);
-  gboolean did_apply = FALSE;
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+  g_autoptr (MetaWindowConfig) held_config = g_object_ref (config);
+  Gr8ConfigDispatch dispatch = { held_window, held_config };
 
-  if (meta_monitor_manager_is_headless (monitor_manager) ||
-      !priv->is_ready)
-    {
-      meta_window_queue_config (window, config);
-      return;
-    }
-
-  if (tile_config_changed (window, config))
-    {
-      apply_tile_config (window, config);
-      did_apply = TRUE;
-    }
-  else if (meta_window_config_get_maximize_flags (config) !=
-           meta_window_config_get_maximize_flags (window->config))
-    {
-      apply_maximize_config (window, config);
-      did_apply = TRUE;
-    }
-
-  if (meta_window_config_get_is_fullscreen (config) !=
-      meta_window_config_get_is_fullscreen (window->config))
-    {
-      apply_fullscreen_config (window, config);
-      did_apply = TRUE;
-    }
-
-  if (!did_apply &&
-      meta_window_config_is_floating (config) &&
-      !window->override_redirect)
-    {
-      MtkRectangle rect = meta_window_config_get_rect (config);
-
-      if (meta_window_config_has_position (config))
-        {
-          window->placed = TRUE;
-
-          meta_window_move_resize (window,
-                                   (META_MOVE_RESIZE_MOVE_ACTION |
-                                    META_MOVE_RESIZE_RESIZE_ACTION |
-                                    META_MOVE_RESIZE_CONSTRAIN),
-                                   rect);
-        }
-      else
-        {
-          meta_window_move_resize (window,
-                                   (META_MOVE_RESIZE_RESIZE_ACTION |
-                                    META_MOVE_RESIZE_CONSTRAIN),
-                                   rect);
-        }
-    }
+  gr8_process_window_config (&dispatch, gr8_config_probe, gr8_config_apply);
 }
 
 MetaGravity

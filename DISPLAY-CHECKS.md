@@ -17,22 +17,33 @@ configuration only on the private bus.
 ```bash
 set -euo pipefail
 cargo build --locked --manifest-path settings/Cargo.toml --example window-placement
+cargo build --locked --manifest-path settings/Cargo.toml --example wayland-config-trace
+rustc --edition 2024 -D warnings --crate-type cdylib \
+  checks/window-config-signals.rs -o "$W/window-config-signals.so"
 
 display_probe() {
   local scenario="${3:-layout}"
   local M="$2/usr" out="$W/display-$scenario-$1"
   local state_test=0
+  local probe=window-placement
   local preferences=()
+  local observer=()
   local mutter=lib/libmutter-51.so.0.0.0
   local mtk=lib/mutter-51/libmutter-mtk-51.so.0.0.0
   local overlay=(--overlay-src "$W/fork-stage/usr")
   mkdir -p "$out"
-  if [[ "$scenario" == state ]]; then
-    state_test=1
+  if [[ "$scenario" == state || "$scenario" == trace ]]; then
     printf '[org.gnome.desktop.notifications]\nshow-banners=false\n\n[org.gnome.mutter:GNOME]\nworkspaces-only-on-primary=false\ncenter-new-windows=false\n\n[org.gnome.desktop.wm.preferences]\nfocus-mode="click"\n' \
       > "$out/95-display-check.gschema.override"
     preferences=(--ro-bind "$out/95-display-check.gschema.override"
       /usr/share/glib-2.0/schemas/95-display-check.gschema.override)
+  fi
+  if [[ "$scenario" == state ]]; then
+    state_test=1
+  elif [[ "$scenario" == trace ]]; then
+    probe=wayland-config-trace
+    observer=(--setenv GR8_WINDOW_CONFIG_TRACE 1
+      --ro-bind "$W/window-config-signals.so" /window-config-signals.so)
   fi
   isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
     --setenv WAYLAND_DISPLAY wayland-0 --setenv GDK_BACKEND wayland \
@@ -41,14 +52,20 @@ display_probe() {
     --setenv MESA_LOADER_DRIVER_OVERRIDE swrast --setenv GIO_USE_VFS local \
     --setenv GR8_DISPLAY_LAYOUT_TEST 1 \
     --setenv GR8_WINDOW_STATE_TEST "$state_test" "${preferences[@]}" \
-    --ro-bind "$PWD/settings/target/debug/examples/window-placement" /window-placement \
+    "${observer[@]}" \
+    --ro-bind "$PWD/settings/target/debug/examples/$probe" /display-probe \
     --ro-bind "$M/$mutter" /reference.so --ro-bind "$M/$mtk" /reference-mtk.so \
     --bind "$out" /output \
     timeout 55 dbus-run-session bash -ec '
       export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
       glib-compile-schemas /usr/share/glib-2.0/schemas
-      gnome-shell --wayland --headless --no-x11 \
-        --virtual-monitor 1440x900 --virtual-monitor 1600x1000 >/output/shell.log 2>&1 &
+      shell_prefix=()
+      if [[ "${GR8_WINDOW_CONFIG_TRACE:-}" == 1 ]]; then
+        shell_prefix=(env LD_PRELOAD=/window-config-signals.so)
+      fi
+      : >/output/shell.log
+      "${shell_prefix[@]}" gnome-shell --wayland --headless --no-x11 \
+        --virtual-monitor 1440x900 --virtual-monitor 1600x1000 >>/output/shell.log 2>&1 &
       pid=$!
       trap "kill \"$pid\"; wait \"$pid\"" EXIT
       gdbus wait --session org.gnome.Shell --timeout 12
@@ -56,30 +73,42 @@ display_probe() {
       grep -Fq "/usr/$2" /proc/$pid/maps
       cmp /reference.so "/usr/$1"
       cmp /reference-mtk.so "/usr/$2"
-      if [[ "$GR8_WINDOW_STATE_TEST" == 1 ]]; then sleep 2; fi
+      if [[ "$GR8_WINDOW_STATE_TEST" == 1 || "${GR8_WINDOW_CONFIG_TRACE:-}" == 1 ]]; then sleep 2; fi
       gdctl set --layout-mode logical \
         --logical-monitor --monitor Meta-0 --primary --x 0 --y 0 \
         --logical-monitor --monitor Meta-1 --scale 1.25 --transform 90 --x 1440 --y 200
       gdctl show > /output/display-before.txt
-      /window-placement
+      if [[ "${GR8_WINDOW_CONFIG_TRACE:-}" == 1 ]]; then
+        /display-probe >>/output/shell.log
+      else
+        /display-probe
+      fi
       gdctl show > /output/display-after.txt
     ' bash "$mutter" "$mtk" >"$out/preview.txt" 2>"$out/probe.log"
   if [[ "$scenario" == state ]]; then
     grep -E '^window-(state|bounds) ' "$out/preview.txt" >"$out/layout.txt"
     test "$(wc -l < "$out/layout.txt")" -eq 17
+    sed -nE '/Gjs-CRITICAL.*disposed/{s/^.*Object /Object /; s/ \(0x[0-9a-f]+\),//; p;}' \
+      "$out/shell.log" >"$out/disposed.txt"
+  elif [[ "$scenario" == trace ]]; then
+    grep -E '^(protocol|gobject) ' "$out/shell.log" >"$out/layout.txt"
+    grep -q '^protocol complete$' "$out/layout.txt"
+    grep -q '^gobject configure ' "$out/layout.txt"
+    grep -q '^gobject unmanaged ' "$out/layout.txt"
   else
     grep '^display-layout ' "$out/preview.txt" >"$out/layout.txt"
     test "$(wc -l < "$out/layout.txt")" -eq 4
   fi
 }
 
-for scenario in layout state; do
+for scenario in layout state trace; do
   display_probe original "$W/placement-original" "$scenario"
   display_probe fork "$W/placement-fork" "$scenario"
   for artifact in layout.txt display-before.txt display-after.txt; do
     cmp "$W/display-$scenario-original/$artifact" "$W/display-$scenario-fork/$artifact"
   done
 done
+cmp "$W/display-state-original/disposed.txt" "$W/display-state-fork/disposed.txt"
 ```
 
 The expected geometry is a 360 × 240 window at scale 1, an 800 × 1280
@@ -97,7 +126,37 @@ focus and sampled visible bounds. For minimization it observes that the
 surface disappears and another window receives focus. This sequence uses
 standard Shell shortcuts for workspace and window operations.
 
-The original and the port both report disposed workspace animation actors
-in the Shell log during some mixed-output workspace switches. The measured
-window state, geometry and focus still agree. This case does not establish
-animation correctness.
+## Configure and signal order
+
+The raw Rust Wayland client commits a real shared-memory buffer and waits
+for initial focus to settle before sending state requests. It receives
+maximize and fullscreen configures before acknowledging the latest one.
+It then repeats fullscreen, changes the scale of the portrait output from
+1.25 to 1 and disables that output during a later transition. It waits for the
+expected configured dimensions after each layout change. It restores its
+original 420 × 280 geometry, then destroys the window with one configure
+still pending.
+
+The Rust observer attaches to Mutter's GObject signals in the staged Shell.
+Shell and the client append to the same log. The projection preserves client
+request, configure receipt, acknowledgement, commit and lifecycle order,
+along with GObject configure arguments, state notifications, geometry signals
+and focus. Configure ordinals are local to the test window. The client
+checks the real serial before sending each acknowledgement and the
+compositor processes each commit before the next test step. The projection
+omits object IDs, serial values and timestamps. On Mutter 51.1 and GR8
+the 73 lines matched, with 15 configures, 7 acknowledgement and commit
+pairs, 29 GObject events and one close with a pending configure. The trace
+checks a single live Wayland window, with layout and workspace switching
+also tested independently by the GTK probe above. Removing the last
+logical monitor is outside the live trace because Mutter's DisplayConfig
+interface rejects layouts with no logical monitors.
+
+## Shell animation warnings
+
+During the mixed-output state scenario both staged Mutter builds produced
+65 disposed-object warnings in the same sequence after dropping timestamps
+and addresses. They name 45 `Gjs_ui_workspaceAnimation_MonitorGroup` objects,
+10 `Gjs_ui_workspaceAnimation_WorkspaceGroup` objects and 10
+`Clutter.Actor` objects. These counts describe the Shell warnings in this
+workload. The state, geometry and focus checkpoints also matched.

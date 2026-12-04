@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+use std::{
+    env,
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    os::{fd::AsFd, unix::fs::OpenOptionsExt},
+    path::Path,
+    process::{self, Command},
+    thread,
+    time::{Duration, Instant},
+};
+
+use wayland_client::{
+    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
+    protocol::{wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Clone, Debug, Default)]
+struct Layout {
+    width: i32,
+    height: i32,
+    states: Vec<u32>,
+}
+
+impl Layout {
+    fn contains(&self, state: xdg_toplevel::State) -> bool {
+        self.states.contains(&(state as u32))
+    }
+
+    fn size(&self) -> (i32, i32) {
+        (self.width, self.height)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Configure {
+    layout: Layout,
+    serial: u32,
+    ordinal: usize,
+}
+
+#[derive(Default)]
+struct Client {
+    compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
+    shell: Option<xdg_wm_base::XdgWmBase>,
+    outputs: Vec<(String, wl_output::WlOutput)>,
+    staged_layout: Layout,
+    received: usize,
+    pending: Vec<Configure>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for Client {
+    fn event(
+        client: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        {
+            match interface.as_str() {
+                "wl_compositor" => client.compositor = Some(registry.bind(name, 1, queue, ())),
+                "wl_shm" => client.shm = Some(registry.bind(name, 1, queue, ())),
+                "wl_output" if version >= 4 => {
+                    registry.bind::<wl_output::WlOutput, _, _>(name, 4, queue, ());
+                }
+                "xdg_wm_base" => {
+                    client.shell = Some(registry.bind(name, version.min(6), queue, ()))
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for Client {
+    fn event(
+        client: &mut Self,
+        output: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            client.outputs.push((name, output.clone()));
+        }
+    }
+}
+
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
+    fn event(
+        _: &mut Self,
+        shell: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            shell.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_toplevel::Event::Configure {
+            width,
+            height,
+            states,
+        } = event
+        {
+            let (states, remainder) = states.as_chunks::<4>();
+            assert!(remainder.is_empty(), "invalid xdg_toplevel state array");
+            let mut states: Vec<_> = states.iter().copied().map(u32::from_ne_bytes).collect();
+            states.sort_unstable();
+            client.staged_layout = Layout {
+                width,
+                height,
+                states,
+            };
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
+    fn event(
+        client: &mut Self,
+        _: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            client.received += 1;
+            let configure = Configure {
+                layout: client.staged_layout.clone(),
+                serial,
+                ordinal: client.received,
+            };
+            println!(
+                "protocol configure {} {}x{} states={:?}",
+                configure.ordinal,
+                configure.layout.width,
+                configure.layout.height,
+                configure.layout.states,
+            );
+            client.pending.push(configure);
+        }
+    }
+}
+
+delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+delegate_noop!(Client: ignore wl_surface::WlSurface);
+delegate_noop!(Client: ignore wl_shm::WlShm);
+delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(Client: ignore wl_buffer::WlBuffer);
+
+fn wait_for_configure(
+    queue: &mut EventQueue<Client>,
+    client: &mut Client,
+    after: usize,
+    description: &str,
+    matches: impl Fn(&Layout) -> bool,
+) -> TestResult<Configure> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        queue.roundtrip(client)?;
+        if let Some(configure) = client
+            .pending
+            .iter()
+            .rev()
+            .find(|configure| configure.ordinal > after && matches(&configure.layout))
+        {
+            return Ok(configure.clone());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("missing {description} configure after event {after}").into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+struct Window {
+    surface: wl_surface::WlSurface,
+    xdg: xdg_surface::XdgSurface,
+    toplevel: xdg_toplevel::XdgToplevel,
+    buffers: Vec<wl_buffer::WlBuffer>,
+}
+
+impl Window {
+    fn present(
+        &mut self,
+        client: &mut Client,
+        queue: &mut EventQueue<Client>,
+        configure: &Configure,
+    ) -> TestResult {
+        let pending = client
+            .pending
+            .iter()
+            .position(|event| {
+                event.serial == configure.serial && event.ordinal == configure.ordinal
+            })
+            .ok_or("commit requires a pending configure for this surface")?;
+        let (width, height) = match configure.layout.size() {
+            (0, 0) => (420, 280),
+            size => size,
+        };
+        let size = width * height * 4;
+        let path = "/run/test/gr8-config-trace.buffer";
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        fs::remove_file(path)?;
+        file.set_len(size.try_into()?)?;
+        let handle = queue.handle();
+        let pool = client
+            .shm
+            .as_ref()
+            .unwrap()
+            .create_pool(file.as_fd(), size, &handle, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Xrgb8888,
+            &handle,
+            (),
+        );
+        pool.destroy();
+
+        println!("protocol ack {}", configure.ordinal);
+        self.xdg.ack_configure(configure.serial);
+        client.pending.drain(..=pending);
+        self.xdg.set_window_geometry(0, 0, width, height);
+        self.surface.attach(Some(&buffer), 0, 0);
+        self.surface.damage(0, 0, width, height);
+        println!("protocol commit {} {}x{}", configure.ordinal, width, height);
+        self.surface.commit();
+        self.buffers.push(buffer);
+        queue.roundtrip(client)?;
+        Ok(())
+    }
+}
+
+fn display_layout(portrait_scale: Option<&str>) -> TestResult {
+    let mut command = Command::new("gdctl");
+    command.args([
+        "set",
+        "--layout-mode",
+        "logical",
+        "--logical-monitor",
+        "--monitor",
+        "Meta-0",
+        "--primary",
+        "--x",
+        "0",
+        "--y",
+        "0",
+    ]);
+    if let Some(scale) = portrait_scale {
+        command.args([
+            "--logical-monitor",
+            "--monitor",
+            "Meta-1",
+            "--scale",
+            scale,
+            "--transform",
+            "90",
+            "--x",
+            "1440",
+            "--y",
+            "200",
+        ]);
+    }
+    let status = command.status()?;
+    if !status.success() {
+        return Err(format!("gdctl layout failed with {status}").into());
+    }
+    Ok(())
+}
+
+fn request(client: &Client, description: &str) -> usize {
+    println!("protocol request {description}");
+    client.received
+}
+
+fn check_sandbox() -> TestResult {
+    if env::var("XDG_RUNTIME_DIR").as_deref() != Ok("/run/test")
+        || env::var("HOME").as_deref() != Ok("/home/test")
+        || env::var("GSETTINGS_BACKEND").as_deref() != Ok("memory")
+        || env::var("WAYLAND_DISPLAY").as_deref() != Ok("wayland-0")
+        || ["/run/user", "/dev/input", "/dev/dri"]
+            .into_iter()
+            .any(|path| Path::new(path).exists())
+    {
+        return Err("wayland-config-trace requires the disposable compositor sandbox".into());
+    }
+    Ok(())
+}
+
+fn run() -> TestResult {
+    check_sandbox()?;
+    display_layout(Some("1.25"))?;
+    let connection = Connection::connect_to_env()?;
+    let mut queue = connection.new_event_queue();
+    let handle = queue.handle();
+    let mut client = Client::default();
+    connection.display().get_registry(&handle, ());
+    queue.roundtrip(&mut client)?;
+    queue.roundtrip(&mut client)?;
+    let portrait = client
+        .outputs
+        .iter()
+        .find(|(name, _)| name == "Meta-1")
+        .ok_or("missing rotated virtual output Meta-1")?
+        .1
+        .clone();
+
+    let surface = client
+        .compositor
+        .as_ref()
+        .ok_or("missing wl_compositor")?
+        .create_surface(&handle, ());
+    let xdg = client
+        .shell
+        .as_ref()
+        .ok_or("missing xdg_wm_base")?
+        .get_xdg_surface(&surface, &handle, ());
+    let toplevel = xdg.get_toplevel(&handle, ());
+    toplevel.set_title("GR8 Config Trace".into());
+    let mut window = Window {
+        surface,
+        xdg,
+        toplevel,
+        buffers: Vec::new(),
+    };
+
+    let maximized = |layout: &Layout| layout.contains(xdg_toplevel::State::Maximized);
+    let fullscreen = |layout: &Layout| layout.contains(xdg_toplevel::State::Fullscreen);
+    let normal = |layout: &Layout| !maximized(layout) && !fullscreen(layout);
+
+    let after = request(&client, "map");
+    window.surface.commit();
+    let initial = wait_for_configure(&mut queue, &mut client, after, "initial", normal)?;
+    window.present(&mut client, &mut queue, &initial)?;
+    // Mapping schedules focus asynchronously. Wait for its own configure before
+    // sending state requests so unrelated activation cannot race fullscreen.
+    let activated = wait_for_configure(
+        &mut queue,
+        &mut client,
+        initial.ordinal,
+        "activation",
+        |layout| layout.contains(xdg_toplevel::State::Activated),
+    )?;
+    window.present(&mut client, &mut queue, &activated)?;
+
+    let after = request(&client, "maximize without acknowledgement");
+    window.toplevel.set_maximized();
+    let maximize = wait_for_configure(&mut queue, &mut client, after, "maximize", maximized)?;
+
+    let after = request(
+        &client,
+        "fullscreen on fractional portrait output without acknowledgement",
+    );
+    window.toplevel.set_fullscreen(Some(&portrait));
+    let fractional = wait_for_configure(
+        &mut queue,
+        &mut client,
+        after,
+        "fractional fullscreen",
+        |layout| fullscreen(layout) && layout.size() == (800, 1280),
+    )?;
+    assert!(
+        client
+            .pending
+            .iter()
+            .any(|event| event.ordinal == maximize.ordinal)
+    );
+    assert_ne!(fractional.serial, maximize.serial);
+    window.present(&mut client, &mut queue, &fractional)?;
+
+    let after = request(&client, "repeat fullscreen");
+    window.toplevel.set_fullscreen(Some(&portrait));
+    for _ in 0..5 {
+        queue.roundtrip(&mut client)?;
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        client.received, after,
+        "repeated fullscreen changed the layout"
+    );
+
+    let after = request(&client, "leave fullscreen without acknowledgement");
+    window.toplevel.unset_fullscreen();
+    let restoring = wait_for_configure(
+        &mut queue,
+        &mut client,
+        after,
+        "restoring maximized",
+        |layout| maximized(layout) && !fullscreen(layout),
+    )?;
+
+    request(
+        &client,
+        "change portrait output scale with pending configure",
+    );
+    display_layout(Some("1"))?;
+    queue.roundtrip(&mut client)?;
+    let after = request(&client, "fullscreen on rescaled portrait output");
+    window.toplevel.set_fullscreen(Some(&portrait));
+    let scaled = wait_for_configure(
+        &mut queue,
+        &mut client,
+        after,
+        "rescaled fullscreen",
+        |layout| fullscreen(layout) && layout.size() == (1000, 1600),
+    )?;
+    assert!(
+        client
+            .pending
+            .iter()
+            .any(|event| event.ordinal == restoring.ordinal)
+    );
+    assert_ne!(scaled.serial, restoring.serial);
+    window.present(&mut client, &mut queue, &scaled)?;
+
+    let after = request(&client, "leave fullscreen before disabling output");
+    window.toplevel.unset_fullscreen();
+    let restoring = wait_for_configure(
+        &mut queue,
+        &mut client,
+        after,
+        "restoring prior to output removal",
+        |layout| maximized(layout) && !fullscreen(layout),
+    )?;
+
+    request(&client, "disable portrait output with pending configure");
+    display_layout(None)?;
+    queue.roundtrip(&mut client)?;
+    let after = request(&client, "fullscreen after output removal");
+    window.toplevel.set_fullscreen(None);
+    let relocated = wait_for_configure(
+        &mut queue,
+        &mut client,
+        after,
+        "relocated fullscreen",
+        |layout| fullscreen(layout) && layout.size() == (1440, 900),
+    )?;
+    assert!(
+        client
+            .pending
+            .iter()
+            .any(|event| event.ordinal == restoring.ordinal)
+    );
+    window.present(&mut client, &mut queue, &relocated)?;
+
+    let after = request(&client, "leave fullscreen and restore maximized");
+    window.toplevel.unset_fullscreen();
+    let restored = wait_for_configure(
+        &mut queue,
+        &mut client,
+        after,
+        "restored maximized",
+        |layout| maximized(layout) && !fullscreen(layout),
+    )?;
+    window.present(&mut client, &mut queue, &restored)?;
+
+    let after = request(&client, "unmaximize and restore normal geometry");
+    window.toplevel.unset_maximized();
+    let restored = wait_for_configure(
+        &mut queue,
+        &mut client,
+        after,
+        "restored normal",
+        |layout| normal(layout) && layout.size() == (420, 280),
+    )?;
+    window.present(&mut client, &mut queue, &restored)?;
+
+    let after = request(&client, "maximize before close");
+    window.toplevel.set_maximized();
+    let closing = wait_for_configure(
+        &mut queue,
+        &mut client,
+        after,
+        "maximize before close",
+        maximized,
+    )?;
+    println!(
+        "protocol destroy with pending configure {}",
+        closing.ordinal
+    );
+    window.toplevel.destroy();
+    window.xdg.destroy();
+    window.surface.destroy();
+    for buffer in window.buffers {
+        buffer.destroy();
+    }
+    queue.roundtrip(&mut client)?;
+    println!("protocol complete");
+    io::stdout().flush()?;
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("wayland-config-trace: {error}");
+        process::exit(1);
+    }
+}

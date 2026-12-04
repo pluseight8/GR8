@@ -31,7 +31,7 @@ ownership or new non-Rust implementation code.
 | Window constraints | Size limits, resize increments, aspect ratio and visibility margins run in Rust | Port region clipping, gravity, anchored placement and the constraint dispatcher |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
-| Window state | Rust updates canonical mode and minimization fields and decides maximize dispatch, restore geometry and tile geometry | Port transition orchestration and focus handoff after adding notification and configure-order checks |
+| Window state | Rust updates canonical mode fields, dispatches configuration requests, owns pending-slot operations and computes edge constraints, restore geometry and tile geometry | Port the operations within each transition and focus handoff once their signal boundaries are covered |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
@@ -121,11 +121,50 @@ and honoring an initial XWayland IconicState request from ICCCM hints.
 The later XWayland run adds those two snapshots to the original 30.
 
 C still owns protocol state, configure scheduling, geometry application,
-animation effects and final focus notifications. The live probes cover
-observable geometry, state and focus. They do not prove ordering of every
-configure or GObject signal, physical display behavior, or animation
-correctness. The mixed-output workspace probe reports the same disposed
-Shell actors in both builds.
+animation effects and final focus notifications.
+
+## Evidence for window configuration dispatch
+
+The pinned 51.1 dispatcher, queue and edge updater were compared with
+maintained `gnome-51` revision `5d5d68da8a6146d6c7d419567ef7cfa2baf4e210`.
+The branch leaves these bodies unchanged. The related upstream changes
+reject move, resize and monitor moves on unmanaging windows.
+
+Rust now chooses the action order in `meta_window_process_config`. It
+prioritizes tile over maximize, re-reads live state before fullscreen and
+selects move-and-resize or resize-only for floating windows. C pins the
+window and request for the synchronous callbacks. Existing effects retain
+the same GObject and protocol call sites. Rust writes edge constraints
+directly into the four existing fields.
+
+Rust takes and replaces the strong reference in the existing pending slot.
+The idle move/resize callback takes the request before processing it,
+so a reentrant request can stay queued. When a tile or maximize callback
+removes the last active output, the dispatcher defers the continuation
+if the slot is still empty. A window that starts unmanaging stops at the
+next dispatcher boundary. The compositor's per-serial Wayland queue
+and monitor reconfiguration scheduler remain inherited.
+
+The native probe matched 768 dispatcher inputs, five focused geometry
+and defer cases, four callback mutation and reentry cases and 144
+edge-constraint inputs. Three lifecycle cases and a real GObject
+weak-notification fixture cover the new guards and queue ownership.
+The cleaned fork matched the exported symbol names and types and GIR
+metadata for libmutter, Mtk, Clutter and Cogl.
+
+The [Wayland trace](DISPLAY-CHECKS.md#configure-and-signal-order)
+compares configure, ack and client commit with actual GObject signals.
+The [Wayland state](DISPLAY-CHECKS.md) and [XWayland state](XWAYLAND-CHECKS.md)
+probes also compare workspace moves, focus, minimization, tiling and
+restored geometry. The same Shell emits the same disposed-actor messages
+with either build in the mixed-output workspace scenario.
+
+The lifecycle guard acts between dispatcher callbacks. The original C
+operations still contain synchronous signal emission and further effects
+within one call. In particular, an exchange of maximization axes can
+unmaximize and then maximize inside one callback. The focused probes
+cannot establish safety for arbitrary reentry inside those inherited
+operations or physical display hotplug.
 
 ## Rust source by component
 
@@ -149,7 +188,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 1050 | 218267 | 0.48% |
+| Mutter core and backends | 1223 | 218305 | 0.56% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

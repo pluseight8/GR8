@@ -22,6 +22,10 @@ mod constraints;
 mod placement;
 
 #[cfg(test)]
+#[path = "../../src/core/window-dispatch.rs"]
+mod window_dispatch;
+
+#[cfg(test)]
 #[path = "../../src/core/window-mode.rs"]
 mod window_mode;
 

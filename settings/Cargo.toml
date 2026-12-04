@@ -15,9 +15,17 @@ path = "../checks/super.rs"
 name = "window-placement"
 path = "../checks/window-placement.rs"
 
+[[example]]
+name = "wayland-config-trace"
+path = "../checks/wayland-config-trace.rs"
+
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
+
+[dev-dependencies]
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client"] }
 
 [lints.rust]
 unsafe_code = "forbid"

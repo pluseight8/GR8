@@ -9,6 +9,7 @@ const HORIZONTAL: c_uint = 1;
 const VERTICAL: c_uint = 2;
 const BOTH: c_uint = HORIZONTAL | VERTICAL;
 const TILE_NONE: c_uint = 0;
+const TILE_LEFT: c_uint = 1;
 const TILE_RIGHT: c_uint = 2;
 const TILE_MAXIMIZED: c_uint = 3;
 const MAX_UNMAXIMIZED_WINDOW_AREA: f64 = 0.8;
@@ -62,6 +63,41 @@ fn tile_window_area(mut work: Rectangle, fraction: f64, mode: c_uint) -> Rectang
     }
     work.width = width;
     work
+}
+
+/// # Safety
+/// The caller provides initialized, aligned edge storage (top, right,
+/// bottom, left) that can be read and written on the window's thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_edge_constraints(
+    tile_mode: c_uint,
+    maximize: c_uint,
+    has_match: c_int,
+    edges: *mut [c_uint; 4],
+) {
+    const NONE: c_uint = 0;
+    const WINDOW: c_uint = 1;
+    const MONITOR: c_uint = 2;
+    let shared = if has_match != 0 { WINDOW } else { NONE };
+    let [mut top, mut right, mut bottom, mut left] = match tile_mode {
+        TILE_NONE => [NONE; 4],
+        TILE_MAXIMIZED => [MONITOR; 4],
+        TILE_LEFT => [MONITOR, shared, MONITOR, MONITOR],
+        TILE_RIGHT => [MONITOR, MONITOR, MONITOR, shared],
+        // SAFETY: An unknown mode preserves the caller's initialized edges.
+        _ => unsafe { edges.read() },
+    };
+
+    if maximize & VERTICAL != 0 {
+        top = MONITOR;
+        bottom = MONITOR;
+    }
+    if maximize & HORIZONTAL != 0 {
+        left = MONITOR;
+        right = MONITOR;
+    }
+    // SAFETY: The caller guarantees writable aligned storage for all edges.
+    unsafe { edges.write([top, right, bottom, left]) };
 }
 
 #[unsafe(no_mangle)]
