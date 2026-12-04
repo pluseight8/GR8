@@ -28,7 +28,7 @@ ownership or new non-Rust implementation code.
 | Monitor transforms | Six exported functions ported, C definitions removed | Physical rotation, scale and touch coordinate checks |
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
 | Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
-| Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, anchored coordinates and region operations | Port the remaining popup, fixed-size and stateful placement rules |
+| Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, region operations and anchored popup geometry | Port the remaining placement lifecycle, frame integrations and window-specific constraints |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
@@ -98,6 +98,16 @@ windows being unmanaged. Those changes are separate from this port.
   including on the reference. The recorded differences were repeated
   position and size notifications for the same portrait fullscreen or
   restored rectangle.
+- Anchored geometry now checks feasibility and runs flip, slide and
+  resize in the original order in one callback-free Rust call. C
+  reads the parent geometry and keeps the asynchronous Wayland popup
+  state and pending result. The seed `0xc13f571c64b29abd` matched
+  13,232 defined reference phases. In 3,152 separate phases the
+  reference would read an undefined origin of an empty intersection.
+  Rust keeps the origin and uses zero extent on the affected axes.
+  Eleven stacking scenarios passed with each build, including
+  popup chains, resize and flip. The Wayland trace and XWayland
+  geometry matched.
 - Monitor selection matched 64,260 queries against the original C functions
   using empty, offset, negative-origin, equal-scale and multi-output layouts.
   The compositor also evaluated both versions on live window transitions.
@@ -250,7 +260,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2034 | 218175 | 0.92% |
+| Mutter core and backends | 2233 | 217939 | 1.01% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

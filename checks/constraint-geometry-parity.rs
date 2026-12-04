@@ -79,12 +79,14 @@ fn build_adapter() -> CString {
         r#"
 #include <limits.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define G_MAXINT INT_MAX
 #define TRUE 1
 #define FALSE 0
+#define g_assert_not_reached() abort()
 #define g_warning(message) record_warning(message)
 typedef int gboolean;
 typedef struct _GList { void *data; struct _GList *next, *prev; } GList;
@@ -101,6 +103,7 @@ typedef struct {
   gboolean is_reactive;
   MtkRectangle parent_rect;
 } MetaPlacementRule;
+typedef unsigned MetaPlacementConstraintAdjustment;
 typedef unsigned FixedDirections;
 enum { FIXED_DIRECTION_X = 1, FIXED_DIRECTION_Y = 2 };
 typedef enum {
@@ -115,7 +118,16 @@ enum {
   META_PLACEMENT_GRAVITY_TOP = 1, META_PLACEMENT_GRAVITY_BOTTOM = 2,
   META_PLACEMENT_GRAVITY_LEFT = 4, META_PLACEMENT_GRAVITY_RIGHT = 8,
 };
+enum {
+  META_PLACEMENT_CONSTRAINT_ADJUSTMENT_SLIDE_X = 1,
+  META_PLACEMENT_CONSTRAINT_ADJUSTMENT_SLIDE_Y = 2,
+  META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_X = 4,
+  META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_Y = 8,
+  META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_X = 16,
+  META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_Y = 32,
+};
 extern int mtk_rectangle_area (const MtkRectangle *);
+extern gboolean mtk_rectangle_equal (const MtkRectangle *, const MtkRectangle *);
 extern gboolean mtk_rectangle_could_fit_rect (const MtkRectangle *, const MtkRectangle *);
 extern gboolean mtk_rectangle_contains_rect (const MtkRectangle *, const MtkRectangle *);
 extern gboolean mtk_rectangle_overlap (const MtkRectangle *, const MtkRectangle *);
@@ -162,6 +174,8 @@ typedef struct {
   FixedDirections fixed_directions;
   ActionType action_type;
   gboolean is_user_action;
+  MtkRectangle work_area_monitor;
+  int rel_x, rel_y;
 } ConstraintInfo;
 static MetaWindow *meta_window_get_transient_for (MetaWindow *window) { return window->parent; }
 static gboolean meta_window_is_attached_dialog (MetaWindow *window) { return TRUE; }
@@ -198,6 +212,7 @@ gboolean constrain_region_reference (GList *region,
 }
 "#,
     );
+    append_anchored_reference(&mut source, &constraints);
     let code = directory.join("constraint-geometry-reference.c");
     let library = directory.join("constraint-geometry-reference.so");
     let mtk = fs::canonicalize("build/original/mtk/mtk").expect("built original Mtk");
@@ -226,6 +241,75 @@ gboolean constrain_region_reference (GList *region,
         .expect("compile reference comparison");
     assert!(status.success(), "compile reference comparison");
     CString::new(library.as_os_str().as_encoded_bytes()).expect("library path")
+}
+
+fn append_anchored_reference(source: &mut String, constraints: &str) {
+    for symbol in [
+        "placement_rule_flip_horizontally",
+        "placement_rule_flip_vertically",
+        "try_flip_window_position",
+        "is_custom_rule_satisfied",
+    ] {
+        source.push_str(definition(constraints, symbol));
+    }
+
+    // Track otherwise uninitialized intersection coordinates with a sentinel.
+    // A matching sentinel in output identifies a case without upstream
+    // semantics, which is checked against the Rust fallback separately.
+    let rule = definition(constraints, "constrain_custom_rule");
+    let (_, tail) = rule
+        .split_once("  if (constraint_satisfied)\n    goto done;")
+        .expect("pinned anchored placement processing");
+    let (tail, _) = tail
+        .split_once("\ndone:\n")
+        .expect("pinned pending placement commit");
+    let tail = tail.replace(
+        "MtkRectangle flipped_rect, flipped_intersection;",
+        "MtkRectangle flipped_rect, flipped_intersection = { -1000001, -1000002 };",
+    );
+    let tail = tail.replace(
+        "  if (current_rule.constraint_adjustment &\n      META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_X)",
+        "  *before_resize = (AnchoredFrame) { info->current, info->rel_x, info->rel_y };\n\n  if (current_rule.constraint_adjustment &\n      META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_X)",
+    );
+    source.push_str(
+        r#"
+typedef struct { MtkRectangle rect; int rel_x, rel_y; } AnchoredFrame;
+
+gboolean constrain_anchor_reference (MetaPlacementRule *placement_rule,
+                                      const MtkRectangle *area,
+                                      int parent_x, int parent_y,
+                                      const MtkRectangle *original,
+                                      AnchoredFrame *candidate,
+                                      gboolean adjust,
+                                      AnchoredFrame *before_resize) {
+  MetaWindow *window = NULL;
+  ConstraintInfo snapshot = {
+    .current = candidate->rect,
+    .work_area_monitor = *area,
+    .rel_x = candidate->rel_x,
+    .rel_y = candidate->rel_y,
+  };
+  ConstraintInfo *info = &snapshot;
+  MtkRectangle intersection = { -1000001, -1000002 };
+  MetaPlacementRule current_rule;
+  gboolean constraint_satisfied;
+
+  mtk_rectangle_intersect (&info->current, area, &intersection);
+  constraint_satisfied = mtk_rectangle_equal (&info->current, original) &&
+    is_custom_rule_satisfied (&info->current, placement_rule, &intersection);
+  if (!adjust || constraint_satisfied)
+    return constraint_satisfied;
+"#,
+    );
+    source.push_str(&tail);
+    source.push_str(
+        r#"
+done:
+  *candidate = (AnchoredFrame) { info->current, info->rel_x, info->rel_y };
+  return TRUE;
+}
+"#,
+    );
 }
 
 // SAFETY: Linux loader APIs with the object loaded throughout the probes.
@@ -286,6 +370,14 @@ struct PlacementRule {
     parent_rect: Rect,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+struct AnchoredFrame {
+    rect: Rect,
+    rel_x: c_int,
+    rel_y: c_int,
+}
+
 type Gravity = unsafe extern "C" fn(*const Rect, *mut Rect, c_uint, c_int, c_int);
 type AnchorReference =
     unsafe extern "C" fn(*const c_void, *mut PlacementRule, *mut c_int, *mut c_int);
@@ -328,6 +420,25 @@ type RegionConstraint = unsafe extern "C" fn(
     extern "C" fn(c_uint),
 ) -> c_int;
 type CenterModal = unsafe extern "C" fn(*const Rect, *mut Rect, c_int) -> c_int;
+type AnchorConstraint = unsafe extern "C" fn(
+    *const PlacementRule,
+    *const Rect,
+    c_int,
+    c_int,
+    *const Rect,
+    *mut AnchoredFrame,
+    c_int,
+) -> c_int;
+type AnchorConstraintReference = unsafe extern "C" fn(
+    *mut PlacementRule,
+    *const Rect,
+    c_int,
+    c_int,
+    *const Rect,
+    *mut AnchoredFrame,
+    c_int,
+    *mut AnchoredFrame,
+) -> c_int;
 
 struct Sample {
     state: u64,
@@ -617,6 +728,95 @@ fn check_region_constraints(lib: &Library, sample: &mut Sample) {
     assert_eq!(warnings_observed, [true; 3]);
 }
 
+fn check_anchor_constraints(lib: &Library, sample: &mut Sample) {
+    let before = symbol!(
+        lib,
+        c"constrain_anchor_reference",
+        AnchorConstraintReference
+    );
+    let after = symbol!(lib, c"gr8_constrain_anchored_position", AnchorConstraint);
+    let mut without_origin = 0;
+    for index in 0..8_192 {
+        let parent_x = sample.integer(-1_500, 1_500);
+        let parent_y = sample.integer(-1_500, 1_500);
+        let area = sample.rect();
+        let mut frame = AnchoredFrame {
+            rect: sample.rect(),
+            rel_x: sample.integer(-1_500, 1_500),
+            rel_y: sample.integer(-1_500, 1_500),
+        };
+        if index % 17 == 0 {
+            frame.rect.width = 0;
+        }
+        if index % 19 == 0 {
+            frame.rect.height = -1;
+        }
+        let original = if index % 3 == 0 {
+            sample.rect()
+        } else {
+            frame.rect
+        };
+        let mut rule = PlacementRule {
+            rect: sample.rect(),
+            gravity: (index % 16) as c_uint,
+            anchor: ((index / 16) % 16) as c_uint,
+            constraint_adjustment: ((index / 5) % 64) as c_uint,
+            offset_x: sample.integer(-300, 300),
+            offset_y: sample.integer(-300, 300),
+            width: sample.integer(-4, 600),
+            height: sample.integer(-4, 600),
+            is_reactive: 0,
+            parent_rect: Rect::default(),
+        };
+        for adjust in [0, 1] {
+            let (mut reference, mut rust) = (frame, frame);
+            let mut last_position = frame;
+            // SAFETY: All native inputs and outputs are initialized and live
+            // for the calls. The reference adapter retains no access.
+            let (expected, actual) = unsafe {
+                let expected = before(
+                    &mut rule,
+                    &area,
+                    parent_x,
+                    parent_y,
+                    &original,
+                    &mut reference,
+                    adjust,
+                    &mut last_position,
+                );
+                let actual = after(
+                    &rule, &area, parent_x, parent_y, &original, &mut rust, adjust,
+                );
+                (expected, actual)
+            };
+            if reference.rect.x == -1_000_001 || reference.rect.y == -1_000_002 {
+                without_origin += 1;
+                if reference.rect.x == -1_000_001 {
+                    assert_eq!(reference.rect.width, 0);
+                    reference.rect.x = last_position.rect.x;
+                    reference.rel_x = last_position.rel_x;
+                }
+                if reference.rect.y == -1_000_002 {
+                    assert_eq!(reference.rect.height, 0);
+                    reference.rect.y = last_position.rect.y;
+                    reference.rel_y = last_position.rel_y;
+                }
+            }
+            assert_eq!(
+                (expected, reference),
+                (actual, rust),
+                "anchored constraint seed={SEED:#x} case={index} adjustment={:#b} apply={adjust} area={area:?} frame={frame:?}",
+                rule.constraint_adjustment
+            );
+        }
+    }
+    assert!(without_origin > 0);
+    println!(
+        "seed={SEED:#x}: {} anchored constraint phases match Mutter 51.1, {without_origin} empty-intersection fallbacks checked separately",
+        16_384 - without_origin
+    );
+}
+
 fn main() {
     let library = Library::open(&build_adapter());
     let mut sample = Sample::new();
@@ -626,4 +826,5 @@ fn main() {
     println!(
         "seed={SEED:#x}: 4096 gravity cases, 4096 anchored positions, 49152 region operations and 8192 screen, monitor and modal constraints match Mutter 51.1"
     );
+    check_anchor_constraints(&library, &mut sample);
 }

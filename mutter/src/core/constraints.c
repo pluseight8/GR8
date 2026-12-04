@@ -761,113 +761,44 @@ get_size_limits (MetaWindow   *window,
   meta_window_client_rect_to_frame_rect (window, max_size, max_size);
 }
 
-static void
-placement_rule_flip_horizontally (MetaPlacementRule *placement_rule)
+typedef struct
 {
-  if (placement_rule->anchor & META_PLACEMENT_ANCHOR_LEFT)
-    {
-      placement_rule->anchor &= ~META_PLACEMENT_ANCHOR_LEFT;
-      placement_rule->anchor |= META_PLACEMENT_ANCHOR_RIGHT;
-    }
-  else if (placement_rule->anchor & META_PLACEMENT_ANCHOR_RIGHT)
-    {
-      placement_rule->anchor &= ~META_PLACEMENT_ANCHOR_RIGHT;
-      placement_rule->anchor |= META_PLACEMENT_ANCHOR_LEFT;
-    }
+  MtkRectangle rect;
+  int rel_x;
+  int rel_y;
+} Gr8AnchoredFrame;
 
-  if (placement_rule->gravity & META_PLACEMENT_GRAVITY_LEFT)
-    {
-      placement_rule->gravity &= ~META_PLACEMENT_GRAVITY_LEFT;
-      placement_rule->gravity |= META_PLACEMENT_GRAVITY_RIGHT;
-    }
-  else if (placement_rule->gravity & META_PLACEMENT_GRAVITY_RIGHT)
-    {
-      placement_rule->gravity &= ~META_PLACEMENT_GRAVITY_RIGHT;
-      placement_rule->gravity |= META_PLACEMENT_GRAVITY_LEFT;
-    }
-}
+G_STATIC_ASSERT (sizeof (MtkRectangle) == 4 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, anchor_rect) == 0);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, gravity) == 4 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, anchor) == 5 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, constraint_adjustment) == 6 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, offset_x) == 7 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, offset_y) == 8 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, width) == 9 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, height) == 10 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaPlacementRule, is_reactive) == 11 * sizeof (int));
+G_STATIC_ASSERT (G_ALIGNOF (MetaPlacementRule) == G_ALIGNOF (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8AnchoredFrame, rel_x) == 4 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8AnchoredFrame, rel_y) == 5 * sizeof (int));
+G_STATIC_ASSERT (sizeof (Gr8AnchoredFrame) == 6 * sizeof (int));
+G_STATIC_ASSERT (G_ALIGNOF (Gr8AnchoredFrame) == G_ALIGNOF (int));
 
-static void
-placement_rule_flip_vertically (MetaPlacementRule *placement_rule)
-{
-  if (placement_rule->anchor & META_PLACEMENT_ANCHOR_TOP)
-    {
-      placement_rule->anchor &= ~META_PLACEMENT_ANCHOR_TOP;
-      placement_rule->anchor |= META_PLACEMENT_ANCHOR_BOTTOM;
-    }
-  else if (placement_rule->anchor & META_PLACEMENT_ANCHOR_BOTTOM)
-    {
-      placement_rule->anchor &= ~META_PLACEMENT_ANCHOR_BOTTOM;
-      placement_rule->anchor |= META_PLACEMENT_ANCHOR_TOP;
-    }
+G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_SLIDE_X == (1 << 0));
+G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_SLIDE_Y == (1 << 1));
+G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_X == (1 << 2));
+G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_Y == (1 << 3));
+G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_X == (1 << 4));
+G_STATIC_ASSERT (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_Y == (1 << 5));
 
-  if (placement_rule->gravity & META_PLACEMENT_GRAVITY_TOP)
-    {
-      placement_rule->gravity &= ~META_PLACEMENT_GRAVITY_TOP;
-      placement_rule->gravity |= META_PLACEMENT_GRAVITY_BOTTOM;
-    }
-  else if (placement_rule->gravity & META_PLACEMENT_GRAVITY_BOTTOM)
-    {
-      placement_rule->gravity &= ~META_PLACEMENT_GRAVITY_BOTTOM;
-      placement_rule->gravity |= META_PLACEMENT_GRAVITY_TOP;
-    }
-}
-
-static void
-try_flip_window_position (MetaWindow                       *window,
-                          ConstraintInfo                   *info,
-                          MetaPlacementRule                *placement_rule,
-                          MetaPlacementConstraintAdjustment constraint_adjustment,
-                          int                               parent_x,
-                          int                               parent_y,
-                          MtkRectangle                     *flipped_rect,
-                          int                              *flipped_rel_x,
-                          int                              *flipped_rel_y,
-                          MtkRectangle                     *flipped_intersection)
-{
-  switch (constraint_adjustment)
-    {
-    case META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_X:
-      placement_rule_flip_horizontally (placement_rule);
-      break;
-    case META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_Y:
-      placement_rule_flip_vertically (placement_rule);
-      break;
-
-    default:
-      g_assert_not_reached ();
-    }
-
-  *flipped_rect = info->current;
-  meta_window_process_placement (window, placement_rule,
-                                 flipped_rel_x, flipped_rel_y);
-  flipped_rect->x = parent_x + *flipped_rel_x;
-  flipped_rect->y = parent_y + *flipped_rel_y;
-  mtk_rectangle_intersect (flipped_rect, &info->work_area_monitor,
-                           flipped_intersection);
-}
-
-static gboolean
-is_custom_rule_satisfied (MtkRectangle      *rect,
-                          MetaPlacementRule *placement_rule,
-                          MtkRectangle      *intersection)
-{
-  uint32_t x_constrain_actions, y_constrain_actions;
-
-  x_constrain_actions = (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_SLIDE_X |
-                         META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_X |
-                         META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_X);
-  y_constrain_actions = (META_PLACEMENT_CONSTRAINT_ADJUSTMENT_SLIDE_Y |
-                         META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_Y |
-                         META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_Y);
-  if ((placement_rule->constraint_adjustment & x_constrain_actions &&
-       rect->width != intersection->width) ||
-      (placement_rule->constraint_adjustment & y_constrain_actions &&
-       rect->height != intersection->height))
-    return FALSE;
-  else
-    return TRUE;
-}
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constrain_anchored_position (const MetaPlacementRule *rule,
+                                          const MtkRectangle      *area,
+                                          int                      parent_x,
+                                          int                      parent_y,
+                                          const MtkRectangle      *original,
+                                          Gr8AnchoredFrame        *candidate,
+                                          gboolean                 adjust);
 
 static MetaExternalConstraintFlags
 get_external_constraint_flags (ConstraintInfo *info)
@@ -915,14 +846,10 @@ constrain_custom_rule (MetaWindow         *window,
                        gboolean            check_only)
 {
   MetaPlacementRule *placement_rule;
-  MtkRectangle intersection;
-  gboolean constraint_satisfied;
   MtkRectangle temporary_rect;
-  MtkRectangle adjusted_unconstrained;
   MtkRectangle parent_rect;
-  int adjusted_rel_x;
-  int adjusted_rel_y;
-  MetaPlacementRule current_rule;
+  Gr8AnchoredFrame candidate;
+  gboolean constrain;
   MetaWindow *parent;
   int parent_x, parent_y;
 
@@ -976,7 +903,7 @@ constrain_custom_rule (MetaWindow         *window,
    * reconstrained.
    */
 
-  adjusted_unconstrained = temporary_rect;
+  candidate.rect = temporary_rect;
 
   if (window->placement.state == META_PLACEMENT_STATE_INVALIDATED ||
       window->placement.state == META_PLACEMENT_STATE_UNCONSTRAINED ||
@@ -984,241 +911,49 @@ constrain_custom_rule (MetaWindow         *window,
        placement_rule->is_reactive))
     {
       meta_window_process_placement (window, placement_rule,
-                                     &adjusted_rel_x,
-                                     &adjusted_rel_y);
-      adjusted_unconstrained.x = parent_x + adjusted_rel_x;
-      adjusted_unconstrained.y = parent_y + adjusted_rel_y;
+                                     &candidate.rel_x,
+                                     &candidate.rel_y);
+      candidate.rect.x = parent_x + candidate.rel_x;
+      candidate.rect.y = parent_y + candidate.rel_y;
     }
   else if (window->placement.state == META_PLACEMENT_STATE_CONSTRAINED_PENDING)
     {
-      adjusted_rel_x = window->placement.pending.rel_x;
-      adjusted_rel_y = window->placement.pending.rel_y;
-      adjusted_unconstrained.x = window->placement.pending.x;
-      adjusted_unconstrained.y = window->placement.pending.y;
+      candidate.rel_x = window->placement.pending.rel_x;
+      candidate.rel_y = window->placement.pending.rel_y;
+      candidate.rect.x = window->placement.pending.x;
+      candidate.rect.y = window->placement.pending.y;
     }
   else
     {
-      adjusted_rel_x = window->placement.current.rel_x;
-      adjusted_rel_y = window->placement.current.rel_y;
+      candidate.rel_x = window->placement.current.rel_x;
+      candidate.rel_y = window->placement.current.rel_y;
     }
-
-  mtk_rectangle_intersect (&adjusted_unconstrained, &info->work_area_monitor,
-                           &intersection);
-
-  constraint_satisfied = (mtk_rectangle_equal (&info->current,
-                                               &adjusted_unconstrained) &&
-                          is_custom_rule_satisfied (&adjusted_unconstrained,
-                                                    placement_rule,
-                                                    &intersection));
 
   if (check_only)
-    return constraint_satisfied;
+    return gr8_constrain_anchored_position (placement_rule,
+                                            &info->work_area_monitor,
+                                            parent_x, parent_y, &info->current,
+                                            &candidate, FALSE);
 
-  info->current = adjusted_unconstrained;
-  info->rel_x = adjusted_rel_x;
-  info->rel_y = adjusted_rel_y;
+  constrain =
+    window->placement.state == META_PLACEMENT_STATE_UNCONSTRAINED ||
+    window->placement.state == META_PLACEMENT_STATE_INVALIDATED ||
+    (window->placement.state == META_PLACEMENT_STATE_CONSTRAINED_FINISHED &&
+     placement_rule->is_reactive);
+
+  if (constrain)
+    gr8_constrain_anchored_position (placement_rule, &info->work_area_monitor,
+                                      parent_x, parent_y, &info->current,
+                                      &candidate, TRUE);
+
+  info->current = candidate.rect;
+  info->rel_x = candidate.rel_x;
+  info->rel_y = candidate.rel_y;
   info->temporary = temporary_rect;
 
-  switch (window->placement.state)
-    {
-    case META_PLACEMENT_STATE_CONSTRAINED_FINISHED:
-      if (!placement_rule->is_reactive)
-        return TRUE;
-      break;
-    case META_PLACEMENT_STATE_CONSTRAINED_PENDING:
-    case META_PLACEMENT_STATE_CONSTRAINED_CONFIGURED:
-      return TRUE;
-    case META_PLACEMENT_STATE_UNCONSTRAINED:
-    case META_PLACEMENT_STATE_INVALIDATED:
-      break;
-    }
+  if (!constrain)
+    return TRUE;
 
-  if (constraint_satisfied)
-    goto done;
-
-  /*
-   * Process the placement rule in order either until constraints are
-   * satisfied, or there are no more rules to process.
-   */
-
-  current_rule = *placement_rule;
-
-  if (info->current.width != intersection.width &&
-      (current_rule.constraint_adjustment &
-       META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_X))
-    {
-      MetaPlacementRule flipped_rule = current_rule;
-      MtkRectangle flipped_rect, flipped_intersection;
-      int new_x, new_y;
-
-      try_flip_window_position (window, info, &flipped_rule,
-                                META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_X,
-                                parent_x,
-                                parent_y,
-                                &flipped_rect,
-                                &new_x,
-                                &new_y,
-                                &flipped_intersection);
-
-      if (flipped_intersection.width == flipped_rect.width)
-        {
-          /* If we can flip and then perfectly fit into the work-area, do it! */
-          current_rule = flipped_rule;
-          info->current = flipped_rect;
-          info->rel_x = new_x;
-          info->rel_y = new_y;
-
-          intersection = flipped_intersection;
-        }
-      else if (flipped_intersection.width > intersection.width)
-        {
-          /* If the area of the work-area that we can occupy is higher while
-           * flipped than while not flipped, we still try to flip!
-           */
-          current_rule = flipped_rule;
-          info->current = flipped_rect;
-          info->rel_x = new_x;
-          info->rel_y = new_y;
-
-          intersection = flipped_intersection;
-        }
-    }
-  if (info->current.height != intersection.height &&
-      (current_rule.constraint_adjustment &
-       META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_Y))
-    {
-      MetaPlacementRule flipped_rule = current_rule;
-      MtkRectangle flipped_rect, flipped_intersection;
-      int new_x, new_y;
-
-      try_flip_window_position (window, info, &flipped_rule,
-                                META_PLACEMENT_CONSTRAINT_ADJUSTMENT_FLIP_Y,
-                                parent_x,
-                                parent_y,
-                                &flipped_rect,
-                                &new_x,
-                                &new_y,
-                                &flipped_intersection);
-
-      if (flipped_intersection.height == flipped_rect.height)
-        {
-          /* If we can flip and then perfectly fit into the work-area, do it! */
-          current_rule = flipped_rule;
-          info->current = flipped_rect;
-          info->rel_x = new_x;
-          info->rel_y = new_y;
-
-          intersection = flipped_intersection;
-        }
-      else if (flipped_intersection.height > intersection.height)
-        {
-          /* If the area of the work-area that we can occupy is higher while
-           * flipped than while not flipped, we still try to flip!
-           */
-          current_rule = flipped_rule;
-          info->current = flipped_rect;
-          info->rel_x = new_x;
-          info->rel_y = new_y;
-
-          intersection = flipped_intersection;
-        }
-    }
-
-  mtk_rectangle_intersect (&info->current, &info->work_area_monitor,
-                           &intersection);
-  constraint_satisfied = is_custom_rule_satisfied (&info->current,
-                                                   placement_rule,
-                                                   &intersection);
-
-  if (constraint_satisfied)
-    goto done;
-
-  if (current_rule.constraint_adjustment &
-      META_PLACEMENT_CONSTRAINT_ADJUSTMENT_SLIDE_X)
-    {
-      int current_x2;
-      int work_area_monitor_x2;
-      int new_x;
-
-      current_x2 = info->current.x + info->current.width;
-      work_area_monitor_x2 = (info->work_area_monitor.x +
-                              info->work_area_monitor.width);
-
-      if (current_x2 > work_area_monitor_x2)
-        {
-          new_x = MAX (info->work_area_monitor.x,
-                       work_area_monitor_x2 - info->current.width);
-        }
-      else if (info->current.x < info->work_area_monitor.x)
-        {
-          new_x = info->work_area_monitor.x;
-        }
-      else
-        {
-          new_x = info->current.x;
-        }
-
-      info->rel_x += new_x - info->current.x;
-      info->current.x = new_x;
-    }
-  if (current_rule.constraint_adjustment &
-      META_PLACEMENT_CONSTRAINT_ADJUSTMENT_SLIDE_Y)
-    {
-      int current_y2;
-      int work_area_monitor_y2;
-      int new_y;
-
-      current_y2 = info->current.y + info->current.height;
-      work_area_monitor_y2 = (info->work_area_monitor.y +
-                              info->work_area_monitor.height);
-
-      if (current_y2 > work_area_monitor_y2)
-        {
-          new_y = MAX (info->work_area_monitor.y,
-                       work_area_monitor_y2 - info->current.height);
-        }
-      else if (info->current.y < info->work_area_monitor.y)
-        {
-          new_y = info->work_area_monitor.y;
-        }
-      else
-        {
-          new_y = info->current.y;
-        }
-
-      info->rel_y += new_y - info->current.y;
-      info->current.y = new_y;
-    }
-
-  mtk_rectangle_intersect (&info->current, &info->work_area_monitor,
-                           &intersection);
-  constraint_satisfied = is_custom_rule_satisfied (&info->current,
-                                                   placement_rule,
-                                                   &intersection);
-
-  if (constraint_satisfied)
-    goto done;
-
-  if (current_rule.constraint_adjustment &
-      META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_X)
-    {
-      int new_x;
-      new_x = intersection.x;
-      info->current.width = intersection.width;
-      info->rel_x += new_x - info->current.x;
-      info->current.x = new_x;
-    }
-  if (current_rule.constraint_adjustment &
-      META_PLACEMENT_CONSTRAINT_ADJUSTMENT_RESIZE_Y)
-    {
-      int new_y;
-      new_y = intersection.y;
-      info->current.height = intersection.height;
-      info->rel_y += new_y - info->current.y;
-      info->current.y = new_y;
-    }
-
-done:
   window->placement.state = META_PLACEMENT_STATE_CONSTRAINED_PENDING;
 
   window->placement.pending.rel_x = info->rel_x;

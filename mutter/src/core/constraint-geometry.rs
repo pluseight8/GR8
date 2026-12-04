@@ -92,6 +92,60 @@ fn anchored_coordinate(
     )
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct AnchorRule {
+    anchor_rect: Rectangle,
+    gravity: c_uint,
+    anchor: c_uint,
+    adjustments: c_uint,
+    offset_x: c_int,
+    offset_y: c_int,
+    width: c_int,
+    height: c_int,
+}
+
+impl AnchorRule {
+    fn position(self) -> (c_int, c_int) {
+        (
+            anchored_coordinate(
+                self.anchor_rect.x,
+                self.anchor_rect.width,
+                self.width,
+                self.offset_x,
+                self.anchor,
+                self.gravity,
+                (LEFT, RIGHT),
+            ),
+            anchored_coordinate(
+                self.anchor_rect.y,
+                self.anchor_rect.height,
+                self.height,
+                self.offset_y,
+                self.anchor,
+                self.gravity,
+                (TOP, BOTTOM),
+            ),
+        )
+    }
+
+    fn flipped(mut self, edges: (c_uint, c_uint)) -> Self {
+        let (leading, trailing) = edges;
+        let flip = |flags| {
+            if flags & leading != 0 {
+                (flags & !leading) | trailing
+            } else if flags & trailing != 0 {
+                (flags & !trailing) | leading
+            } else {
+                flags
+            }
+        };
+        self.anchor = flip(self.anchor);
+        self.gravity = flip(self.gravity);
+        self
+    }
+}
+
 /// # Safety
 ///
 /// The anchor rectangle is readable. Both coordinate outputs are writable.
@@ -108,30 +162,194 @@ unsafe extern "C" fn gr8_anchored_position(
     y: *mut c_int,
 ) {
     // SAFETY: Read the anchor before any potentially aliasing write.
-    let rect = unsafe { rect.read() };
-    let rel_x = anchored_coordinate(
-        rect.x,
-        rect.width,
-        width,
+    let anchor_rect = unsafe { rect.read() };
+    let (rel_x, rel_y) = AnchorRule {
+        anchor_rect,
+        gravity,
+        anchor,
+        adjustments: 0,
         offset_x,
-        anchor,
-        gravity,
-        (LEFT, RIGHT),
-    );
-    let rel_y = anchored_coordinate(
-        rect.y,
-        rect.height,
-        height,
         offset_y,
-        anchor,
-        gravity,
-        (TOP, BOTTOM),
-    );
+        width,
+        height,
+    }
+    .position();
     // SAFETY: Both outputs are writable and no input pointer is used here.
     unsafe {
         x.write(rel_x);
         y.write(rel_y);
     }
+}
+
+const SLIDE_X: c_uint = 1 << 0;
+const SLIDE_Y: c_uint = 1 << 1;
+const FLIP_X: c_uint = 1 << 2;
+const FLIP_Y: c_uint = 1 << 3;
+const RESIZE_X: c_uint = 1 << 4;
+const RESIZE_Y: c_uint = 1 << 5;
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct AnchoredFrame {
+    rect: Rectangle,
+    rel_x: c_int,
+    rel_y: c_int,
+}
+
+impl AnchoredFrame {
+    fn move_x(&mut self, x: c_int) {
+        self.rel_x = narrow(i64::from(self.rel_x) + i64::from(x) - i64::from(self.rect.x));
+        self.rect.x = x;
+    }
+
+    fn move_y(&mut self, y: c_int) {
+        self.rel_y = narrow(i64::from(self.rel_y) + i64::from(y) - i64::from(self.rect.y));
+        self.rect.y = y;
+    }
+}
+
+#[derive(Default)]
+struct VisibleFrame {
+    origin: Option<(c_int, c_int)>,
+    width: c_int,
+    height: c_int,
+}
+
+impl VisibleFrame {
+    fn intersect(&mut self, rect: Rectangle, area: Rectangle) {
+        let x = rect.x.max(area.x);
+        let y = rect.y.max(area.y);
+        let width = rect.right().min(area.right()) - i64::from(x);
+        let height = rect.bottom().min(area.bottom()) - i64::from(y);
+        if width > 0 && height > 0 {
+            self.origin = Some((x, y));
+            self.width = narrow(width);
+            self.height = narrow(height);
+        } else {
+            // Mtk zeroes the dimensions while preserving a prior origin.
+            self.width = 0;
+            self.height = 0;
+        }
+    }
+
+    fn satisfies(&self, rect: Rectangle, adjustments: c_uint) -> bool {
+        (adjustments & (FLIP_X | SLIDE_X | RESIZE_X) == 0 || rect.width == self.width)
+            && (adjustments & (FLIP_Y | SLIDE_Y | RESIZE_Y) == 0 || rect.height == self.height)
+    }
+}
+
+fn slide(origin: c_int, size: c_int, start: c_int, end: i64) -> c_int {
+    if i64::from(origin) + i64::from(size) > end {
+        narrow(i64::from(start).max(end - i64::from(size)))
+    } else {
+        origin.max(start)
+    }
+}
+
+fn adjust_anchor(
+    mut rule: AnchorRule,
+    parent: (c_int, c_int),
+    area: Rectangle,
+    mut frame: AnchoredFrame,
+    mut visible: VisibleFrame,
+) -> AnchoredFrame {
+    for (flag, edges, vertical) in [
+        (FLIP_X, (LEFT, RIGHT), false),
+        (FLIP_Y, (TOP, BOTTOM), true),
+    ] {
+        let extent = |width, height| if vertical { height } else { width };
+        let available = extent(visible.width, visible.height);
+        let requested = extent(frame.rect.width, frame.rect.height);
+        if rule.adjustments & flag == 0 || requested == available {
+            continue;
+        }
+
+        let flipped_rule = rule.flipped(edges);
+        let (rel_x, rel_y) = flipped_rule.position();
+        let flipped = AnchoredFrame {
+            rect: Rectangle {
+                x: narrow(i64::from(parent.0) + i64::from(rel_x)),
+                y: narrow(i64::from(parent.1) + i64::from(rel_y)),
+                ..frame.rect
+            },
+            rel_x,
+            rel_y,
+        };
+        let mut flipped_visible = VisibleFrame::default();
+        flipped_visible.intersect(flipped.rect, area);
+        let flipped_available = extent(flipped_visible.width, flipped_visible.height);
+        if flipped_available == requested || flipped_available > available {
+            rule = flipped_rule;
+            frame = flipped;
+            visible = flipped_visible;
+        }
+    }
+
+    visible.intersect(frame.rect, area);
+    if visible.satisfies(frame.rect, rule.adjustments) {
+        return frame;
+    }
+
+    if rule.adjustments & SLIDE_X != 0 {
+        frame.move_x(slide(frame.rect.x, frame.rect.width, area.x, area.right()));
+    }
+    if rule.adjustments & SLIDE_Y != 0 {
+        frame.move_y(slide(
+            frame.rect.y,
+            frame.rect.height,
+            area.y,
+            area.bottom(),
+        ));
+    }
+
+    visible.intersect(frame.rect, area);
+    if visible.satisfies(frame.rect, rule.adjustments) {
+        return frame;
+    }
+
+    // An empty intersection without a previous hit has no defined origin.
+    // Keep the frame position if a resize still requests a zero extent.
+    let (x, y) = visible.origin.unwrap_or((frame.rect.x, frame.rect.y));
+    if rule.adjustments & RESIZE_X != 0 {
+        frame.rect.width = visible.width;
+        frame.move_x(x);
+    }
+    if rule.adjustments & RESIZE_Y != 0 {
+        frame.rect.height = visible.height;
+        frame.move_y(y);
+    }
+    frame
+}
+
+/// # Safety
+///
+/// The caller supplies a readable placement rule prefix, area and original
+/// rectangle, and a readable and writable candidate. The call borrows no
+/// GObjects and invokes no callbacks. The candidate may overlap inputs.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_constrain_anchored_position(
+    rule: *const AnchorRule,
+    area: *const Rectangle,
+    parent_x: c_int,
+    parent_y: c_int,
+    original: *const Rectangle,
+    candidate: *mut AnchoredFrame,
+    adjust: c_int,
+) -> c_int {
+    // SAFETY: Copy the initialized geometry and rule prefix before any write.
+    let (rule, area, original, frame) =
+        unsafe { (rule.read(), area.read(), original.read(), candidate.read()) };
+    let mut visible = VisibleFrame::default();
+    visible.intersect(frame.rect, area);
+    let satisfied = original == frame.rect && visible.satisfies(frame.rect, rule.adjustments);
+    if adjust == 0 || satisfied {
+        return c_int::from(satisfied);
+    }
+
+    let adjusted = adjust_anchor(rule, (parent_x, parent_y), area, frame, visible);
+    // SAFETY: The inputs have all been copied and the destination is writable.
+    unsafe { candidate.write(adjusted) };
+    1
 }
 
 #[repr(C)]
