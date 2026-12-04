@@ -343,17 +343,18 @@ send_configure_notify (MetaWindow *window)
       if (window->withdrawn)
         {
           MetaFrameBorders borders;
+          MtkRectangle visible_rect;
           /* We reparent the client window and put it to the position
            * where the visible top-left of the frame window currently is.
            */
 
           meta_frame_calc_borders (priv->frame, &borders);
+          gr8_convert_frame_geometry (&priv->frame->rect, &borders.invisible,
+                                      GR8_BUFFER_INSET, FALSE, &visible_rect);
 
           meta_window_stage_to_protocol_point (window,
-                                               (priv->frame->rect.x +
-                                                borders.invisible.left),
-                                               (priv->frame->rect.y +
-                                                borders.invisible.top),
+                                               visible_rect.x,
+                                               visible_rect.y,
                                                &event.xconfigure.x,
                                                &event.xconfigure.y);
         }
@@ -1317,31 +1318,25 @@ meta_window_x11_move_resize_internal (MetaWindow                *window,
 
   if (priv->frame)
     {
-      int new_w, new_h;
-      int new_x, new_y;
+      MtkRectangle frame_buffer_rect;
 
-      /* Compute new frame size */
-      new_w = frame_rect.width + borders.invisible.left + borders.invisible.right;
-      new_h = frame_rect.height + borders.invisible.top + borders.invisible.bottom;
+      gr8_convert_frame_geometry (&frame_rect, &borders.invisible,
+                                  GR8_FRAME_TO_BUFFER, FALSE, &frame_buffer_rect);
 
-      if (new_w != priv->frame->rect.width ||
-          new_h != priv->frame->rect.height)
+      if (frame_buffer_rect.width != priv->frame->rect.width ||
+          frame_buffer_rect.height != priv->frame->rect.height)
         {
           need_resize_frame = TRUE;
-          priv->frame->rect.width = new_w;
-          priv->frame->rect.height = new_h;
+          priv->frame->rect.width = frame_buffer_rect.width;
+          priv->frame->rect.height = frame_buffer_rect.height;
         }
 
-      /* Compute new frame coords */
-      new_x = frame_rect.x - borders.invisible.left;
-      new_y = frame_rect.y - borders.invisible.top;
-
-      if (new_x != priv->frame->rect.x ||
-          new_y != priv->frame->rect.y)
+      if (frame_buffer_rect.x != priv->frame->rect.x ||
+          frame_buffer_rect.y != priv->frame->rect.y)
         {
           need_move_frame = TRUE;
-          priv->frame->rect.x = new_x;
-          priv->frame->rect.y = new_y;
+          priv->frame->rect.x = frame_buffer_rect.x;
+          priv->frame->rect.y = frame_buffer_rect.y;
         }
     }
 
@@ -4340,11 +4335,8 @@ meta_window_x11_surface_rect_to_frame_rect (MetaWindow   *window,
 
   meta_frame_calc_borders (priv->frame, &borders);
 
-  *frame_rect = *surface_rect;
-  frame_rect->x += borders.invisible.left;
-  frame_rect->y += borders.invisible.top;
-  frame_rect->width -= borders.invisible.left + borders.invisible.right;
-  frame_rect->height -= borders.invisible.top + borders.invisible.bottom;
+  gr8_convert_frame_geometry (surface_rect, &borders.invisible,
+                              GR8_BUFFER_INSET, FALSE, frame_rect);
 }
 
 void
@@ -4358,11 +4350,8 @@ meta_window_x11_surface_rect_to_client_rect (MetaWindow   *window,
 
   meta_frame_calc_borders (priv->frame, &borders);
 
-  *client_rect = *surface_rect;
-  client_rect->x += borders.total.left;
-  client_rect->y += borders.total.top;
-  client_rect->width -= borders.total.left + borders.total.right;
-  client_rect->height -= borders.total.top + borders.total.bottom;
+  gr8_convert_frame_geometry (surface_rect, &borders.total,
+                              GR8_BUFFER_INSET, FALSE, client_rect);
 }
 
 MtkRectangle

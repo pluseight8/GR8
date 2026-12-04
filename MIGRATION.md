@@ -355,6 +355,15 @@ has the same constraint and placement routines.
   to the 64,260 existing cases, 7,480 native comparisons matched Mutter
   51.1. All 12 public lookups matched in isolated Shell sessions with three
   virtual outputs, including offset neighbors and a 125% output.
+- Rust handles frame and client rectangle conversions for public Mutter
+  callers, maps visible and invisible X11 frame borders to surface bounds
+  and computes Wayland commit buffer extents. C acquires frame borders and
+  applies the resulting values to the existing protocol objects. The
+  exact-source probe matched 15,360 cases, including aliasing, negative
+  offsets and the IPC maximum-size sentinel. Isolated sessions matched
+  the 73-event Wayland trace, 17 mixed-scale XWayland state checkpoints
+  and eight XWayland geometry checkpoints at 1024 × 600. Native ELF
+  exports and normalized GIR were compared for the four libraries.
 
 ### Geometry operation identities
 
@@ -418,7 +427,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2911 | 218063 | 1.32% |
+| Mutter core and backends | 2996 | 218037 | 1.36% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

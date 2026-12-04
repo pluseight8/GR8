@@ -4977,6 +4977,41 @@ meta_window_get_buffer_rect (const MetaWindow *window,
   *rect = window->buffer_rect;
 }
 
+G_STATIC_ASSERT (sizeof (MetaFrameBorder) == 8);
+G_STATIC_ASSERT (G_ALIGNOF (MetaFrameBorder) == 2);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaFrameBorder, left) == 0);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaFrameBorder, right) == 2);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaFrameBorder, top) == 4);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaFrameBorder, bottom) == 6);
+
+static void
+convert_frame_client_geometry (MetaWindow                  *window,
+                               const MtkRectangle           *source,
+                               Gr8FrameGeometryConversion   operation,
+                               MtkRectangle                 *output)
+{
+#ifdef HAVE_XWAYLAND
+  MetaFrameBorders borders;
+#endif
+
+  if (!output)
+    return;
+
+  *output = *source;
+
+#ifdef HAVE_XWAYLAND
+  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
+      meta_window_x11_get_frame_borders (window, &borders))
+    {
+      gr8_convert_frame_geometry (output, &borders.visible, operation, TRUE, output);
+      return;
+    }
+#endif
+
+  gr8_convert_frame_geometry (output, &window->custom_frame_extents,
+                              operation, FALSE, output);
+}
+
 /**
  * meta_window_client_rect_to_frame_rect:
  * @window: a #MetaWindow
@@ -4991,42 +5026,7 @@ meta_window_client_rect_to_frame_rect (MetaWindow   *window,
                                        MtkRectangle *client_rect,
                                        MtkRectangle *frame_rect)
 {
-#ifdef HAVE_XWAYLAND
-  MetaFrameBorders borders;
-#endif
-
-  if (!frame_rect)
-    return;
-
-  *frame_rect = *client_rect;
-
-  /* The support for G_MAXINT here to mean infinity is a convenience for
-   * constraints.c:get_size_limits() and not something that we provide
-   * in other locations or document.
-   */
-#ifdef HAVE_XWAYLAND
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
-      meta_window_x11_get_frame_borders (window, &borders))
-    {
-      frame_rect->x -= borders.visible.left;
-      frame_rect->y -= borders.visible.top;
-      if (frame_rect->width != G_MAXINT)
-        frame_rect->width += borders.visible.left + borders.visible.right;
-      if (frame_rect->height != G_MAXINT)
-        frame_rect->height += borders.visible.top + borders.visible.bottom;
-    }
-  else
-#endif
-  {
-    const MetaFrameBorder *extents = &window->custom_frame_extents;
-
-    frame_rect->x += extents->left;
-    frame_rect->y += extents->top;
-    if (frame_rect->width != G_MAXINT)
-      frame_rect->width -= extents->left + extents->right;
-    if (frame_rect->height != G_MAXINT)
-      frame_rect->height -= extents->top + extents->bottom;
-  }
+  convert_frame_client_geometry (window, client_rect, GR8_CLIENT_TO_FRAME, frame_rect);
 }
 
 /**
@@ -5043,34 +5043,7 @@ meta_window_frame_rect_to_client_rect (MetaWindow   *window,
                                        MtkRectangle *frame_rect,
                                        MtkRectangle *client_rect)
 {
-#ifdef HAVE_XWAYLAND
-  MetaFrameBorders borders;
-#endif
-
-  if (!client_rect)
-    return;
-
-  *client_rect = *frame_rect;
-
-#ifdef HAVE_XWAYLAND
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
-      meta_window_x11_get_frame_borders (window, &borders))
-    {
-      client_rect->x += borders.visible.left;
-      client_rect->y += borders.visible.top;
-      client_rect->width -= borders.visible.left + borders.visible.right;
-      client_rect->height -= borders.visible.top + borders.visible.bottom;
-    }
-  else
-#endif
-  {
-    const MetaFrameBorder *extents = &window->custom_frame_extents;
-
-    client_rect->x -= extents->left;
-    client_rect->y -= extents->top;
-    client_rect->width += extents->left + extents->right;
-    client_rect->height += extents->top + extents->bottom;
-  }
+  convert_frame_client_geometry (window, frame_rect, GR8_FRAME_TO_CLIENT, client_rect);
 }
 
 /**
@@ -5109,11 +5082,8 @@ meta_window_get_client_area_rect (MetaWindow   *window,
     meta_window_x11_get_frame_borders (window, &borders);
 #endif
 
-  rect->x = borders.total.left;
-  rect->y = borders.total.top;
-
-  rect->width  = window->buffer_rect.width  - borders.total.left - borders.total.right;
-  rect->height = window->buffer_rect.height - borders.total.top  - borders.total.bottom;
+  gr8_convert_frame_geometry (&window->buffer_rect, &borders.total,
+                              GR8_BUFFER_TO_CLIENT_AREA, FALSE, rect);
 }
 
 /**

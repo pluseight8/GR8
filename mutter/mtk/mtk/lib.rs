@@ -14,6 +14,10 @@ mod constraint_geometry;
 mod focus_selection;
 
 #[cfg(test)]
+#[path = "../../src/core/frame-conversion.rs"]
+mod frame_conversion;
+
+#[cfg(test)]
 #[path = "../../src/core/monitor-selection.rs"]
 mod monitor_selection;
 

@@ -419,8 +419,7 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
   int geometry_scale;
   int new_x;
   int new_y;
-  int new_buffer_x;
-  int new_buffer_y;
+  MtkRectangle buffer_origin;
   MetaWaylandWindowConfiguration *last_acked_configuration;
 
   /* don't do anything if we're dropping the window, see #751847 */
@@ -459,6 +458,7 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
     {
       MetaWaylandWindowConfiguration *configuration;
       int new_width, new_height;
+      MtkRectangle buffer_rect;
 
       configuration = wl_window->last_acked_configuration;
       if (configuration &&
@@ -482,14 +482,10 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
         }
 
       frame_rect = meta_window_config_get_rect (window->config);
-      window->buffer_rect.width =
-        frame_rect.width +
-        window->custom_frame_extents.left +
-        window->custom_frame_extents.right;
-      window->buffer_rect.height =
-        frame_rect.height +
-        window->custom_frame_extents.top +
-        window->custom_frame_extents.bottom;
+      gr8_convert_frame_geometry (&frame_rect, &window->custom_frame_extents,
+                                  GR8_FRAME_TO_BUFFER, FALSE, &buffer_rect);
+      window->buffer_rect.width = buffer_rect.width;
+      window->buffer_rect.height = buffer_rect.height;
 
       /* This is a commit of an attach. We should move the window to match the
        * new position the client wants. */
@@ -641,15 +637,16 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
       window->placement.current.rel_y = rel_y;
     }
 
-  new_buffer_x = new_x - window->custom_frame_extents.left;
-  new_buffer_y = new_y - window->custom_frame_extents.top;
+  buffer_origin = (MtkRectangle) { .x = new_x, .y = new_y };
+  gr8_convert_frame_geometry (&buffer_origin, &window->custom_frame_extents,
+                              GR8_FRAME_TO_BUFFER, FALSE, &buffer_origin);
 
-  if (new_buffer_x != window->buffer_rect.x ||
-      new_buffer_y != window->buffer_rect.y)
+  if (buffer_origin.x != window->buffer_rect.x ||
+      buffer_origin.y != window->buffer_rect.y)
     {
       *result |= META_MOVE_RESIZE_RESULT_MOVED;
-      window->buffer_rect.x = new_buffer_x;
-      window->buffer_rect.y = new_buffer_y;
+      window->buffer_rect.x = buffer_origin.x;
+      window->buffer_rect.y = buffer_origin.y;
     }
 
   if (can_move_now &&

@@ -6,6 +6,8 @@ mod constraint_geometry;
 mod constraints;
 #[path = "focus-selection.rs"]
 mod focus_selection;
+#[path = "frame-conversion.rs"]
+mod frame_conversion;
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
 #[path = "monitor-selection.rs"]

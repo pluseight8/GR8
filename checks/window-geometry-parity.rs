@@ -3,12 +3,15 @@
 
 #[path = "../mutter/src/core/constraint-geometry.rs"]
 mod constraint_geometry;
+#[path = "../mutter/src/core/frame-conversion.rs"]
+mod frame_conversion;
 #[allow(dead_code)]
 #[path = "../mutter/mtk/mtk/geometry.rs"]
 mod geometry;
 #[path = "../mutter/src/core/window-geometry.rs"]
 mod window_geometry;
 
+use frame_conversion::{FrameBorder, gr8_convert_frame_geometry};
 use geometry::Rectangle;
 use std::ffi::{CStr, CString, c_int, c_uint, c_void};
 use std::fs;
@@ -62,6 +65,141 @@ fn source_file(path: &str) -> String {
         .expect("read pinned source");
     assert!(output.status.success(), "missing pinned source {path}");
     String::from_utf8(output.stdout).expect("upstream source is UTF-8")
+}
+
+fn append_frame_reference(source: &mut String, window: &str) {
+    source.push_str(
+        r#"
+#include <limits.h>
+#include <stdint.h>
+#define G_MAXINT INT_MAX
+#define HAVE_XWAYLAND 1
+#define META_WINDOW_CLIENT_TYPE_X11 1
+typedef struct { int16_t left, right, top, bottom; } MetaFrameBorder;
+typedef struct { MetaFrameBorder visible, invisible, total; } MetaFrameBorders;
+typedef struct {
+  int client_type;
+  gboolean server_decorated;
+  MetaFrameBorder custom_frame_extents;
+  MetaFrameBorders borders;
+  MtkRectangle buffer_rect;
+} MetaWindow;
+static gboolean meta_window_x11_get_frame_borders (MetaWindow *window, MetaFrameBorders *borders) {
+  if (!window->server_decorated)
+    return FALSE;
+  *borders = window->borders;
+  return TRUE;
+}
+"#,
+    );
+    for symbol in [
+        "meta_window_client_rect_to_frame_rect",
+        "meta_window_frame_rect_to_client_rect",
+        "meta_window_get_client_area_rect",
+    ] {
+        source.push_str(definition(window, symbol));
+    }
+
+    let x11 = source_file("src/x11/window-x11.c");
+    let wayland = source_file("src/wayland/meta-window-wayland.c");
+    let wayland = definition(&wayland, "meta_window_wayland_move_resize_internal");
+
+    source.push_str(
+        r#"
+void frame_reference (int operation, int server_decorated, int x11, MtkRectangle rect,
+                      const MetaFrameBorder *extents, MtkRectangle *out) {
+  MetaWindow fixture = {
+    .client_type = x11,
+    .server_decorated = server_decorated,
+    .custom_frame_extents = *extents,
+    .borders = { .visible = *extents, .invisible = *extents, .total = *extents },
+    .buffer_rect = rect,
+  };
+  MetaWindow *window = &fixture;
+  switch (operation) {
+    case 0:
+      meta_window_client_rect_to_frame_rect (window, &rect, out);
+      return;
+    case 1:
+      meta_window_frame_rect_to_client_rect (window, &rect, out);
+      return;
+    case 3:
+      meta_window_get_client_area_rect (window, out);
+      return;
+    case 4:
+"#,
+    );
+    for (symbol, target) in [
+        ("meta_window_x11_surface_rect_to_frame_rect", "frame_rect"),
+        ("meta_window_x11_surface_rect_to_client_rect", "client_rect"),
+    ] {
+        let body = definition(&x11, symbol);
+        let assignment = format!("  *{target} = *surface_rect;");
+        let (_, extents) = body.split_once(&assignment).expect("start of X11 inset");
+        let (extents, _) = extents.rsplit_once("\n}").expect("end of X11 inset");
+        let branch = if target == "frame_rect" {
+            "if (x11)"
+        } else {
+            "else"
+        };
+        source.push_str(&format!(
+            "    {branch} {{\n      MetaFrameBorders borders = window->borders;\n      MtkRectangle *surface_rect = &rect, *{target} = out;\n{assignment}{extents}\n    }}\n"
+        ));
+    }
+    source.push_str(
+        r#"
+      return;
+    default:
+      break;
+  }
+  MtkRectangle frame_rect = rect;
+  if (x11) {
+    MetaFrameBorders borders = window->borders;
+    int new_w, new_h, new_x, new_y;
+"#,
+    );
+    let x11 = definition(&x11, "meta_window_x11_move_resize_internal");
+    for (start, end) in [
+        ("/* Compute new frame size */\n", "      if (new_w"),
+        ("/* Compute new frame coords */\n", "      if (new_x"),
+    ] {
+        let (_, block) = x11.split_once(start).expect("start of X11 frame extents");
+        let (block, _) = block.split_once(end).expect("end of X11 frame extents");
+        source.push_str(block);
+    }
+    source.push_str(
+        r#"
+    *out = (MtkRectangle) { new_x, new_y, new_w, new_h };
+  } else {
+    int new_x = rect.x, new_y = rect.y, new_buffer_x, new_buffer_y;
+"#,
+    );
+    for (start, end) in [
+        (
+            "      window->buffer_rect.width =",
+            "\n\n      /* This is a commit",
+        ),
+        ("  new_buffer_x = new_x", "\n\n  if (new_buffer_x"),
+    ] {
+        let (_, block) = wayland
+            .split_once(start)
+            .expect("start of Wayland buffer extents");
+        let (block, _) = block
+            .split_once(end)
+            .expect("end of Wayland buffer extents");
+        source.push_str(start);
+        source.push_str(block);
+        source.push('\n');
+    }
+    source.push_str(
+        r#"
+    *out = window->buffer_rect;
+    out->x = new_buffer_x;
+    out->y = new_buffer_y;
+  }
+}
+"#,
+    );
 }
 
 fn build_adapter() -> CString {
@@ -192,6 +330,7 @@ void move_reference (const MoveCase *input, MoveSnapshot *snapshot) {
         "      window->unconstrained_rect_valid = TRUE;\n      record_event (3);",
     ));
     source.push_str("  snapshot->monitor_flags = update_monitor_flags;\n}\n");
+    append_frame_reference(&mut source, &window);
 
     let code = directory.join("move-geometry-reference.c");
     let library = directory.join("move-geometry-reference.so");
@@ -218,6 +357,8 @@ unsafe extern "C" {
 
 type MoveReference = unsafe extern "C" fn(*const Case, *mut Snapshot);
 type TranslateReference = unsafe extern "C" fn(*mut Rectangle, *const Rectangle, *const Rectangle);
+type FrameReference =
+    unsafe extern "C" fn(c_int, c_int, c_int, Rectangle, *const FrameBorder, *mut Rectangle);
 
 struct Sample(u64);
 
@@ -367,6 +508,58 @@ fn check_translations(reference: TranslateReference, sample: &mut Sample) {
     );
 }
 
+fn check_frame_conversions(reference: FrameReference, sample: &mut Sample) {
+    let mut cases = 0;
+    for index in 0..1_024 {
+        let extents = FrameBorder {
+            left: sample.next(-64, 128) as i16,
+            right: sample.next(-64, 128) as i16,
+            top: sample.next(-64, 128) as i16,
+            bottom: sample.next(-64, 128) as i16,
+        };
+        let input = sample.rectangle();
+        for operation in 0..5 {
+            for (has_frame, x11) in [(0, 0), (0, 1), (1, 1)] {
+                let mut rect = input;
+                if operation == 0 {
+                    if index % 17 == 0 {
+                        rect.width = c_int::MAX;
+                    }
+                    if index % 13 == 0 {
+                        rect.height = c_int::MAX;
+                    }
+                }
+                let actual_border = if operation == 3 && has_frame == 0 {
+                    FrameBorder::default()
+                } else {
+                    extents
+                };
+                let mut expected = Rectangle::default();
+                let mut actual = rect;
+                let aliased = &raw mut actual;
+                // SAFETY: All inputs and outputs are alive. Mutter's in-place
+                // aliases are exercised by using the same Rust input/output.
+                unsafe {
+                    reference(operation, has_frame, x11, rect, &extents, &mut expected);
+                    gr8_convert_frame_geometry(
+                        aliased,
+                        &actual_border,
+                        operation,
+                        has_frame,
+                        aliased,
+                    );
+                }
+                assert_eq!(
+                    expected, actual,
+                    "frame conversion seed={SEED:#x} case={index} operation={operation} x11={x11} has_frame={has_frame}",
+                );
+                cases += 1;
+            }
+        }
+    }
+    println!("{cases} frame, client and buffer conversions matched Mutter 51.1");
+}
+
 fn main() {
     let path = build_adapter();
     // SAFETY: The path is NUL-terminated. RTLD_NOW is 2 on Linux.
@@ -393,6 +586,13 @@ fn main() {
     let mut sample = Sample(SEED);
     check_move_resize(move_reference, &mut sample);
     check_translations(translate_reference, &mut sample);
+    // SAFETY: The loaded fixture defines frame_reference with this signature.
+    let frame_reference = unsafe {
+        let symbol = dlsym(handle, c"frame_reference".as_ptr());
+        assert!(!symbol.is_null());
+        std::mem::transmute::<*mut c_void, FrameReference>(symbol)
+    };
+    check_frame_conversions(frame_reference, &mut sample);
     // SAFETY: All calls have returned and the library is no longer needed.
     assert_eq!(unsafe { dlclose(handle) }, 0);
     println!(

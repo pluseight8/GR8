@@ -773,6 +773,22 @@ void meta_window_set_opacity              (MetaWindow *window,
 gboolean meta_window_handle_ungrabbed_event (MetaWindow         *window,
                                              const ClutterEvent *event);
 
+typedef enum
+{
+  GR8_CLIENT_TO_FRAME = 0,
+  GR8_FRAME_TO_CLIENT = 1,
+  GR8_FRAME_TO_BUFFER = 2,
+  GR8_BUFFER_TO_CLIENT_AREA = 3,
+  GR8_BUFFER_INSET = 4,
+} Gr8FrameGeometryConversion;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_convert_frame_geometry (const MtkRectangle    *source,
+                                 const MetaFrameBorder *border,
+                                 int                    operation,
+                                 gboolean               server_decorated,
+                                 MtkRectangle          *output);
+
 void meta_window_get_client_area_rect (MetaWindow   *window,
                                        MtkRectangle *rect);
 
