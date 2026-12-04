@@ -25,7 +25,9 @@
 #include "core/window-private.h"
 #include "meta/util.h"
 
-void meta_window_constrain (MetaWindow          *window,
+typedef gboolean (*Gr8GeometryCurrent) (gconstpointer operation);
+
+gboolean meta_window_constrain (MetaWindow          *window,
                             MetaMoveResizeFlags  flags,
                             MetaPlaceFlag        place_flags,
                             MetaGravity          resize_gravity,
@@ -33,4 +35,6 @@ void meta_window_constrain (MetaWindow          *window,
                             MtkRectangle        *new,
                             MtkRectangle        *intermediate,
                             int                 *rel_x,
-                            int                 *rel_y);
+                            int                 *rel_y,
+                            Gr8GeometryCurrent   is_current,
+                            gconstpointer        operation);

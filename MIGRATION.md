@@ -30,7 +30,7 @@ ownership or new non-Rust implementation code.
 | Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
 | Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, region operations and anchored popup geometry | Port the remaining placement lifecycle, frame integrations and window-specific constraints |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order. Rust sequences window monitor transitions and effects | Port native monitor-selection hooks and directional neighbors. Verify physical hotplug and scale |
-| Move and resize | Rust publishes backend results, checks operation freshness between effects and controls the interactive result rectangle | Move geometry preparation into the same Rust pipeline |
+| Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
@@ -245,9 +245,9 @@ rectangle validity and the positive-size hint path. The probe compares
 these choices and both rectangles across the 79,321 original inputs.
 The restore helpers check teardown and request identity after animation,
 resize and feature recalculation before forwarding the next effect.
-The underlying move and resize implementation still emits signals and
-performs its own monitor updates in C. Hardware hotplug and arbitrary
-callbacks inside those groups remain unverified.
+Rust drives move/resize and monitor transitions through the effects below.
+Hardware hotplug and arbitrary callbacks inside remaining protocol virtual
+methods need separate verification.
 
 ## Evidence for move and resize
 
@@ -298,8 +298,36 @@ from Wayland configure serials. The GObject remains the geometry owner.
   alive across recursive monitor selection and holds the commit window
   across geometry publication.
 
-The display runs use virtual outputs. Backend-specific configure handling
-and geometry preparation remain in C at this stage.
+- Rust now drives both preparation and completion of
+  `meta_window_move_resize_internal`. It chooses frame geometry and gravity,
+  runs constraints when applicable, handles initial placement and remapping,
+  sequences the backend and publishes the resulting effects. The rectangle
+  transfer C implementation was removed. The [exact-source probe](CHECKS.md#move-resize-preparation-and-publication)
+  matched 8,192 sets of preparation and result flags and 8,192 proportional
+  transfers. For a transfer with an undefined original division on a
+  zero-length source axis, Rust centers that axis in the destination.
+- The constraint solver checks freshness between callbacks and holds copies
+  of the workspace regions for the duration of a solve. A superseded
+  compositor request with no client response can stop before the backend.
+  Rust still dispatches a live X11 configure request or Wayland commit using
+  fresh geometry. For a Wayland resize commit it retains the client size in
+  the current scale and skips the older commit when a newer commit has already
+  entered the geometry pipeline. An interrupted or rebased request leaves
+  the old caller's in-out rectangle untouched. The internal commit counter
+  is separate from the protocol serial.
+- The final candidate matched the ordinary Wayland and XWayland traces and
+  reproduced the expected nested-move and unmanage fixes. The attached
+  window traversal holds its window references and checks the parent
+  request before each reposition. The hosted workflow now runs both
+  reference and candidate through the geometry probe, interactive resize,
+  tiling, output changes and selected Wayland and XWayland protocol suites.
+
+The C boundary still supplies live GObject values and invokes Mutter's
+Wayland/X11 virtual methods, workspace and compositor effects. The display
+runs use virtual outputs. The exact branch that rebuilds a required response
+after a nested request in an external constraint has deterministic test
+coverage. It needs a dedicated compositor trace, including configurations
+that change the Wayland backend's integer geometry scale during that callback.
 
 ## Rust source by component
 
@@ -323,7 +351,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2448 | 218104 | 1.11% |
+| Mutter core and backends | 2746 | 218142 | 1.24% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

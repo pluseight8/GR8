@@ -100,12 +100,12 @@ uses the pinned Arch Linux image and package snapshot to build the pinned
 reference and GR8 with the same dependencies. It compares exported symbol
 names and types and GObject introspection metadata for Mutter, Mtk, Clutter
 and Cogl. It also runs the transform, rectangle, constraint, monitor selection,
-window state, window configuration and window dispatch differential probes. Introspection
-comparisons normalize source line numbers and checkout paths. The pinned
-GVDB commit comes from the GNOME mirror on GitHub.
+window state, window configuration, window dispatch and move/resize geometry
+differential probes. Introspection comparisons normalize source line numbers
+and checkout paths. The pinned GVDB commit comes from the GNOME mirror on GitHub.
 
-The native job also runs the selected upstream stacking cases with a private
-mock bus and software rendering. The GNOME Shell session checks below use
+The native job also runs selected upstream stacking and protocol cases with a
+private mock bus and software rendering. The GNOME Shell session checks below use
 separately staged Mutter and Shell builds. Dependency auditing and the release
 license review require separate verification.
 
@@ -195,6 +195,33 @@ covers both maximization axes, four tile modes, tile matches, and unrecognized
 input values. Run the [live Wayland trace](DISPLAY-CHECKS.md#configure-and-signal-order)
 and [XWayland checks](XWAYLAND-CHECKS.md) to verify compositor and client
 effects with the same staged Shell.
+
+## Move/resize preparation and publication
+
+```bash
+set -euo pipefail
+cargo test --locked window_pipeline::tests
+rustc --edition 2024 -D warnings checks/window-geometry-parity.rs \
+  -o build/window-geometry-parity
+build/window-geometry-parity
+```
+
+The parity probe extracts the original preparation, result flags and
+monitor-relative geometry from the pinned Mutter commit. It uses seed
+`0x7d57719cfbc583a1` for 8,192 geometry/dispatch inputs and 8,192 monitor
+rectangle transfers. One defined Rust fallback covers an undefined
+conversion in the original with a zero-length source axis. Pipeline tests
+also exercise no monitor, a window tied to a drag, cancellation by a newer
+operation, and the required backend response for a live X11 request or
+Wayland commit.
+
+Run the staged [Wayland](DISPLAY-CHECKS.md) and [XWayland](XWAYLAND-CHECKS.md)
+geometry checks for nested moves from both geometry signals, client close
+and output removal inside monitor notification. Compare the ordinary event
+traces independently from the expected fixes. The existing upstream
+fractional-scale and stable-rounding protocol tests exercise configure and
+acknowledgment across scale changes. Pointer edge resizing and both sides of
+a tile match are covered by `partially-maximized` and `tiling`.
 
 ## Mutter stacking tests with zero active outputs
 

@@ -41,6 +41,17 @@ unsafe extern "C" fn gr8_rectangle_resize_with_gravity(
 ) {
     // SAFETY: The caller guarantees the complete rectangle is readable.
     let old = unsafe { old.read() };
+    let resized = resize_with_gravity(old, gravity, width, height);
+    // SAFETY: The input copy is complete and the destination is writable.
+    unsafe { result.write(resized) };
+}
+
+pub(super) fn resize_with_gravity(
+    old: Rectangle,
+    gravity: c_uint,
+    width: c_int,
+    height: c_int,
+) -> Rectangle {
     let (x, width) = match gravity {
         2 | 5 | 8 => centered_resize(old.x, old.width, width),
         3 | 6 | 9 => (narrow(old.right() - i64::from(width)), width),
@@ -51,15 +62,12 @@ unsafe extern "C" fn gr8_rectangle_resize_with_gravity(
         7..=9 => (narrow(old.bottom() - i64::from(height)), height),
         _ => (old.y, height),
     };
-    // SAFETY: The input copy is complete and the destination is writable.
-    unsafe {
-        result.write(Rectangle {
-            x,
-            y,
-            width,
-            height,
-        })
-    };
+    Rectangle {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 fn anchored_coordinate(

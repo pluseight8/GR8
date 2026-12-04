@@ -794,9 +794,10 @@ void compare_mode(unsigned int kind, const ModeProbe *probe, gboolean check_only
 "#;
 
 const SOLVER_BODY: &str = r#"
-extern void gr8_solve_constraints(MetaWindow *, ConstraintInfo *, const Constraint *, size_t,
-                                  ConstraintPriority, ConstraintPriority,
-                                  void (*)(MetaWindow *, ConstraintInfo *, const char *, gboolean));
+extern gboolean gr8_solve_constraints(MetaWindow *, ConstraintInfo *, const Constraint *, size_t,
+                                      ConstraintPriority, ConstraintPriority,
+                                      void (*)(MetaWindow *, ConstraintInfo *, const char *, gboolean),
+                                      gboolean (*)(MetaWindow *, ConstraintInfo *));
 
 void solve(gboolean port, void *case_data, MtkRectangle *rect, Apply apply, Log log) {
   MetaWindow fixture = { .solver_case = case_data, .apply = apply, .log = log };
@@ -806,7 +807,7 @@ void solve(gboolean port, void *case_data, MtkRectangle *rect, Apply apply, Log 
   gboolean satisfied = FALSE;
   if (port) {
     gr8_solve_constraints(window, &info, all_constraints, sizeof all_constraints / sizeof *all_constraints - 1,
-                          PRIORITY_MINIMUM, PRIORITY_MAXIMUM, report_constraint);
+                          PRIORITY_MINIMUM, PRIORITY_MAXIMUM, report_constraint, NULL);
     *rect = info.current;
     return;
   }

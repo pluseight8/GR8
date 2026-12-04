@@ -13,6 +13,7 @@ use core::{
 };
 
 type ConstraintFn = unsafe extern "C" fn(*mut c_void, *mut c_void, c_uint, c_int) -> c_int;
+type ValidateConstraint = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
 type ConstraintLog = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char, c_int);
 
 #[repr(C)]
@@ -36,35 +37,47 @@ unsafe extern "C" fn gr8_solve_constraints(
     minimum: c_uint,
     maximum: c_uint,
     log: ConstraintLog,
-) {
+    validate: Option<ValidateConstraint>,
+) -> c_int {
     // SAFETY: The caller provides a non-null, aligned immutable table
     // whose count fits a slice. It is separate from the mutable C objects.
     let constraints = unsafe { slice::from_raw_parts(table, count) };
     let pass = |priority, check_only: bool| {
         let mut satisfied = true;
         for constraint in constraints {
-            // SAFETY: The table callbacks accept these live opaque objects.
-            // Preserve C's short circuit in both passes.
-            satisfied = satisfied
-                && unsafe { (constraint.apply)(window, info, priority, check_only.into()) != 0 };
+            if satisfied {
+                // SAFETY: The table accepts the live opaque objects.
+                satisfied =
+                    unsafe { (constraint.apply)(window, info, priority, check_only.into()) != 0 };
+                // SAFETY: If provided, this validator reads the same live
+                // objects and stops the pass before any stale state is used.
+                if validate.is_some_and(|check| unsafe { check(window, info) == 0 }) {
+                    return None;
+                }
+            }
             if !check_only || !satisfied {
                 // SAFETY: The caller provides a matching logger and live
                 // names. The apply pass logs even constraints it skipped.
                 unsafe { log(window, info, constraint.name, check_only.into()) };
             }
             if check_only && !satisfied {
-                return false;
+                return Some(false);
             }
         }
-        true
+        Some(true)
     };
 
     for priority in minimum..=maximum {
-        pass(priority, false);
-        if pass(priority, true) {
-            break;
+        if pass(priority, false).is_none() {
+            return 0;
+        }
+        match pass(priority, true) {
+            Some(true) => break,
+            Some(false) => continue,
+            None => return 0,
         }
     }
+    1
 }
 
 #[repr(C)]

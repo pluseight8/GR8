@@ -34,6 +34,9 @@ mod window_dispatch;
 mod window_mode;
 
 #[cfg(test)]
+#[path = "../../src/core/window-geometry.rs"]
+mod window_geometry;
+#[cfg(test)]
 #[path = "../../src/core/window-pipeline.rs"]
 mod window_pipeline;
 

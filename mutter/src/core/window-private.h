@@ -801,8 +801,9 @@ void meta_window_move_resize (MetaWindow          *window,
 
 /* If non-null, result_rect must stay live across synchronous window signals.
  * The current operation writes its constrained rectangle on completion.
- * An operation superseded during a callback leaves the destination alone. */
-void meta_window_move_resize_internal (MetaWindow          *window,
+ * An operation superseded during a callback leaves the destination alone.
+ * Returns whether the original request completed. */
+gboolean meta_window_move_resize_internal (MetaWindow          *window,
                                        MetaMoveResizeFlags  flags,
                                        MetaPlaceFlag        place_flags,
                                        MtkRectangle         frame_rect,
@@ -944,7 +945,9 @@ GPtrArray * meta_window_get_transient_children (MetaWindow *window);
 gboolean meta_window_apply_external_constraints (MetaWindow                  *window,
                                                  MetaGravity                  resize_gravity,
                                                  MtkRectangle                *constrained_rect,
-                                                 MetaExternalConstraintFlags  constraint_flags);
+                                                 MetaExternalConstraintFlags  constraint_flags,
+                                                 gboolean                   (*is_current) (gconstpointer),
+                                                 gconstpointer                operation);
 
 void meta_window_set_a11y_properties (MetaWindow *window,
                                       const char *a11y_dbus_name,
