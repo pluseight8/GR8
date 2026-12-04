@@ -348,6 +348,10 @@ fn constrain_anchor(
     satisfied
 }
 
+// The native differential probe links this helper from the Rust object.
+// The shared Mutter library keeps it private.
+core::arch::global_asm!(".hidden gr8_constrain_anchored_position");
+
 /// # Safety
 ///
 /// The caller supplies a readable placement rule prefix, area and original

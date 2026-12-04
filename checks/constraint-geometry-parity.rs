@@ -302,6 +302,23 @@ fn append_anchored_reference(source: &mut String, constraints: &str) {
         r#"
 typedef struct { MtkRectangle rect; int rel_x, rel_y; } AnchoredFrame;
 
+extern gboolean gr8_constrain_anchored_position (const MetaPlacementRule *rule,
+                                                const MtkRectangle *area,
+                                                int parent_x, int parent_y,
+                                                const MtkRectangle *original,
+                                                AnchoredFrame *candidate,
+                                                gboolean adjust);
+
+gboolean constrain_anchor_candidate (const MetaPlacementRule *rule,
+                                     const MtkRectangle *area,
+                                     int parent_x, int parent_y,
+                                     const MtkRectangle *original,
+                                     AnchoredFrame *candidate,
+                                     gboolean adjust) {
+  return gr8_constrain_anchored_position (rule, area, parent_x, parent_y, original,
+                                          candidate, adjust);
+}
+
 gboolean constrain_anchor_reference (MetaPlacementRule *placement_rule,
                                       const MtkRectangle *area,
                                       int parent_x, int parent_y,
@@ -1032,7 +1049,7 @@ fn check_anchor_constraints(lib: &Library, sample: &mut Sample) {
         c"constrain_anchor_reference",
         AnchorConstraintReference
     );
-    let after = symbol!(lib, c"gr8_constrain_anchored_position", AnchorConstraint);
+    let after = symbol!(lib, c"constrain_anchor_candidate", AnchorConstraint);
     let mut without_origin = 0;
     for index in 0..8_192 {
         let parent_x = sample.integer(-1_500, 1_500);

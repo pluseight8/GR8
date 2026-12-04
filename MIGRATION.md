@@ -347,6 +347,8 @@ has the same constraint and placement routines.
   matched 8,192 check and apply phases, including reactive and static
   popups and moves of their parents. Both native compositors passed the
   modal, popup, popup positioning and popup focus stacking scenarios.
+  The linked differential helper is private to the Mutter library.
+  The native exported-symbol lists and normalized GIR match the reference.
 
 ## Rust source by component
 
@@ -370,7 +372,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2872 | 218096 | 1.30% |
+| Mutter core and backends | 2875 | 218096 | 1.30% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
