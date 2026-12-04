@@ -353,3 +353,111 @@ unsafe extern "C" fn gr8_region_shove(
     unsafe { rect.write(moved) };
     1
 }
+
+/// # Safety
+///
+/// The region, minimum rectangle and writable current rectangle stay live on
+/// the compositor thread. The warning callback may log synchronously. The
+/// caller keeps the region stable through those diagnostics and no Rust
+/// references to the C storage cross the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_constrain_to_region(
+    region: *const RegionNode,
+    fixed: c_uint,
+    action: c_uint,
+    user_action: c_int,
+    check_only: c_int,
+    minimum: *const Rectangle,
+    current: *mut Rectangle,
+    warn: extern "C" fn(c_uint),
+) -> c_int {
+    const MOVE: c_uint = 0;
+    const RESIZE: c_uint = 1;
+    const CLAMP_WARNING: c_uint = 0;
+    const CLIP_WARNING: c_uint = 1;
+    const SHOVE_WARNING: c_uint = 2;
+
+    // SAFETY: Both rectangles are live throughout this call.
+    let mut smallest = unsafe { current.read() };
+    if action != MOVE {
+        // SAFETY: Copy the dimensions supplied by the existing C size hints.
+        let minimum = unsafe { minimum.read() };
+        if fixed & FIXED_X == 0 {
+            smallest.width = minimum.width;
+        }
+        if fixed & FIXED_Y == 0 {
+            smallest.height = minimum.height;
+        }
+    }
+
+    // SAFETY: The spanning rectangles and both candidates are readable.
+    let (fits, satisfied) = unsafe {
+        (
+            gr8_region_could_fit(region, &smallest),
+            gr8_region_contains(region, current),
+        )
+    };
+    if fits == 0 || satisfied != 0 || check_only != 0 {
+        return satisfied;
+    }
+
+    if action != MOVE {
+        let mut clamped = Rectangle::default();
+        // SAFETY: The current rect and minimum are readable. The result is
+        // local so a diagnostic runs before the live dimensions change.
+        let fitted = unsafe { gr8_region_clamp(region, fixed, current, minimum, &mut clamped) };
+        if fitted == 0 {
+            warn(CLAMP_WARNING);
+        }
+        // SAFETY: The caller keeps current alive through the diagnostic. Just
+        // as in C, only the affected dimensions get overwritten.
+        unsafe {
+            if fitted != 0 || fixed & FIXED_X == 0 {
+                (&raw mut (*current).width).write(clamped.width);
+            }
+            if fitted != 0 || fixed & FIXED_Y == 0 {
+                (&raw mut (*current).height).write(clamped.height);
+            }
+        }
+    }
+
+    if user_action != 0 && action == RESIZE {
+        // SAFETY: The list is stable and current is still readable/writable.
+        if unsafe { gr8_region_clip(region, fixed, current) } == 0 {
+            warn(CLIP_WARNING);
+        }
+    } else {
+        // SAFETY: The list is stable and current is still readable/writable.
+        if unsafe { gr8_region_shove(region, fixed, current) } == 0 {
+            warn(SHOVE_WARNING);
+        }
+    }
+    1
+}
+
+/// # Safety
+///
+/// The caller supplies live parent geometry and readable/writable child
+/// geometry. A result of -1 means the positioned child still needs the
+/// screen-region constraint. Zero and one are the original check results.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_center_modal(
+    parent: *const Rectangle,
+    child: *mut Rectangle,
+    check_only: c_int,
+) -> c_int {
+    // SAFETY: Both rectangles are readable and copied before a write.
+    let (parent, mut positioned) = unsafe { (parent.read(), child.read()) };
+    let x = narrow(i64::from(parent.x) + i64::from(parent.width / 2 - positioned.width / 2));
+    let y = narrow(i64::from(parent.y) + i64::from(parent.height / 2 - positioned.height / 2));
+    let satisfied = x == positioned.x && y == positioned.y;
+    if check_only != 0 || satisfied {
+        return c_int::from(satisfied);
+    }
+
+    positioned.x = x;
+    positioned.y = y;
+    // SAFETY: The child is writable and no pointers to it are retained.
+    unsafe { child.write(positioned) };
+    -1
+}

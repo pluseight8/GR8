@@ -74,20 +74,26 @@ fn build_adapter() -> CString {
     fs::create_dir_all(directory).expect("create ignored output directory");
     let boxes = source_file("src/core/boxes.c");
     let place = source_file("src/core/place.c");
+    let constraints = source_file("src/core/constraints.c");
     let mut source = String::from(
         r#"
 #include <limits.h>
 #include <stdint.h>
+#include <string.h>
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define G_MAXINT INT_MAX
 #define TRUE 1
 #define FALSE 0
-#define g_warning(...) (++warning_count)
+#define g_warning(message) record_warning(message)
 typedef int gboolean;
 typedef struct _GList { void *data; struct _GList *next, *prev; } GList;
 typedef struct { int x, y, width, height; } MtkRectangle;
 typedef struct _MetaWindow MetaWindow;
+struct _MetaWindow {
+  MetaWindow *parent;
+  MtkRectangle frame, minimum;
+};
 typedef struct {
   MtkRectangle anchor_rect;
   unsigned gravity, anchor, constraint_adjustment;
@@ -115,7 +121,23 @@ extern gboolean mtk_rectangle_contains_rect (const MtkRectangle *, const MtkRect
 extern gboolean mtk_rectangle_overlap (const MtkRectangle *, const MtkRectangle *);
 extern gboolean mtk_rectangle_intersect (const MtkRectangle *, const MtkRectangle *, MtkRectangle *);
 static unsigned warning_count;
-unsigned take_reference_warnings (void) { unsigned old = warning_count; warning_count = 0; return old; }
+static unsigned warning_sequence;
+static void record_warning (const char *message) {
+  unsigned kind =
+    strstr (message, "clamp") ? 1 : strstr (message, "clip") ? 2 : 3;
+  ++warning_count;
+  warning_sequence = (warning_sequence << 2) | kind;
+}
+unsigned take_reference_warnings (void) {
+  unsigned old = warning_count;
+  warning_count = warning_sequence = 0;
+  return old;
+}
+unsigned take_reference_warning_sequence (void) {
+  unsigned old = warning_sequence;
+  warning_count = warning_sequence = 0;
+  return old;
+}
 "#,
     );
     for symbol in [
@@ -130,6 +152,52 @@ unsigned take_reference_warnings (void) { unsigned old = warning_count; warning_
         source.push_str(definition(&boxes, symbol));
     }
     source.push_str(definition(&place, "meta_window_process_placement"));
+    source.push_str(
+        r#"
+typedef int ConstraintPriority;
+typedef enum { ACTION_MOVE, ACTION_RESIZE, ACTION_MOVE_AND_RESIZE } ActionType;
+typedef struct {
+  MtkRectangle current;
+  GList *usable_screen_region;
+  FixedDirections fixed_directions;
+  ActionType action_type;
+  gboolean is_user_action;
+} ConstraintInfo;
+static MetaWindow *meta_window_get_transient_for (MetaWindow *window) { return window->parent; }
+static gboolean meta_window_is_attached_dialog (MetaWindow *window) { return TRUE; }
+static void *meta_window_get_placement_rule (MetaWindow *window) { return NULL; }
+static gboolean meta_window_is_fullscreen (MetaWindow *window) { return FALSE; }
+static void meta_window_get_frame_rect (MetaWindow *window, MtkRectangle *frame) { *frame = window->frame; }
+static void get_size_limits (MetaWindow *window, MtkRectangle *min, MtkRectangle *max) { *min = window->minimum; }
+"#,
+    );
+    for symbol in [
+        "do_screen_and_monitor_relative_constraints",
+        "constrain_modal_dialog",
+    ] {
+        source.push_str(definition(&constraints, symbol));
+    }
+    source.push_str(
+        r#"
+gboolean constrain_region_reference (GList *region,
+                                     FixedDirections fixed,
+                                     ActionType action,
+                                     gboolean is_user_action,
+                                     gboolean check_only,
+                                     const MtkRectangle *minimum,
+                                     MtkRectangle *current,
+                                     const MtkRectangle *parent_frame) {
+  ConstraintInfo info = { *current, region, fixed, action, is_user_action };
+  MetaWindow parent = { .frame = parent_frame ? *parent_frame : (MtkRectangle) { 0 } };
+  MetaWindow child = { &parent, *current, *minimum };
+  gboolean result = parent_frame
+    ? constrain_modal_dialog (&child, &info, 0, check_only)
+    : do_screen_and_monitor_relative_constraints (&child, region, &info, check_only);
+  *current = info.current;
+  return result;
+}
+"#,
+    );
     let code = directory.join("constraint-geometry-reference.c");
     let library = directory.join("constraint-geometry-reference.so");
     let mtk = fs::canonicalize("build/original/mtk/mtk").expect("built original Mtk");
@@ -239,6 +307,27 @@ type RegionClampReference = unsafe extern "C" fn(*const RegionNode, c_uint, *mut
 type RegionAdjustment = unsafe extern "C" fn(*const RegionNode, c_uint, *mut Rect) -> c_int;
 type RegionAdjustmentReference = unsafe extern "C" fn(*const RegionNode, c_uint, *mut Rect);
 type Warnings = unsafe extern "C" fn() -> c_uint;
+type RegionConstraintReference = unsafe extern "C" fn(
+    *const RegionNode,
+    c_uint,
+    c_uint,
+    c_int,
+    c_int,
+    *const Rect,
+    *mut Rect,
+    *const Rect,
+) -> c_int;
+type RegionConstraint = unsafe extern "C" fn(
+    *const RegionNode,
+    c_uint,
+    c_uint,
+    c_int,
+    c_int,
+    *const Rect,
+    *mut Rect,
+    extern "C" fn(c_uint),
+) -> c_int;
+type CenterModal = unsafe extern "C" fn(*const Rect, *mut Rect, c_int) -> c_int;
 
 struct Sample {
     state: u64,
@@ -437,12 +526,104 @@ fn check_regions(lib: &Library, sample: &mut Sample) {
     }
 }
 
+thread_local! {
+    static WARN_SEQUENCE: std::cell::Cell<c_uint> = const { std::cell::Cell::new(0) };
+}
+
+extern "C" fn warn_region(kind: c_uint) {
+    WARN_SEQUENCE.with(|sequence| sequence.set((sequence.get() << 2) | (kind + 1)));
+}
+
+fn check_region_constraints(lib: &Library, sample: &mut Sample) {
+    let reference = symbol!(
+        lib,
+        c"constrain_region_reference",
+        RegionConstraintReference
+    );
+    let region = symbol!(lib, c"gr8_constrain_to_region", RegionConstraint);
+    let center_modal = symbol!(lib, c"gr8_center_modal", CenterModal);
+    let warnings = symbol!(lib, c"take_reference_warning_sequence", Warnings);
+    let mut warnings_observed = [false; 3];
+    for index in 0..8_192 {
+        let parent = sample.rect();
+        let mut current = sample.rect();
+        let minimum = Rect::new(0, 0, sample.integer(1, 200), sample.integer(1, 200));
+        let mut rects = [sample.rect(), sample.rect(), sample.rect(), sample.rect()];
+        let fixed = ((index / 5) % 4) as c_uint;
+        let action = ((index / 20) % 3) as c_uint;
+        let is_user = ((index / 60) % 2) as c_int;
+        let check_only = ((index / 120) % 2) as c_int;
+        let is_modal = index / 240 % 2 == 0;
+        if index % 20 == 6 {
+            // Partially overlapping window with a fixed axis obstructed by a
+            // span that could otherwise contain its minimum dimensions.
+            current = Rect::new(0, 0, 70, 60);
+            rects[0] = Rect::new(40, -20, 200, 200);
+        }
+        let nodes = region_nodes(&rects[..(index % 5)]);
+        let spans = if nodes.is_empty() {
+            null()
+        } else {
+            nodes.as_ptr()
+        };
+        let parent_ptr = if is_modal { &raw const parent } else { null() };
+        let (mut expected, mut actual) = (current, current);
+        // SAFETY: All pointers refer to the current case. The C and Rust
+        // implementations borrow the list and update separate rectangles.
+        let (expected_state, actual_state, expected_warnings) = unsafe {
+            let expected_state = reference(
+                spans,
+                fixed,
+                action,
+                is_user,
+                check_only,
+                &minimum,
+                &mut expected,
+                parent_ptr,
+            );
+            let modal_state = if is_modal {
+                center_modal(&parent, &mut actual, check_only)
+            } else {
+                -1
+            };
+            let actual_state = if modal_state >= 0 {
+                modal_state
+            } else {
+                region(
+                    spans,
+                    fixed,
+                    action,
+                    is_user,
+                    check_only,
+                    &minimum,
+                    &mut actual,
+                    warn_region,
+                )
+            };
+            (expected_state, actual_state, warnings())
+        };
+        let actual_warnings = WARN_SEQUENCE.with(|sequence| sequence.replace(0));
+        assert_eq!(
+            (expected, expected_state, expected_warnings),
+            (actual, actual_state, actual_warnings),
+            "region enforcement seed={SEED:#x} case={index} current={current:?} fixed={fixed} action={action} user={is_user} check={check_only} modal={is_modal}"
+        );
+        let mut warning_codes = actual_warnings;
+        while warning_codes != 0 {
+            warnings_observed[((warning_codes & 3) - 1) as usize] = true;
+            warning_codes >>= 2;
+        }
+    }
+    assert_eq!(warnings_observed, [true; 3]);
+}
+
 fn main() {
     let library = Library::open(&build_adapter());
     let mut sample = Sample::new();
     check_gravity_and_anchor(&library, &mut sample);
     check_regions(&library, &mut sample);
+    check_region_constraints(&library, &mut sample);
     println!(
-        "seed={SEED:#x}: 4096 gravity cases, 4096 anchored positions and 49152 region operations match Mutter 51.1"
+        "seed={SEED:#x}: 4096 gravity cases, 4096 anchored positions, 49152 region operations and 8192 screen, monitor and modal constraints match Mutter 51.1"
     );
 }

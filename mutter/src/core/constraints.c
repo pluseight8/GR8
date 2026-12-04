@@ -1229,16 +1229,20 @@ done:
   return TRUE;
 }
 
+__attribute__ ((visibility ("hidden")))
+int gr8_center_modal (const MtkRectangle *parent,
+                      MtkRectangle       *child,
+                      gboolean            check_only);
+
 static gboolean
 constrain_modal_dialog (MetaWindow         *window,
                         ConstraintInfo     *info,
                         ConstraintPriority  priority,
                         gboolean            check_only)
 {
-  int x, y;
   MetaWindow *parent = meta_window_get_transient_for (window);
-  MtkRectangle child_rect, parent_rect;
-  gboolean constraint_already_satisfied;
+  MtkRectangle parent_rect;
+  int result;
 
   if (!parent ||
       !meta_window_is_attached_dialog (window) ||
@@ -1248,28 +1252,11 @@ constrain_modal_dialog (MetaWindow         *window,
   if (meta_window_is_fullscreen (window))
     return TRUE;
 
-  /* We want to center the dialog on the parent, including the decorations
-     for both of them. info->current is in client X window coordinates, so we need
-     to convert them to frame coordinates, apply the centering and then
-     convert back to client.
-  */
-
-  child_rect = info->current;
-
   meta_window_get_frame_rect (parent, &parent_rect);
+  result = gr8_center_modal (&parent_rect, &info->current, check_only);
+  if (result >= 0)
+    return result;
 
-  child_rect.x = parent_rect.x + (parent_rect.width / 2  - child_rect.width / 2);
-  child_rect.y = parent_rect.y + (parent_rect.height / 2 - child_rect.height / 2);
-  x = child_rect.x;
-  y = child_rect.y;
-
-  constraint_already_satisfied = (x == info->current.x) && (y == info->current.y);
-
-  if (check_only || constraint_already_satisfied)
-    return constraint_already_satisfied;
-
-  info->current.y = y;
-  info->current.x = x;
   /* The calculated position above may need adjustment to make sure the
    * dialog does not end up partially off-screen */
   return do_screen_and_monitor_relative_constraints (window,
@@ -1586,6 +1573,38 @@ constrain_aspect_ratio (MetaWindow         *window,
   return TRUE;
 }
 
+G_STATIC_ASSERT (ACTION_MOVE == 0);
+G_STATIC_ASSERT (ACTION_RESIZE == 1);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_constrain_to_region (const GList        *region,
+                                   guint               fixed_directions,
+                                   guint               action,
+                                   gboolean            user_action,
+                                   gboolean            check_only,
+                                   const MtkRectangle *minimum,
+                                   MtkRectangle       *current,
+                                   void              (*warn) (guint));
+
+static void
+warn_region_constraint (guint warning)
+{
+  switch (warning)
+    {
+    case 0:
+      g_warning ("No rect whose size to clamp to found!");
+      return;
+    case 1:
+      g_warning ("No rect to clip to found!");
+      return;
+    case 2:
+      g_warning ("No rect to shove into found!");
+      return;
+    }
+
+  g_assert_not_reached ();
+}
+
 static gboolean
 do_screen_and_monitor_relative_constraints (
   MetaWindow     *window,
@@ -1593,8 +1612,7 @@ do_screen_and_monitor_relative_constraints (
   ConstraintInfo *info,
   gboolean        check_only)
 {
-  gboolean exit_early = FALSE, constraint_satisfied;
-  MtkRectangle how_far_it_can_be_smushed, min_size, max_size;
+  MtkRectangle min_size, max_size;
 
 #ifdef WITH_VERBOSE_MODE
   if (meta_is_verbose ())
@@ -1609,50 +1627,11 @@ do_screen_and_monitor_relative_constraints (
     }
 #endif
 
-  /* Determine whether constraint applies; exit if it doesn't */
-  how_far_it_can_be_smushed = info->current;
   get_size_limits (window, &min_size, &max_size);
-
-  if (info->action_type != ACTION_MOVE)
-    {
-      if (!(info->fixed_directions & FIXED_DIRECTION_X))
-        how_far_it_can_be_smushed.width = min_size.width;
-
-      if (!(info->fixed_directions & FIXED_DIRECTION_Y))
-        how_far_it_can_be_smushed.height = min_size.height;
-    }
-  if (!meta_rectangle_could_fit_in_region (region_spanning_rectangles,
-                                           &how_far_it_can_be_smushed))
-    exit_early = TRUE;
-
-  /* Determine whether constraint is already satisfied; exit if it is */
-  constraint_satisfied =
-    meta_rectangle_contained_in_region (region_spanning_rectangles,
-                                        &info->current);
-  if (exit_early || constraint_satisfied || check_only)
-    return constraint_satisfied;
-
-  /* Enforce constraint */
-
-  /* Clamp rectangle size for resize or move+resize actions */
-  if (info->action_type != ACTION_MOVE)
-    meta_rectangle_clamp_to_fit_into_region (region_spanning_rectangles,
-                                             info->fixed_directions,
-                                             &info->current,
-                                             &min_size);
-
-  if (info->is_user_action && info->action_type == ACTION_RESIZE)
-    /* For user resize, clip to the relevant region */
-    meta_rectangle_clip_to_region (region_spanning_rectangles,
-                                   info->fixed_directions,
-                                   &info->current);
-  else
-    /* For everything else, shove the rectangle into the relevant region */
-    meta_rectangle_shove_into_region (region_spanning_rectangles,
-                                      info->fixed_directions,
-                                      &info->current);
-
-  return TRUE;
+  return gr8_constrain_to_region (region_spanning_rectangles,
+                                  info->fixed_directions, info->action_type,
+                                  info->is_user_action, check_only, &min_size,
+                                  &info->current, warn_region_constraint);
 }
 
 static gboolean

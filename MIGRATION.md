@@ -28,7 +28,7 @@ ownership or new non-Rust implementation code.
 | Monitor transforms | Six exported functions ported, C definitions removed | Physical rotation, scale and touch coordinate checks |
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
 | Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
-| Window constraints | Rust runs the solver, size and visibility arithmetic, gravity, anchored coordinates and region operations | Port modal placement and the remaining window-specific constraints |
+| Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, anchored coordinates and region operations | Port the remaining popup, fixed-size and stateful placement rules |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
 | Window state | Rust updates canonical mode fields, dispatches configuration requests, owns pending-slot operations and computes edge constraints, restore geometry and tile geometry | Port the operations within each transition and focus handoff once their signal boundaries are covered |
@@ -90,6 +90,14 @@ windows being unmanaged. Those changes are separate from this port.
   areas, tile rectangles, struts and frame limits. Exact-source comparison
   matched 12,288 cases for seeds 0 through 2047, including call order.
   Seventeen upstream stacking scenarios passed with each build.
+- The screen- and monitor-relative solver and the modal-dialog
+  constraint now choose and apply geometry in Rust. The exact-source
+  probe matched 8,192 additional cases with seed `0xc13f571c64b29abd`.
+  Eleven isolated stacking scenarios passed with both builds. XWayland
+  state and geometry matched. Raw signal counts varied between runs,
+  including on the reference. The recorded differences were repeated
+  position and size notifications for the same portrait fullscreen or
+  restored rectangle.
 - Monitor selection matched 64,260 queries against the original C functions
   using empty, offset, negative-origin, equal-scale and multi-output layouts.
   The compositor also evaluated both versions on live window transitions.
@@ -227,7 +235,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 1795 | 218067 | 0.82% |
+| Mutter core and backends | 1896 | 218053 | 0.86% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
