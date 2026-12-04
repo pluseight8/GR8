@@ -5997,11 +5997,14 @@ static void
 meta_window_propagate_focus_appearance (MetaWindow *window,
                                         gboolean    focused)
 {
-  MetaWindow *child, *parent, *focus_window;
+  MetaDisplay *display = window->display;
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
+  g_autoptr (MetaWindow) child = g_object_ref (window);
+  MetaWindow *focus_window = display->focus_window;
+  guint64 generation = meta_display_get_focus_operation (display);
+  int closing = display->closing;
+  MetaWindow *parent;
 
-  focus_window = window->display->focus_window;
-
-  child = window;
   parent = meta_window_get_transient_for (child);
   while (parent && (!focused || should_propagate_focus_appearance (child)))
     {
@@ -6020,10 +6023,24 @@ meta_window_propagate_focus_appearance (MetaWindow *window,
 
       if (child_focus_state_changed && !parent->has_focus)
         {
+          g_autoptr (MetaWindow) held_parent = g_object_ref (parent);
+          MetaWindow *ancestor = meta_window_get_transient_for (parent);
+          g_autoptr (MetaWindow) held_ancestor = ancestor ? g_object_ref (ancestor) : NULL;
+          gboolean child_unmanaging = child->unmanaging;
+          gboolean parent_unmanaging = parent->unmanaging;
+
           meta_window_update_appears_focused (parent);
+
+          if (display->closing != closing ||
+              generation != meta_display_get_focus_operation (display) ||
+              child->unmanaging != child_unmanaging ||
+              held_parent->unmanaging != parent_unmanaging ||
+              meta_window_get_transient_for (child) != held_parent ||
+              meta_window_get_transient_for (held_parent) != held_ancestor)
+            return;
         }
 
-      child = parent;
+      g_set_object (&child, parent);
       parent = meta_window_get_transient_for (child);
     }
 }

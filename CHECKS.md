@@ -323,6 +323,13 @@ activation API. The final state is captured before the clients disconnect.
 | A loses focus and activates C | Display and MRU report B, both B and C have focus, seat reports C | Display, only focus flag, MRU and seat agree on C |
 | B closes during `focus-window` | Display retains closed B and seat has no focus | Display, only focus flag, MRU and seat agree on A |
 
+The attached-modal appearance probe checks the inherited focus and blur
+notifications. It also checks four lifetime guards for callbacks that
+change focus, detach a child, unmanage a parent or reparent an ancestor.
+The adapter holds the GObjects while the callback runs and checks the
+live ancestry links before continuing. Seven native modal and transient
+scenarios passed on each compositor.
+
 ## Mutter stacking tests with zero active outputs
 
 The upstream stacking runner uses a test backend that can remove and restore
