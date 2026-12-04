@@ -68,6 +68,13 @@ unsafe extern "C" {
         data: Object,
         destroy: unsafe extern "C" fn(Object),
     ) -> c_uint;
+    fn g_timeout_add_full(
+        priority: c_int,
+        interval: c_uint,
+        callback: unsafe extern "C" fn(Object) -> c_int,
+        data: Object,
+        destroy: unsafe extern "C" fn(Object),
+    ) -> c_uint;
 }
 
 // Resolve against the live compositor only in Shell. An inherited preload in a
@@ -90,10 +97,14 @@ struct Mutter {
     close: unsafe extern "C" fn(Object, c_uint),
     window_display: unsafe extern "C" fn(Object) -> Object,
     time: unsafe extern "C" fn(Object) -> c_uint,
+    move_frame: unsafe extern "C" fn(Object, c_int, c_int, c_int),
+    move_resize_frame: unsafe extern "C" fn(Object, c_int, c_int, c_int, c_int, c_int),
+    monitor: unsafe extern "C" fn(Object) -> c_int,
 }
 
 static MUTTER: OnceLock<Mutter> = OnceLock::new();
 static AXIS_PROGRESS: AtomicU8 = AtomicU8::new(0);
+static GEOMETRY_PROGRESS: AtomicU8 = AtomicU8::new(0);
 
 fn next_symbol(name: &CStr) -> *mut c_void {
     // On Linux glibc the RTLD_NEXT pseudo-handle is (void *) -1. The loader
@@ -173,6 +184,18 @@ fn load_mutter(title_filter: &'static [u8]) -> Result<Mutter, &'static CStr> {
             c"meta_display_get_current_time",
             unsafe extern "C" fn(Object) -> c_uint
         ),
+        move_frame: function!(
+            c"meta_window_move_frame",
+            unsafe extern "C" fn(Object, c_int, c_int, c_int)
+        ),
+        move_resize_frame: function!(
+            c"meta_window_move_resize_frame",
+            unsafe extern "C" fn(Object, c_int, c_int, c_int, c_int, c_int)
+        ),
+        monitor: function!(
+            c"meta_window_get_monitor",
+            unsafe extern "C" fn(Object) -> c_int
+        ),
     })
 }
 
@@ -212,8 +235,8 @@ unsafe extern "C" fn signal(window: Object, data: *const c_char) {
         if !matches_window(mutter, window) {
             return;
         }
-        let name = CStr::from_ptr(data).to_string_lossy();
-        if name == "unmanaged" && AXIS_PROGRESS.load(Ordering::Relaxed) == 3 {
+        let name = CStr::from_ptr(data);
+        if name == c"unmanaged" && AXIS_PROGRESS.load(Ordering::Relaxed) == 3 {
             AXIS_PROGRESS.store(4, Ordering::Relaxed);
             println!("axis unmanaged inside notification");
         }
@@ -226,9 +249,14 @@ unsafe extern "C" fn signal(window: Object, data: *const c_char) {
             (mutter.workspace_index)(workspace)
         };
         println!(
-            "gobject {name} frame={},{} {}x{} workspace={workspace}",
-            frame.x, frame.y, frame.width, frame.height,
+            "gobject {} frame={},{} {}x{} workspace={workspace}",
+            name.to_string_lossy(),
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
         );
+        observe_geometry(window, name);
     }
 }
 
@@ -339,6 +367,13 @@ unsafe extern "C" fn exchange_axes(window: Object) -> c_int {
 }
 
 fn axis_dispatch(api: &Mutter) -> Option<unsafe extern "C" fn(Object, Object)> {
+    let address = private_symbol(api, "meta_window_process_config")?;
+    // SAFETY: private_symbol resolved this function in the staged libmutter.
+    // Its signature matches the pinned Mutter declaration.
+    Some(unsafe { mem::transmute::<Object, unsafe extern "C" fn(Object, Object)>(address) })
+}
+
+fn private_symbol(api: &Mutter, target_name: &str) -> Option<Object> {
     let mut origin = LibraryInfo {
         name: ptr::null(),
         base: ptr::null_mut(),
@@ -367,7 +402,7 @@ fn axis_dispatch(api: &Mutter) -> Option<unsafe extern "C" fn(Object, Object)> {
             let name = columns.next()?;
             let kind = columns.next()?;
             let offset = columns.next()?;
-            if name != "meta_window_process_config" || !matches!(kind, "t" | "T") {
+            if name != target_name || !matches!(kind, "t" | "T") {
                 return None;
             }
             usize::from_str_radix(offset, 16).ok()
@@ -377,7 +412,238 @@ fn axis_dispatch(api: &Mutter) -> Option<unsafe extern "C" fn(Object, Object)> {
         if dladdr(address, target.as_mut_ptr()) == 0 || target.assume_init().base != origin.base {
             return None;
         }
-        Some(mem::transmute::<Object, unsafe extern "C" fn(Object, Object)>(address))
+        Some(address)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GeometryMode {
+    Compare,
+    Nested,
+    ResizeNested,
+    Destroy,
+    Monitor,
+    MonitorDestroy,
+}
+
+impl GeometryMode {
+    fn from_env() -> Option<Self> {
+        Some(
+            match env::var("GR8_WINDOW_GEOMETRY_TEST").as_deref().ok()? {
+                "compare" => Self::Compare,
+                "nested" => Self::Nested,
+                "resize-nested" => Self::ResizeNested,
+                "destroy" => Self::Destroy,
+                "monitor" => Self::Monitor,
+                "monitor-destroy" => Self::MonitorDestroy,
+                _ => return None,
+            },
+        )
+    }
+
+    fn signal(self) -> &'static CStr {
+        match self {
+            Self::ResizeNested => c"size-changed",
+            Self::Monitor | Self::MonitorDestroy => c"main-monitor",
+            _ => c"position-changed",
+        }
+    }
+}
+
+unsafe extern "C" fn monitor_notify(window: Object, _: Object, _: Object) {
+    // The notify signal borrows the window. The staged test only observes the
+    // property name here, so it does not fetch or retain the monitor object.
+    unsafe {
+        if matches_window(MUTTER.get().unwrap(), window) {
+            observe_geometry(window, c"main-monitor");
+        }
+    }
+}
+
+unsafe fn observe_geometry(window: Object, signal: &CStr) {
+    let Some(mode) = GeometryMode::from_env() else {
+        return;
+    };
+    let progress = GEOMETRY_PROGRESS.load(Ordering::Relaxed);
+    if signal == c"unmanaged" && progress == 3 {
+        GEOMETRY_PROGRESS.store(4, Ordering::Relaxed);
+        println!("geometry unmanaged inside notification");
+        return;
+    }
+    // SAFETY: Signal emission keeps the window alive. Idle and timeout
+    // sources retain their own reference until they finish.
+    unsafe {
+        if signal == c"focus" && progress == 0 {
+            GEOMETRY_PROGRESS.store(1, Ordering::Relaxed);
+            g_timeout_add_full(
+                200,
+                10,
+                begin_geometry,
+                g_object_ref(window),
+                g_object_unref,
+            );
+            return;
+        }
+        if progress != 2 || signal != mode.signal() {
+            return;
+        }
+        let api = MUTTER.get().unwrap();
+        if mode == GeometryMode::ResizeNested {
+            let mut frame = Rect::default();
+            (api.frame)(window, &mut frame);
+            if (frame.width, frame.height) != (500, 340) {
+                return;
+            }
+        }
+        GEOMETRY_PROGRESS.store(5, Ordering::Relaxed);
+        println!("geometry trigger {}", signal.to_string_lossy());
+        match mode {
+            GeometryMode::Nested | GeometryMode::ResizeNested => {
+                (api.move_frame)(window, 0, 520, 330);
+                log_geometry(api, window, "nested");
+            }
+            GeometryMode::Destroy | GeometryMode::MonitorDestroy => {
+                GEOMETRY_PROGRESS.store(3, Ordering::Relaxed);
+                (api.close)(window, (api.time)((api.window_display)(window)));
+                let closed =
+                    pump_geometry_callbacks(|| GEOMETRY_PROGRESS.load(Ordering::Relaxed) == 4);
+                println!("geometry close synchronous {closed}");
+                if !closed {
+                    complete_geometry("client did not unmanage inside the callback");
+                    return;
+                }
+            }
+            GeometryMode::Monitor => {
+                if let Err(error) = remove_geometry_monitor() {
+                    complete_geometry(&error);
+                    return;
+                }
+                log_geometry(api, window, "reconfigured");
+            }
+            GeometryMode::Compare => {}
+        }
+        g_idle_add_full(200, finish_geometry, g_object_ref(window), g_object_unref);
+    }
+}
+
+fn pump_geometry_callbacks(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        // SAFETY: Called on the compositor main thread within the isolated
+        // session. The default context dispatches the client or D-Bus event.
+        if unsafe { g_main_context_iteration(ptr::null_mut(), 0) } == 0 {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+fn remove_geometry_monitor() -> Result<(), String> {
+    // The process runs in the same disposable session with a private bus.
+    let mut child = Command::new("gdctl")
+        .args([
+            "set",
+            "--layout-mode",
+            "logical",
+            "--logical-monitor",
+            "--monitor",
+            "Meta-0",
+            "--primary",
+            "--x",
+            "0",
+            "--y",
+            "0",
+        ])
+        .spawn()
+        .map_err(|error| format!("start gdctl: {error}"))?;
+    let mut status = Ok(None);
+    if !pump_geometry_callbacks(|| {
+        status = child.try_wait();
+        !matches!(status, Ok(None))
+    }) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("gdctl did not finish inside the monitor callback".into());
+    }
+    match status {
+        Ok(Some(status)) if status.success() => Ok(()),
+        Ok(status) => Err(format!("gdctl returned {status:?}")),
+        Err(error) => Err(format!("wait for gdctl: {error}")),
+    }
+}
+
+unsafe fn log_geometry(api: &Mutter, window: Object, stage: &str) {
+    // SAFETY: Sources and signal handlers keep the window pinned. Both
+    // getters support a window that has finished unmanaging.
+    unsafe {
+        let mut frame = Rect::default();
+        (api.frame)(window, &mut frame);
+        println!(
+            "geometry {stage} frame={},{} {}x{} monitor={}",
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+            (api.monitor)(window),
+        );
+    }
+}
+
+unsafe extern "C" fn begin_geometry(window: Object) -> c_int {
+    if !Path::new("/run/test/gr8-geometry-ready").exists() {
+        return 1;
+    }
+    let Some(mode) = GeometryMode::from_env() else {
+        return 0;
+    };
+    let api = MUTTER.get().unwrap();
+    GEOMETRY_PROGRESS.store(2, Ordering::Relaxed);
+    // SAFETY: This timeout source owns a strong reference to the window.
+    // The client has committed its initial size and activation configure.
+    unsafe {
+        log_geometry(api, window, "start");
+        match mode {
+            GeometryMode::ResizeNested => (api.move_resize_frame)(window, 0, 240, 210, 500, 340),
+            GeometryMode::Monitor | GeometryMode::MonitorDestroy => {
+                (api.move_frame)(window, 1, 1540, 350);
+            }
+            _ => (api.move_frame)(window, 0, 240, 210),
+        }
+    }
+    0
+}
+
+unsafe extern "C" fn finish_geometry(window: Object) -> c_int {
+    let api = MUTTER.get().unwrap();
+    // SAFETY: This idle owns a strong reference and only reflows managed
+    // test windows. The private function matches its pinned C declaration.
+    unsafe {
+        log_geometry(api, window, "before reflow");
+        if matches!(
+            GeometryMode::from_env(),
+            Some(GeometryMode::Compare | GeometryMode::Nested | GeometryMode::ResizeNested)
+        ) {
+            let Some(reflow) = private_symbol(api, "meta_window_idle_move_resize") else {
+                complete_geometry("missing private idle move/resize symbol");
+                return 0;
+            };
+            let reflow = mem::transmute::<Object, unsafe extern "C" fn(Object)>(reflow);
+            reflow(window);
+        }
+        log_geometry(api, window, "end");
+    }
+    complete_geometry("ok");
+    0
+}
+
+fn complete_geometry(result: &str) {
+    if let Err(error) = std::fs::write("/run/test/gr8-geometry-complete", result) {
+        eprintln!("geometry completion marker: {error}");
     }
 }
 
@@ -411,6 +677,12 @@ unsafe extern "C" fn window_created(_: Object, window: Object, _: Object) {
         ] {
             connect(window, name, notify as *const c_void, ptr::null());
         }
+        connect(
+            window,
+            c"notify::main-monitor",
+            monitor_notify as *const c_void,
+            ptr::null(),
+        );
     }
 }
 

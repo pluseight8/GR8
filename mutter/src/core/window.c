@@ -213,6 +213,8 @@ typedef struct _MetaWindowPrivate
   Gr8ConfigPhase pending_config_phase;
   guint64 config_serial;
   guint64 pending_config_serial;
+  guint64 geometry_serial;
+  guint64 layout_serial;
 
   gboolean is_ready;
 } MetaWindowPrivate;
@@ -4139,6 +4141,7 @@ meta_window_find_monitor_from_id (MetaWindow *window)
 void
 meta_window_update_for_monitors_changed (MetaWindow *window)
 {
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 #ifndef G_DISABLE_ASSERT
   MetaContext *context = meta_display_get_context (window->display);
   MetaBackend *backend = meta_context_get_backend (context);
@@ -4146,6 +4149,8 @@ meta_window_update_for_monitors_changed (MetaWindow *window)
     meta_backend_get_monitor_manager (backend);
 #endif
   MetaLogicalMonitor *old, *new;
+
+  priv->layout_serial++;
 
   if (meta_window_has_fullscreen_monitors (window))
     meta_window_clear_fullscreen_monitors (window);
@@ -4238,7 +4243,7 @@ meta_window_update_monitor (MetaWindow                   *window,
        */
       if (meta_prefs_get_workspaces_only_on_primary () &&
           flags & META_WINDOW_UPDATE_MONITOR_FLAGS_USER_OP &&
-          meta_window_is_on_primary_monitor (window)  &&
+          window->monitor && meta_window_is_on_primary_monitor (window) &&
           workspace_manager->active_workspace != window->workspace)
         meta_window_change_workspace (window, workspace_manager->active_workspace);
 
@@ -4259,6 +4264,155 @@ meta_window_update_monitor (MetaWindow                   *window,
 
   if (g_set_object (&window->highest_scale_monitor, new_highest_scale_monitor))
     g_signal_emit (window, window_signals[HIGHEST_SCALE_MONITOR_CHANGED], 0);
+}
+
+typedef struct
+{
+  MetaWindow *window;
+  guint64 geometry_serial;
+  guint64 config_serial;
+  guint64 layout_serial;
+  MtkRectangle unconstrained;
+  gboolean did_placement;
+} Gr8GeometryOperation;
+
+static gboolean
+gr8_geometry_is_current (const Gr8GeometryOperation *operation)
+{
+  MetaWindow *window = operation->window;
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return !window->unmanaging &&
+         operation->geometry_serial == priv->geometry_serial &&
+         operation->config_serial == priv->config_serial &&
+         operation->layout_serial == priv->layout_serial;
+}
+
+enum
+{
+  GR8_GEOMETRY_NOTIFY_POSITION = 0,
+  GR8_GEOMETRY_NOTIFY_SIZE = 1,
+  GR8_GEOMETRY_SAVE_UNCONSTRAINED = 2,
+  GR8_GEOMETRY_SYNC_COMPOSITOR = 3,
+  GR8_GEOMETRY_REFRESH_MONITOR = 4,
+  GR8_GEOMETRY_MOVE_ATTACHED = 5,
+  GR8_GEOMETRY_UPDATE_TILE_MATCHES = 6,
+};
+
+G_STATIC_ASSERT (META_MOVE_RESIZE_RESULT_MOVED == 1 << 0);
+G_STATIC_ASSERT (META_MOVE_RESIZE_RESULT_RESIZED == 1 << 1);
+G_STATIC_ASSERT (META_MOVE_RESIZE_RESULT_STATE_CHANGED == 1 << 3);
+G_STATIC_ASSERT (META_MOVE_RESIZE_RESULT_UPDATE_UNCONSTRAINED == 1 << 4);
+G_STATIC_ASSERT (META_MOVE_RESIZE_USER_ACTION == 1 << 1);
+G_STATIC_ASSERT (META_MOVE_RESIZE_MOVE_ACTION == 1 << 2);
+G_STATIC_ASSERT (META_MOVE_RESIZE_FORCE_UPDATE_MONITOR == 1 << 10);
+G_STATIC_ASSERT (META_WINDOW_UPDATE_MONITOR_FLAGS_USER_OP == 1 << 0);
+G_STATIC_ASSERT (META_WINDOW_UPDATE_MONITOR_FLAGS_FORCE == 1 << 1);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_finish_move_resize (gpointer  context,
+                                 guint     result,
+                                 guint     flags,
+                                 gboolean  placed,
+                                 gboolean  current,
+                                 gboolean (*apply) (gpointer, guint, guint, gboolean));
+
+static void
+gr8_notify_geometry (MetaWindow *window,
+                     gboolean    resized)
+{
+  if (meta_is_topic_enabled (META_DEBUG_WINDOW_STATE))
+    {
+      MtkRectangle rect = meta_window_config_get_rect (window->config);
+
+      if (resized)
+        meta_topic (META_DEBUG_WINDOW_STATE,
+                    "Moved window %s resized: frame size=%dx%d, buffer size=%dx%d",
+                    window->desc, rect.width, rect.height,
+                    window->buffer_rect.width, window->buffer_rect.height);
+      else
+        meta_topic (META_DEBUG_WINDOW_STATE,
+                    "Moved window %s moved: frame position=%d, %d, buffer position=%d, %d",
+                    window->desc, rect.x, rect.y, window->buffer_rect.x, window->buffer_rect.y);
+    }
+
+  g_signal_emit (window, window_signals[resized ? SIZE_CHANGED : POSITION_CHANGED], 0);
+}
+
+static void
+gr8_refresh_geometry_monitor (Gr8GeometryOperation        *operation,
+                              MetaWindowUpdateMonitorFlags flags,
+                              gboolean                     remember_monitor)
+{
+  MetaWindow *window = operation->window;
+  g_autoptr (MetaLogicalMonitor) old = NULL;
+  g_autoptr (MetaLogicalMonitorId) old_id = NULL;
+
+  g_set_object (&old, window->monitor);
+  if (old && remember_monitor)
+    old_id = meta_logical_monitor_dup_id (old);
+
+  meta_window_update_monitor (window, flags);
+  if (!gr8_geometry_is_current (operation))
+    return;
+
+  if (old_id && window->monitor)
+    {
+      const MetaLogicalMonitorId *new_id = meta_logical_monitor_get_id (window->monitor);
+
+      if (new_id && !meta_logical_monitor_id_equal (old_id, new_id))
+        {
+          g_clear_pointer (&window->preferred_logical_monitor,
+                           meta_logical_monitor_id_free);
+          window->preferred_logical_monitor = meta_logical_monitor_id_dup (new_id);
+        }
+    }
+
+  if (old != window->monitor)
+    g_set_object (&window->target_monitor, window->monitor);
+}
+
+static gboolean
+gr8_apply_geometry_effect (gpointer context,
+                           guint    effect,
+                           guint    monitor_flags,
+                           gboolean remember_monitor)
+{
+  Gr8GeometryOperation *operation = context;
+  MetaWindow *window = operation->window;
+
+  switch (effect)
+    {
+    case GR8_GEOMETRY_NOTIFY_POSITION:
+      gr8_notify_geometry (window, FALSE);
+      break;
+    case GR8_GEOMETRY_NOTIFY_SIZE:
+      gr8_notify_geometry (window, TRUE);
+      break;
+    case GR8_GEOMETRY_SAVE_UNCONSTRAINED:
+      window->unconstrained_rect = operation->unconstrained;
+      window->unconstrained_rect_valid = TRUE;
+      break;
+    case GR8_GEOMETRY_SYNC_COMPOSITOR:
+      if (window->known_to_compositor)
+        meta_compositor_sync_window_geometry (window->display->compositor,
+                                              window, operation->did_placement);
+      break;
+    case GR8_GEOMETRY_REFRESH_MONITOR:
+      gr8_refresh_geometry_monitor (operation, monitor_flags, remember_monitor);
+      break;
+    case GR8_GEOMETRY_MOVE_ATTACHED:
+      meta_window_foreach_transient (window, maybe_move_attached_window, NULL);
+      break;
+    case GR8_GEOMETRY_UPDATE_TILE_MATCHES:
+      meta_stack_update_window_tile_matches (window->display->stack,
+                                             window->display->workspace_manager->active_workspace);
+      break;
+    default:
+      g_assert_not_reached ();
+    }
+
+  return gr8_geometry_is_current (operation);
 }
 
 void
@@ -4291,7 +4445,8 @@ meta_window_move_resize_internal (MetaWindow          *window,
   MetaBackend *backend = backend_from_window (window);
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+  g_autoptr (MetaWindow) held_window = NULL;
+  Gr8GeometryOperation operation;
   gboolean did_placement;
   MtkRectangle unconstrained_rect;
   MtkRectangle constrained_rect;
@@ -4300,9 +4455,6 @@ meta_window_move_resize_internal (MetaWindow          *window,
   int rel_x = 0;
   int rel_y = 0;
   MetaMoveResizeResultFlags result = 0;
-  gboolean moved_or_resized = FALSE;
-  MetaLogicalMonitor *old_monitor;
-  MetaWindowUpdateMonitorFlags update_monitor_flags;
   MetaGravity gravity;
 
   g_return_if_fail (!window->override_redirect);
@@ -4315,6 +4467,17 @@ meta_window_move_resize_internal (MetaWindow          *window,
   g_assert (flags & (META_MOVE_RESIZE_MOVE_ACTION |
                      META_MOVE_RESIZE_RESIZE_ACTION |
                      META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE));
+
+  if (window->unmanaging)
+    return;
+
+  operation = (Gr8GeometryOperation) {
+    .window = window,
+    .geometry_serial = ++priv->geometry_serial,
+    .config_serial = priv->config_serial,
+    .layout_serial = priv->layout_serial,
+  };
+  held_window = g_object_ref (window);
 
   did_placement = !window->placed && (place_flags & META_PLACE_FLAG_CALCULATE);
 
@@ -4429,104 +4592,11 @@ meta_window_move_resize_internal (MetaWindow          *window,
                                                         rel_y,
                                                         flags, &result);
 
-  if (result & META_MOVE_RESIZE_RESULT_MOVED)
-    {
-      if (meta_is_topic_enabled (META_DEBUG_WINDOW_STATE))
-        {
-          MtkRectangle new_rect;
-
-          new_rect = meta_window_config_get_rect (window->config);
-          meta_topic (META_DEBUG_WINDOW_STATE,
-                      "Moved window %s moved: "
-                      "frame position=%d, %d, "
-                      "buffer position=%d, %d",
-                      window->desc,
-                      new_rect.x, new_rect.y,
-                      window->buffer_rect.x,
-                      window->buffer_rect.y);
-        }
-
-      moved_or_resized = TRUE;
-      g_signal_emit (window, window_signals[POSITION_CHANGED], 0);
-    }
-
-  if (result & META_MOVE_RESIZE_RESULT_RESIZED)
-    {
-      if (meta_is_topic_enabled (META_DEBUG_WINDOW_STATE))
-        {
-          MtkRectangle new_rect;
-
-          new_rect = meta_window_config_get_rect (window->config);
-          meta_topic (META_DEBUG_WINDOW_STATE,
-                      "Moved window %s resized: "
-                      "frame size=%dx%d, "
-                      "buffer size=%dx%d",
-                      window->desc,
-                      new_rect.width, new_rect.height,
-                      window->buffer_rect.width,
-                      window->buffer_rect.height);
-        }
-
-      moved_or_resized = TRUE;
-      g_signal_emit (window, window_signals[SIZE_CHANGED], 0);
-    }
-
-  if (result & META_MOVE_RESIZE_RESULT_UPDATE_UNCONSTRAINED ||
-      did_placement)
-    {
-      window->unconstrained_rect = unconstrained_rect;
-      window->unconstrained_rect_valid = TRUE;
-    }
-
-  if ((moved_or_resized ||
-       did_placement ||
-       (result & META_MOVE_RESIZE_RESULT_STATE_CHANGED) != 0) &&
-      window->known_to_compositor)
-    {
-      meta_compositor_sync_window_geometry (window->display->compositor,
-                                            window,
-                                            did_placement);
-    }
-
-  update_monitor_flags = META_WINDOW_UPDATE_MONITOR_FLAGS_NONE;
-  if (flags & META_MOVE_RESIZE_USER_ACTION)
-    update_monitor_flags |= META_WINDOW_UPDATE_MONITOR_FLAGS_USER_OP;
-  if (flags & META_MOVE_RESIZE_FORCE_UPDATE_MONITOR)
-    update_monitor_flags |= META_WINDOW_UPDATE_MONITOR_FLAGS_FORCE;
-
-  old_monitor = window->monitor;
-  if (window->monitor)
-    {
-      g_autoptr (MetaLogicalMonitorId) old_id = NULL;
-      const MetaLogicalMonitorId *new_id;
-
-      old_id = meta_logical_monitor_dup_id (window->monitor);
-      meta_window_update_monitor (window, update_monitor_flags);
-      new_id = meta_logical_monitor_get_id (window->monitor);
-
-      if (!meta_logical_monitor_id_equal (old_id, new_id) &&
-          flags & META_MOVE_RESIZE_MOVE_ACTION && flags & META_MOVE_RESIZE_USER_ACTION)
-        {
-          g_clear_pointer (&window->preferred_logical_monitor,
-                           meta_logical_monitor_id_free);
-          window->preferred_logical_monitor =
-            meta_logical_monitor_id_dup (new_id);
-        }
-    }
-  else
-    {
-      meta_window_update_monitor (window, update_monitor_flags);
-    }
-
-  if (old_monitor != window->monitor)
-    meta_window_set_target_monitor (window, window->monitor);
-
-  meta_window_foreach_transient (window, maybe_move_attached_window, NULL);
-
-  meta_stack_update_window_tile_matches (window->display->stack,
-                                         workspace_manager->active_workspace);
-
-  if (result_rect)
+  operation.unconstrained = unconstrained_rect;
+  operation.did_placement = did_placement;
+  if (gr8_finish_move_resize (&operation, result, flags, did_placement,
+                              gr8_geometry_is_current (&operation),
+                              gr8_apply_geometry_effect) && result_rect)
     *result_rect = constrained_rect;
 }
 

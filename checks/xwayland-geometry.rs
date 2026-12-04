@@ -89,6 +89,12 @@ unsafe extern "C" {
         background: c_ulong,
     ) -> Window;
     fn XStoreName(display: *mut Display, window: Window, name: *const c_char) -> c_int;
+    fn XSetWMProtocols(
+        display: *mut Display,
+        window: Window,
+        protocols: *mut c_ulong,
+        count: c_int,
+    ) -> c_int;
     fn XSetWMHints(display: *mut Display, window: Window, hints: *mut WmHints) -> c_int;
     fn XSetWMNormalHints(display: *mut Display, window: Window, hints: *mut SizeHints);
     fn XMapWindow(display: *mut Display, window: Window) -> c_int;
@@ -106,6 +112,8 @@ unsafe extern "C" {
     fn XMoveWindow(display: *mut Display, window: Window, x: c_int, y: c_int) -> c_int;
     fn XDestroyWindow(display: *mut Display, window: Window) -> c_int;
     fn XSync(display: *mut Display, discard: c_int) -> c_int;
+    fn XPending(display: *mut Display) -> c_int;
+    fn XNextEvent(display: *mut Display, event: *mut Event) -> c_int;
     fn XGetGeometry(
         display: *mut Display,
         window: Window,
@@ -789,6 +797,81 @@ fn check_initial_iconic_state(connection: &Connection) {
     keyboard.session(c"Stop", ptr::null_mut());
 }
 
+fn check_geometry_reentry(connection: &Connection, mode: &str) {
+    let expect_destroy = match mode {
+        "destroy" | "monitor-destroy" => true,
+        "compare" | "nested" | "resize-nested" | "monitor" => false,
+        _ => panic!("unknown XWayland geometry probe mode {mode}"),
+    };
+    let keyboard = VirtualKeyboard::start();
+    keyboard.leave_overview();
+    let subject = Client::open(connection, SizeHints::default(), 420, 280);
+    let wm_protocols = connection.atom(c"WM_PROTOCOLS");
+    let mut wm_delete = connection.atom(c"WM_DELETE_WINDOW");
+    // SAFETY: Xlib copies the initialized protocol atom to the live test
+    // window. The test owns its connection until the end of the function.
+    unsafe {
+        assert_ne!(
+            XSetWMProtocols(connection.0, subject.id, &mut wm_delete, 1),
+            0
+        );
+    }
+    subject.wait_for("XWayland geometry reentry map", |b| {
+        (b.width, b.height) == (420, 280)
+    });
+    subject.activate();
+    until("XWayland geometry reentry focus", || subject.active());
+    std::fs::write("/run/test/gr8-geometry-ready", []).expect("geometry ready marker");
+
+    let target = subject.id;
+    let mut subject = Some(subject);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        // SAFETY: Events are read from the live private X11 connection.
+        // Only a ClientMessage with matching type and format is interpreted.
+        let close_requested = unsafe {
+            let mut close = false;
+            while XPending(connection.0) > 0 {
+                let mut event = Event { pad: [0; 24] };
+                XNextEvent(connection.0, &mut event);
+                let event = event.client_message;
+                close |= event.kind == 33
+                    && event.message_type == wm_protocols
+                    && event.format == 32
+                    && event.window == target
+                    && event.data[0] as c_ulong == wm_delete;
+            }
+            close
+        };
+        if close_requested {
+            assert!(expect_destroy, "unexpected XWayland client close request");
+            println!("geometry client destroys XWayland window");
+            drop(subject.take().expect("single WM_DELETE_WINDOW request"));
+            // SAFETY: Flush destruction before the compositor leaves its
+            // nested main-context loop. The connection is still live.
+            unsafe { XSync(connection.0, 0) };
+        }
+
+        match std::fs::read_to_string("/run/test/gr8-geometry-complete") {
+            Ok(result) => {
+                assert_eq!(result, "ok");
+                assert_eq!(subject.is_none(), expect_destroy);
+                if let Some(subject) = &subject {
+                    println!("geometry XWayland client {:?}", subject.bounds());
+                }
+                return;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("read XWayland geometry completion marker: {error}"),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "XWayland geometry reentry did not complete"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -816,6 +899,11 @@ fn main() {
     let display = unsafe { XOpenDisplay(ptr::null()) };
     assert!(!display.is_null(), "cannot open private XWayland display");
     let connection = Connection(display);
+
+    if let Ok(mode) = std::env::var("GR8_WINDOW_GEOMETRY_TEST") {
+        check_geometry_reentry(&connection, &mode);
+        return;
+    }
 
     let size = |width, height| {
         move |observed: Bounds| {

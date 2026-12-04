@@ -336,6 +336,63 @@ fn check_sandbox() -> TestResult {
     Ok(())
 }
 
+fn geometry_complete() -> TestResult<bool> {
+    match fs::read_to_string("/run/test/gr8-geometry-complete") {
+        Ok(result) if result == "ok" => Ok(true),
+        Ok(result) => Err(result.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn run_geometry_probe(
+    mode: &str,
+    mut window: Window,
+    client: &mut Client,
+    queue: &mut EventQueue<Client>,
+) -> TestResult {
+    let expect_destroy = match mode {
+        "destroy" | "monitor-destroy" => true,
+        "compare" | "nested" | "resize-nested" | "monitor" => false,
+        _ => return Err(format!("unknown geometry probe mode {mode}").into()),
+    };
+    fs::write("/run/test/gr8-geometry-ready", [])?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        queue.roundtrip(client)?;
+        if client.close_requested {
+            if !expect_destroy {
+                return Err("unexpected close request in geometry probe".into());
+            }
+            println!("geometry client destroys window");
+            window.destroy();
+            queue.roundtrip(client)?;
+            while !geometry_complete()? {
+                if Instant::now() >= deadline {
+                    return Err("move/resize did not complete after unmanaging".into());
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            return Ok(());
+        }
+        if let Some(configure) = client.pending.last().cloned() {
+            window.present(client, queue, &configure)?;
+        }
+        if geometry_complete()? {
+            if expect_destroy {
+                return Err("geometry destruction case did not request client close".into());
+            }
+            window.destroy();
+            queue.roundtrip(client)?;
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("missing geometry test result".into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn run() -> TestResult {
     check_sandbox()?;
     display_layout(Some("1.25"))?;
@@ -391,6 +448,10 @@ fn run() -> TestResult {
         |layout| layout.contains(xdg_toplevel::State::Activated),
     )?;
     window.present(&mut client, &mut queue, &activated)?;
+
+    if let Ok(mode) = env::var("GR8_WINDOW_GEOMETRY_TEST") {
+        return run_geometry_probe(&mode, window, &mut client, &mut queue);
+    }
 
     if let Ok(mode) = env::var("GR8_WINDOW_AXIS_TEST") {
         let deadline = Instant::now() + Duration::from_secs(5);

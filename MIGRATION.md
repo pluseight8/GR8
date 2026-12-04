@@ -30,6 +30,7 @@ ownership or new non-Rust implementation code.
 | Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
 | Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, region operations and anchored popup geometry | Port the remaining placement lifecycle, frame integrations and window-specific constraints |
 | Monitor selection | Center, greatest overlap, primary fallback and highest intersecting scale retain the upstream order | Port directional neighbors and review output hotplug and pointer-monitor policy |
+| Move and resize | Rust publishes backend results, checks operation freshness between effects and controls the interactive result rectangle | Move geometry preparation and monitor transitions into the same Rust pipeline |
 | Focus | The default most-recently-used selection runs in Rust | Cover pointer selection, timestamp rules, transient focus and X11 activation |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
@@ -248,6 +249,40 @@ The underlying move and resize implementation still emits signals and
 performs its own monitor updates in C. Hardware hotplug and arbitrary
 callbacks inside those groups remain unverified.
 
+## Evidence for move and resize
+
+The reference is Mutter 51.1 at `9134e3a5869ce232bf95b77519005865747ba603`.
+The maintained `gnome-51` branch checked for this port adds public-entry
+guards for windows being unmanaged. GR8 applies the lifetime and freshness
+checks at the common entry point, including direct move/resize calls. Its
+per-window geometry, window-config and display-layout revisions are separate
+from Wayland configure serials. The GObject remains the geometry owner.
+
+- Rust runs post-backend effects in the reference order. The deterministic
+  test checks all 64 result and placement combinations, then interrupts
+  publication at position, size, monitor and transient effects. Aborted
+  operations leave the caller's in-out rectangle untouched.
+- Six [Wayland](DISPLAY-CHECKS.md) and six [XWayland](XWAYLAND-CHECKS.md)
+  scenarios ran on each build with mixed-scale virtual outputs. Direct move
+  and monitor removal inside notification matched. A direct nested move
+  from either the position or size signal now survives the subsequent idle
+  reflow. The reference reapplies the outer operation's old position.
+  Closing a window from the geometry or monitor signal crashed the
+  reference session. With the window held across Rust publication, GR8
+  completes unmanage and keeps the compositor running. These are
+  intentional fixes.
+- The ordinary Wayland trace matched 73 configure, ack, commit and GObject
+  events. The ordinary XWayland trace matched 113 GObject events and 17
+  observable state checkpoints. The isolated upstream tests matched on 24
+  stacking scenarios and seven protocol executables with 28 TAP cases per
+  build. This covers pointer and keyboard resize, fractional scales 1.25
+  and 1.5, stable rounding, fullscreen, tile matches and loss of all outputs.
+  Four ELF symbol lists and four normalized GIR files matched the reference.
+
+The display runs use virtual outputs. Backend-specific configure handling,
+geometry preparation and main-monitor notification sequencing remain in C
+at this stage.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party
@@ -270,7 +305,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2301 | 217839 | 1.05% |
+| Mutter core and backends | 2381 | 217911 | 1.08% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

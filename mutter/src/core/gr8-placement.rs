@@ -15,5 +15,7 @@ mod placement;
 mod window_dispatch;
 #[path = "window-mode.rs"]
 mod window_mode;
+#[path = "window-pipeline.rs"]
+mod window_pipeline;
 #[path = "window-state.rs"]
 mod window_state;

@@ -799,6 +799,9 @@ void meta_window_move_resize (MetaWindow          *window,
                               MetaMoveResizeFlags  flags,
                               MtkRectangle         frame_rect);
 
+/* If non-null, result_rect must stay live across synchronous window signals.
+ * The current operation writes its constrained rectangle on completion.
+ * An operation superseded during a callback leaves the destination alone. */
 void meta_window_move_resize_internal (MetaWindow          *window,
                                        MetaMoveResizeFlags  flags,
                                        MetaPlaceFlag        place_flags,

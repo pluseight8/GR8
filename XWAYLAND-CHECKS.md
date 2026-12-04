@@ -22,13 +22,17 @@ xwayland_probe() {
   local lib=lib/libmutter-51.so.0.0.0
   local mtk=lib/mutter-51/libmutter-mtk-51.so.0.0.0
   local overlay=(--overlay-src "$W/fork-stage/usr")
+  local observer=()
+  if [[ "$scenario" == geometry-* ]]; then
+    observer=(--setenv GR8_WINDOW_GEOMETRY_TEST "${scenario#geometry-}")
+  fi
   mkdir -p "$out"
   isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
     --setenv WAYLAND_DISPLAY wayland-0 --setenv GDK_BACKEND wayland \
     --setenv GSK_RENDERER cairo --setenv LIBGL_ALWAYS_SOFTWARE 1 \
     --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
     --setenv MESA_LOADER_DRIVER_OVERRIDE swrast --setenv GIO_USE_VFS local \
-    --setenv GR8_XWAYLAND_STATE_TEST "$scenario" \
+    --setenv GR8_XWAYLAND_STATE_TEST "$scenario" "${observer[@]}" \
     --ro-bind "$W/xwayland-geometry" /geometry-probe \
     --ro-bind "$W/window-config-signals.so" /window-config-signals.so \
     --ro-bind "$M/$lib" /reference.so --ro-bind "$M/$mtk" /reference-mtk.so \
@@ -38,9 +42,13 @@ xwayland_probe() {
       install -d -m 1777 /tmp/.X11-unix
       glib-compile-schemas /usr/share/glib-2.0/schemas
       monitors=(--virtual-monitor "$1")
-      if [[ "$GR8_XWAYLAND_STATE_TEST" == mixed ]]; then monitors+=(--virtual-monitor 1600x1000); fi
+      mixed=0
+      if [[ "$GR8_XWAYLAND_STATE_TEST" == mixed || -n "${GR8_WINDOW_GEOMETRY_TEST:-}" ]]; then
+        mixed=1
+        monitors+=(--virtual-monitor 1600x1000)
+      fi
       trace=()
-      if [[ "$GR8_XWAYLAND_STATE_TEST" == mixed ]]; then
+      if [[ "$mixed" == 1 ]]; then
         trace=(GR8_WINDOW_CONFIG_TRACE=xwayland LD_PRELOAD=/window-config-signals.so)
       fi
       env "${trace[@]}" gnome-shell --wayland --headless "${monitors[@]}" \
@@ -65,7 +73,7 @@ xwayland_probe() {
       export DISPLAY XAUTHORITY
       xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"
       ps -eo comm | grep -Fx Xwayland
-      if [[ "$GR8_XWAYLAND_STATE_TEST" == mixed ]]; then
+      if [[ "$mixed" == 1 ]]; then
         gdctl set --layout-mode logical \
           --logical-monitor --monitor Meta-0 --primary --x 0 --y 0 \
           --logical-monitor --monitor Meta-1 --scale 1.25 --transform 90 --x 1440 --y 200
@@ -75,12 +83,16 @@ xwayland_probe() {
       else
         /geometry-probe
       fi
+      kill -0 "$pid"
     ' bash "$monitor" "$lib" "$mtk" >"$out/result.log" 2>"$out/session.log"
   case "$scenario" in
     geometry) pattern=geometry; expected=8 ;;
     single) pattern=state; expected=13 ;;
     mixed) pattern=state; expected=17 ;;
     iconic) pattern=state; expected=2 ;;
+    geometry-*)
+      grep '^geometry ' "$out/shell.log" >"$out/coordinates.txt"
+      return ;;
   esac
   grep "^$pattern " "$out/result.log" >"$out/coordinates.txt"
   test "$(wc -l < "$out/coordinates.txt")" -eq "$expected"
@@ -106,7 +118,29 @@ for tree in original fork; do
 done
 cmp "$W/xwayland-original-1440x900-mixed/gobject.txt" \
     "$W/xwayland-fork-1440x900-mixed/gobject.txt"
+
+for mode in compare monitor nested resize-nested; do
+  xwayland_probe original 1440x900 "$W/placement-original" "geometry-$mode"
+  xwayland_probe fork 1440x900 "$W/placement-fork" "geometry-$mode"
+  original="$W/xwayland-original-1440x900-geometry-$mode/coordinates.txt"
+  fork="$W/xwayland-fork-1440x900-geometry-$mode/coordinates.txt"
+  case "$mode" in
+    nested|resize-nested)
+      grep -q '^geometry end frame=240,210 ' "$original"
+      grep -q '^geometry end frame=520,330 ' "$fork" ;;
+    *) diff <(grep '^geometry end ' "$original") <(grep '^geometry end ' "$fork") ;;
+  esac
+done
+for mode in destroy monitor-destroy; do
+  xwayland_probe fork 1440x900 "$W/placement-fork" "geometry-$mode"
+  grep -q '^geometry end .*monitor=-1$' "$W/xwayland-fork-1440x900-geometry-$mode/coordinates.txt"
+done
 ```
+
+The geometry cases use an X11 client on the same mixed-scale virtual
+layout. The client handles `WM_DELETE_WINDOW` in the destruction cases.
+On the staged reference these cases produced an assertion failure during
+the position signal and a compositor crash during monitor notification.
 
 The probe maps X11 clients with standard `WM_NORMAL_HINTS`. It waits for
 Mutter to report `WM_STATE` as Normal and checks dimensions from the X server

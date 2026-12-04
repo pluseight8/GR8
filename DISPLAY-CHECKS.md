@@ -32,7 +32,7 @@ display_probe() {
   local mtk=lib/mutter-51/libmutter-mtk-51.so.0.0.0
   local overlay=(--overlay-src "$W/fork-stage/usr")
   mkdir -p "$out"
-  if [[ "$scenario" == state || "$scenario" == trace || "$scenario" == axis-* ]]; then
+  if [[ "$scenario" != layout ]]; then
     printf '[org.gnome.desktop.notifications]\nshow-banners=false\n\n[org.gnome.mutter:GNOME]\nworkspaces-only-on-primary=false\ncenter-new-windows=false\n\n[org.gnome.desktop.wm.preferences]\nfocus-mode="click"\n' \
       > "$out/95-display-check.gschema.override"
     preferences=(--ro-bind "$out/95-display-check.gschema.override"
@@ -40,12 +40,14 @@ display_probe() {
   fi
   if [[ "$scenario" == state ]]; then
     state_test=1
-  elif [[ "$scenario" == trace || "$scenario" == axis-* ]]; then
+  elif [[ "$scenario" == trace || "$scenario" == axis-* || "$scenario" == geometry-* ]]; then
     probe=wayland-config-trace
     observer=(--setenv GR8_WINDOW_CONFIG_TRACE 1
       --ro-bind "$W/window-config-signals.so" /window-config-signals.so)
     if [[ "$scenario" == axis-* ]]; then
       observer+=(--setenv GR8_WINDOW_AXIS_TEST "${scenario#axis-}")
+    elif [[ "$scenario" == geometry-* ]]; then
+      observer+=(--setenv GR8_WINDOW_GEOMETRY_TEST "${scenario#geometry-}")
     fi
   fi
   isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
@@ -101,6 +103,8 @@ display_probe() {
     grep -q '^gobject unmanaged ' "$out/layout.txt"
   elif [[ "$scenario" == axis-* ]]; then
     grep '^axis ' "$out/shell.log" >"$out/layout.txt"
+  elif [[ "$scenario" == geometry-* ]]; then
+    grep '^geometry ' "$out/shell.log" >"$out/layout.txt"
   else
     grep '^display-layout ' "$out/preview.txt" >"$out/layout.txt"
     test "$(wc -l < "$out/layout.txt")" -eq 4
@@ -127,7 +131,30 @@ grep -qx 'axis end 1' "$W/display-axis-nested-fork/layout.txt"
 display_probe fork "$W/placement-fork" axis-destroy
 grep -qx 'axis close synchronous true' "$W/display-axis-destroy-fork/layout.txt"
 grep -qx 'axis end 0' "$W/display-axis-destroy-fork/layout.txt"
+
+for mode in compare monitor nested resize-nested; do
+  display_probe original "$W/placement-original" "geometry-$mode"
+  display_probe fork "$W/placement-fork" "geometry-$mode"
+  original="$W/display-geometry-$mode-original/layout.txt"
+  fork="$W/display-geometry-$mode-fork/layout.txt"
+  case "$mode" in
+    nested|resize-nested)
+      grep -q '^geometry end frame=240,210 ' "$original"
+      grep -q '^geometry end frame=520,330 ' "$fork" ;;
+    *) diff <(grep '^geometry end ' "$original") <(grep '^geometry end ' "$fork") ;;
+  esac
+done
+for mode in destroy monitor-destroy; do
+  display_probe fork "$W/placement-fork" "geometry-$mode"
+  grep -q '^geometry end .*monitor=-1$' "$W/display-geometry-$mode-fork/layout.txt"
+done
 ```
+
+Each geometry case starts a separate session. The monitor case disables the
+secondary output via `gdctl` during `notify::main-monitor`. The resize case
+uses the native Wayland configure, ack and buffer commit to trigger
+`size-changed`. Running the two destruction cases against the staged
+reference produced a compositor exit during synchronous unmanage.
 
 The expected geometry is a 360 × 240 window at scale 1, an 800 × 1280
 fullscreen surface at scale 1.25, then a 1440 × 900 fullscreen surface at

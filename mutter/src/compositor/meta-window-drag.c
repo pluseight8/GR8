@@ -918,6 +918,7 @@ resize_window_frame (MetaWindowDrag *window_drag,
                      int             height)
 {
   MtkRectangle rect = MTK_RECTANGLE_INIT (0, 0, width, height);
+  g_autoptr (MetaWindowDrag) held_drag = g_object_ref (window_drag);
 
   adjust_size_for_tile_match (window, &rect.width, &rect.height);
   meta_window_update_tile_fraction (window, rect.width, rect.height);
@@ -927,7 +928,7 @@ resize_window_frame (MetaWindowDrag *window_drag,
                                      META_MOVE_RESIZE_CONSTRAIN),
                                     META_PLACE_FLAG_NONE,
                                     rect,
-                                    &window_drag->drag_rect);
+                                    &held_drag->drag_rect);
 }
 
 static gboolean
@@ -1164,7 +1165,8 @@ process_keyboard_resize_grab (MetaWindowDrag  *window_drag,
 
       resize_window_frame (window_drag, window, width, height);
 
-      update_keyboard_resize (window_drag, FALSE);
+      if (!window_drag->is_ending)
+        update_keyboard_resize (window_drag, FALSE);
     }
 
   return handled;
@@ -1204,7 +1206,7 @@ process_key_event (MetaWindowDrag  *window_drag,
       keep_grab = process_mouse_move_resize_grab (window_drag, window, event);
     }
 
-  if (!keep_grab)
+  if (!keep_grab && !window_drag->is_ending)
     meta_window_drag_end (window_drag);
 }
 
@@ -1854,6 +1856,8 @@ end_grab_op (MetaWindowDrag     *window_drag,
             flags |= (META_EDGE_RESISTANCE_SNAP | META_EDGE_RESISTANCE_WINDOWS);
 
           update_resize (window_drag, flags, (int) x, (int) y);
+          if (window_drag->is_ending)
+            return;
           maybe_maximize_tiled_window (window);
         }
     }
@@ -1944,14 +1948,16 @@ gboolean
 meta_window_drag_process_event (MetaWindowDrag     *window_drag,
                                 const ClutterEvent *event)
 {
+  g_autoptr (MetaWindowDrag) held_drag = g_object_ref (window_drag);
+
   switch (clutter_event_type (event))
     {
     case CLUTTER_KEY_PRESS:
     case CLUTTER_KEY_RELEASE:
-      process_key_event (window_drag, (ClutterKeyEvent *) event);
+      process_key_event (held_drag, (ClutterKeyEvent *) event);
       break;
     default:
-      process_pointer_event (window_drag, event);
+      process_pointer_event (held_drag, event);
       break;
     }
 

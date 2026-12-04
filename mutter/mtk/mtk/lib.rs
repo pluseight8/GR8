@@ -34,5 +34,9 @@ mod window_dispatch;
 mod window_mode;
 
 #[cfg(test)]
+#[path = "../../src/core/window-pipeline.rs"]
+mod window_pipeline;
+
+#[cfg(test)]
 #[path = "../../src/core/window-state.rs"]
 mod window_state;
