@@ -364,6 +364,11 @@ has the same constraint and placement routines.
   the 73-event Wayland trace, 17 mixed-scale XWayland state checkpoints
   and eight XWayland geometry checkpoints at 1024 × 600. Native ELF
   exports and normalized GIR were compared for the four libraries.
+- X11 gravity adjustment and the remaining unframing and client-region
+  coordinate math share typed Rust frame conversions. The native
+  comparison matched 24,576 additional gravity cases, including omitted
+  borders and default gravity. All ten live `_NET_MOVERESIZE_WINDOW`
+  gravity requests matched the reference on a decorated XWayland window.
 
 ### Geometry operation identities
 
@@ -427,7 +432,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2996 | 218037 | 1.36% |
+| Mutter core and backends | 3080 | 217953 | 1.39% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

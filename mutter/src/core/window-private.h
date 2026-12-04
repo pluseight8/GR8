@@ -789,6 +789,13 @@ void gr8_convert_frame_geometry (const MtkRectangle    *source,
                                  gboolean               server_decorated,
                                  MtkRectangle          *output);
 
+__attribute__ ((visibility ("hidden")))
+void gr8_adjust_x11_gravity (MtkRectangle          *rect,
+                            const MetaFrameBorder *visible,
+                            int                    border_width,
+                            gboolean               assume_border,
+                            unsigned int           gravity);
+
 void meta_window_get_client_area_rect (MetaWindow   *window,
                                        MtkRectangle *rect);
 

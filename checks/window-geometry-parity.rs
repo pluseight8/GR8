@@ -11,7 +11,7 @@ mod geometry;
 #[path = "../mutter/src/core/window-geometry.rs"]
 mod window_geometry;
 
-use frame_conversion::{FrameBorder, gr8_convert_frame_geometry};
+use frame_conversion::{FrameBorder, gr8_adjust_x11_gravity, gr8_convert_frame_geometry};
 use geometry::Rectangle;
 use std::ffi::{CStr, CString, c_int, c_uint, c_void};
 use std::fs;
@@ -200,6 +200,31 @@ void frame_reference (int operation, int server_decorated, int x11, MtkRectangle
 }
 "#,
     );
+    source.push_str(
+        r#"
+typedef struct { MetaFrameBorders *frame; int border_width; } MetaWindowX11Private;
+typedef struct { MetaWindowX11Private priv; } MetaWindowX11;
+#define META_WINDOW_X11(window) ((MetaWindowX11 *) (window))
+static MetaWindowX11Private *meta_window_x11_get_instance_private (MetaWindowX11 *window) {
+  return &window->priv;
+}
+static void meta_frame_calc_borders (MetaFrameBorders *frame, MetaFrameBorders *out) {
+  *out = *frame;
+}
+"#,
+    );
+    let x11 = source_file("src/x11/window-x11.c");
+    source.push_str(definition(&x11, "adjust_for_gravity"));
+    source.push_str(
+        r#"
+void gravity_reference (MtkRectangle *rect, const MetaFrameBorder *visible,
+                        int border_width, gboolean assume_border, MetaGravity gravity) {
+  MetaFrameBorders borders = { .visible = *visible };
+  MetaWindowX11 window = { .priv = { .frame = &borders, .border_width = border_width } };
+  adjust_for_gravity ((MetaWindow *) &window, assume_border, gravity, rect);
+}
+"#,
+    );
 }
 
 fn build_adapter() -> CString {
@@ -359,6 +384,8 @@ type MoveReference = unsafe extern "C" fn(*const Case, *mut Snapshot);
 type TranslateReference = unsafe extern "C" fn(*mut Rectangle, *const Rectangle, *const Rectangle);
 type FrameReference =
     unsafe extern "C" fn(c_int, c_int, c_int, Rectangle, *const FrameBorder, *mut Rectangle);
+type GravityReference =
+    unsafe extern "C" fn(*mut Rectangle, *const FrameBorder, c_int, c_int, c_uint);
 
 struct Sample(u64);
 
@@ -560,6 +587,50 @@ fn check_frame_conversions(reference: FrameReference, sample: &mut Sample) {
     println!("{cases} frame, client and buffer conversions matched Mutter 51.1");
 }
 
+fn check_x11_gravity(reference: GravityReference, sample: &mut Sample) {
+    let mut cases = 0;
+    for index in 0..1_024 {
+        let visible = FrameBorder {
+            left: sample.next(-64, 128) as i16,
+            right: sample.next(-64, 128) as i16,
+            top: sample.next(-64, 128) as i16,
+            bottom: sample.next(-64, 128) as i16,
+        };
+        let border_width = sample.next(0, 100);
+        let client_rect = sample.rectangle();
+        for gravity in 0..=11 {
+            for assume_border in [0, 1] {
+                let mut expected = client_rect;
+                let mut actual = client_rect;
+                // SAFETY: Both conversions read the visible extents and
+                // adjust the supplied writable client rectangle in place.
+                unsafe {
+                    reference(
+                        &mut expected,
+                        &visible,
+                        border_width,
+                        assume_border,
+                        gravity,
+                    );
+                    gr8_adjust_x11_gravity(
+                        &mut actual,
+                        &visible,
+                        border_width,
+                        assume_border,
+                        gravity,
+                    );
+                }
+                assert_eq!(
+                    expected, actual,
+                    "X11 gravity seed={SEED:#x} case={index} gravity={gravity} assume_border={assume_border}"
+                );
+                cases += 1;
+            }
+        }
+    }
+    println!("{cases} X11 gravity conversions matched Mutter 51.1");
+}
+
 fn main() {
     let path = build_adapter();
     // SAFETY: The path is NUL-terminated. RTLD_NOW is 2 on Linux.
@@ -593,6 +664,13 @@ fn main() {
         std::mem::transmute::<*mut c_void, FrameReference>(symbol)
     };
     check_frame_conversions(frame_reference, &mut sample);
+    // SAFETY: The loaded fixture defines gravity_reference with this signature.
+    let gravity_reference = unsafe {
+        let symbol = dlsym(handle, c"gravity_reference".as_ptr());
+        assert!(!symbol.is_null());
+        std::mem::transmute::<*mut c_void, GravityReference>(symbol)
+    };
+    check_x11_gravity(gravity_reference, &mut sample);
     // SAFETY: All calls have returned and the library is no longer needed.
     assert_eq!(unsafe { dlclose(handle) }, 0);
     println!(

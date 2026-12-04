@@ -46,21 +46,45 @@ unsafe extern "C" fn gr8_rectangle_resize_with_gravity(
     unsafe { result.write(resized) };
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum GravityAnchor {
+    Leading,
+    Center,
+    Trailing,
+}
+
+pub(super) fn gravity_anchors(gravity: c_uint) -> (GravityAnchor, GravityAnchor) {
+    use GravityAnchor::*;
+    let horizontal = match gravity {
+        2 | 5 | 8 => Center,
+        3 | 6 | 9 => Trailing,
+        _ => Leading,
+    };
+    let vertical = match gravity {
+        4..=6 => Center,
+        7..=9 => Trailing,
+        _ => Leading,
+    };
+    (horizontal, vertical)
+}
+
 pub(super) fn resize_with_gravity(
     old: Rectangle,
     gravity: c_uint,
     width: c_int,
     height: c_int,
 ) -> Rectangle {
-    let (x, width) = match gravity {
-        2 | 5 | 8 => centered_resize(old.x, old.width, width),
-        3 | 6 | 9 => (narrow(old.right() - i64::from(width)), width),
-        _ => (old.x, width),
+    use GravityAnchor::*;
+    let (horizontal, vertical) = gravity_anchors(gravity);
+    let (x, width) = match horizontal {
+        Center => centered_resize(old.x, old.width, width),
+        Trailing => (narrow(old.right() - i64::from(width)), width),
+        Leading => (old.x, width),
     };
-    let (y, height) = match gravity {
-        4..=6 => centered_resize(old.y, old.height, height),
-        7..=9 => (narrow(old.bottom() - i64::from(height)), height),
-        _ => (old.y, height),
+    let (y, height) = match vertical {
+        Center => centered_resize(old.y, old.height, height),
+        Trailing => (narrow(old.bottom() - i64::from(height)), height),
+        Leading => (old.y, height),
     };
     Rectangle {
         x,

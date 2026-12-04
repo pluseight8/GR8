@@ -25,6 +25,7 @@
 
 #include "compositor/compositor-private.h"
 #include "core/bell.h"
+#include "core/window-private.h"
 #include "mtk/mtk-x11.h"
 #include "x11/meta-x11-display-private.h"
 #include "x11/meta-x11-frame.h"
@@ -243,6 +244,7 @@ meta_window_destroy_frame (MetaWindow *window)
   if (!x11_display->closing)
     {
       int child_x, child_y;
+      MtkRectangle visible_rect;
 
       if (!window->unmanaging)
         {
@@ -251,9 +253,11 @@ meta_window_destroy_frame (MetaWindow *window)
                                          XNextRequest (x11_display->xdisplay));
         }
 
+      gr8_convert_frame_geometry (&frame->rect, &borders.invisible,
+                                  GR8_BUFFER_INSET, FALSE, &visible_rect);
       meta_window_stage_to_protocol_point (window,
-                                           frame->rect.x + borders.invisible.left,
-                                           frame->rect.y + borders.invisible.top,
+                                           visible_rect.x,
+                                           visible_rect.y,
                                            &child_x,
                                            &child_y);
 
@@ -462,20 +466,15 @@ MtkRegion *
 meta_frame_get_frame_bounds (MetaFrame *frame)
 {
   MetaFrameBorders borders;
-  MtkRegion *bounds;
+  MtkRectangle client_area;
 
   meta_frame_calc_borders (frame, &borders);
   /* FIXME: currently just the client area, should shape closer to
    * frame border, incl. rounded corners.
    */
-  bounds = mtk_region_create_rectangle (&(MtkRectangle) {
-    borders.total.left,
-    borders.total.top,
-    frame->rect.width - borders.total.left - borders.total.right,
-    frame->rect.height - borders.total.top - borders.total.bottom,
-  });
-
-  return bounds;
+  gr8_convert_frame_geometry (&frame->rect, &borders.total,
+                              GR8_BUFFER_TO_CLIENT_AREA, FALSE, &client_area);
+  return mtk_region_create_rectangle (&client_area);
 }
 
 Window

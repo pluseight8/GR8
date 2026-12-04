@@ -404,115 +404,14 @@ adjust_for_gravity (MetaWindow   *window,
 {
   MetaWindowX11 *window_x11 = META_WINDOW_X11 (window);
   MetaWindowX11Private *priv = meta_window_x11_get_instance_private (window_x11);
-  int ref_x, ref_y;
-  int bw;
-  int child_x, child_y;
-  int frame_width, frame_height;
   MetaFrameBorders borders;
-
-  /* We're computing position to pass to window_move, which is
-   * the position of the client window (META_GRAVITY_STATIC basically)
-   *
-   * (see WM spec description of gravity computation, but note that
-   * their formulas assume we're honoring the border width, rather
-   * than compensating for having turned it off)
-   */
 
   if (gravity == META_GRAVITY_STATIC)
     return;
 
-  if (coords_assume_border)
-    bw = priv->border_width;
-  else
-    bw = 0;
-
   meta_frame_calc_borders (priv->frame, &borders);
-
-  child_x = borders.visible.left;
-  child_y = borders.visible.top;
-  frame_width = child_x + rect->width + borders.visible.right;
-  frame_height = child_y + rect->height + borders.visible.bottom;
-
-  /* Calculate the the reference point, which is the corner of the
-   * outer window specified by the gravity. So, META_GRAVITY_NORTH_EAST
-   * would have the reference point as the top-right corner of the
-   * outer window. */
-  ref_x = rect->x;
-  ref_y = rect->y;
-
-  switch (gravity)
-    {
-    case META_GRAVITY_NORTH:
-    case META_GRAVITY_CENTER:
-    case META_GRAVITY_SOUTH:
-      ref_x += rect->width / 2 + bw;
-      break;
-    case META_GRAVITY_NORTH_EAST:
-    case META_GRAVITY_EAST:
-    case META_GRAVITY_SOUTH_EAST:
-      ref_x += rect->width + bw * 2;
-      break;
-    default:
-      break;
-    }
-
-  switch (gravity)
-    {
-    case META_GRAVITY_WEST:
-    case META_GRAVITY_CENTER:
-    case META_GRAVITY_EAST:
-      ref_y += rect->height / 2 + bw;
-      break;
-    case META_GRAVITY_SOUTH_WEST:
-    case META_GRAVITY_SOUTH:
-    case META_GRAVITY_SOUTH_EAST:
-      ref_y += rect->height + bw * 2;
-      break;
-    default:
-      break;
-    }
-
-  /* Find the top-left corner of the outer window from
-   * the reference point. */
-
-  rect->x = ref_x;
-  rect->y = ref_y;
-
-  switch (gravity)
-    {
-    case META_GRAVITY_NORTH:
-    case META_GRAVITY_CENTER:
-    case META_GRAVITY_SOUTH:
-      rect->x -= frame_width / 2;
-      break;
-    case META_GRAVITY_NORTH_EAST:
-    case META_GRAVITY_EAST:
-    case META_GRAVITY_SOUTH_EAST:
-      rect->x -= frame_width;
-      break;
-    default:
-      break;
-    }
-
-  switch (gravity)
-    {
-    case META_GRAVITY_WEST:
-    case META_GRAVITY_CENTER:
-    case META_GRAVITY_EAST:
-      rect->y -= frame_height / 2;
-      break;
-    case META_GRAVITY_SOUTH_WEST:
-    case META_GRAVITY_SOUTH:
-    case META_GRAVITY_SOUTH_EAST:
-      rect->y -= frame_height;
-      break;
-    default:
-      break;
-    }
-
-  /* Adjust to get the top-left corner of the inner window. */
-  rect->x += child_x;
-  rect->y += child_y;
+  gr8_adjust_x11_gravity (rect, &borders.visible, priv->border_width,
+                         coords_assume_border, gravity);
 }
 
 static void

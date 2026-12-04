@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // See src/core/window.c for the upstream copyright notices.
 
+use crate::constraint_geometry::{GravityAnchor, gravity_anchors};
 use crate::geometry::Rectangle;
-use core::ffi::c_int;
+use core::ffi::{c_int, c_uint};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -85,6 +86,71 @@ pub(super) unsafe extern "C" fn gr8_convert_frame_geometry(
     };
     // SAFETY: Non-null output is writable under the caller's contract.
     unsafe { output.write(converted) };
+}
+
+fn x11_gravity_position(
+    origin: c_int,
+    client_length: c_int,
+    leading: i16,
+    trailing: i16,
+    border_width: c_int,
+    anchor: GravityAnchor,
+) -> c_int {
+    let client_length = i64::from(client_length);
+    let border_width = i64::from(border_width);
+    let leading = i64::from(leading);
+    let frame_length = client_length + leading + i64::from(trailing);
+    // Apply the ICCCM reference point measured from the client's outer
+    // rectangle, then translate from the frame origin to the client origin.
+    let offset = match anchor {
+        GravityAnchor::Leading => 0,
+        GravityAnchor::Center => client_length / 2 + border_width - frame_length / 2,
+        GravityAnchor::Trailing => client_length + border_width * 2 - frame_length,
+    };
+    (i64::from(origin) + offset + leading).clamp(i64::from(c_int::MIN), i64::from(c_int::MAX))
+        as c_int
+}
+
+/// # Safety
+///
+/// The rectangle is aligned, initialized and writable. The visible borders
+/// are aligned and readable for this synchronous call.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn gr8_adjust_x11_gravity(
+    rect: *mut Rectangle,
+    visible: *const FrameBorder,
+    border_width: c_int,
+    assume_border: c_int,
+    gravity: c_uint,
+) {
+    const STATIC_GRAVITY: c_uint = 10;
+
+    if gravity == STATIC_GRAVITY {
+        return;
+    }
+
+    // SAFETY: Both inputs are live and copied before updating the rectangle.
+    let (mut client, visible) = unsafe { (rect.read(), visible.read()) };
+    let border_width = if assume_border != 0 { border_width } else { 0 };
+    let (horizontal, vertical) = gravity_anchors(gravity);
+    client.x = x11_gravity_position(
+        client.x,
+        client.width,
+        visible.left,
+        visible.right,
+        border_width,
+        horizontal,
+    );
+    client.y = x11_gravity_position(
+        client.y,
+        client.height,
+        visible.top,
+        visible.bottom,
+        border_width,
+        vertical,
+    );
+    // SAFETY: The caller provided a writable rectangle.
+    unsafe { rect.write(client) };
 }
 
 #[cfg(test)]
