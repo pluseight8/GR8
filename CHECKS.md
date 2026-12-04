@@ -93,9 +93,19 @@ enum arguments to scalar functions are fatal. Point and matrix operations
 ignore invalid codes and null pointers. A point transformation with an
 unrepresentable result leaves all four values unchanged.
 
-The workflow in `.github/workflows/rust.yml` covers Cargo and source provenance.
-Native comparisons, graphical checks, dependency auditing and the release
-license review require separate verification.
+The workflow in [`.github/workflows/rust.yml`](.github/workflows/rust.yml) runs
+on pushes, pull requests and manual dispatches. The Ubuntu job checks both
+Cargo workspaces, source provenance and the Rust inventory. The native job
+uses the pinned Arch Linux image and package snapshot to build the pinned
+reference and GR8 with the same dependencies. It compares exported symbol
+names and types and GObject introspection metadata for Mutter, Mtk, Clutter
+and Cogl. It also runs the transform, rectangle, constraint, monitor selection,
+window state and window configuration differential probes. Introspection
+comparisons normalize source line numbers and checkout paths. The pinned
+GVDB commit comes from the GNOME mirror on GitHub.
+
+Graphical checks, dependency auditing and the release license review require
+separate verification.
 
 ## Window constraint comparison
 

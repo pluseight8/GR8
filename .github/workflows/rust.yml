@@ -1,9 +1,12 @@
 name: Rust checks
 
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 
 permissions:
   contents: read
+
+env:
+  MUTTER_REFERENCE: 9134e3a5869ce232bf95b77519005865747ba603
 
 jobs:
   check:
@@ -16,13 +19,12 @@ jobs:
       - name: Verify upstream ancestry and the migration boundary
         shell: bash
         run: |
-          mutter=9134e3a5869ce232bf95b77519005865747ba603
           shell=33da06854e229c256afd5872fedd83c28cbfa176
-          git merge-base --is-ancestor "$mutter" HEAD
+          git merge-base --is-ancestor "$MUTTER_REFERENCE" HEAD
           git merge-base --is-ancestor "$shell" HEAD
           git diff --exit-code "$shell^{tree}" HEAD:gnome-shell
           # Only these inherited files contain transitional C changes.
-          git diff --name-only --diff-filter=ACMRT "$mutter^{tree}" HEAD:mutter \
+          git diff --name-only --diff-filter=ACMRT "$MUTTER_REFERENCE^{tree}" HEAD:mutter \
             -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala' \
             | diff -u <(printf '%s\n' mtk/mtk/mtk-rectangle.c src/backends/meta-monitor-manager.c \
                 src/core/constraints.c src/core/meta-window-config.c src/core/place.c \
@@ -52,3 +54,93 @@ jobs:
           rustc +stable --edition 2024 -D warnings checks/migration-inventory.rs -o "$RUNNER_TEMP/gr8-inventory"
           awk '/^<!-- rust-inventory:end -->$/{p=0} p; /^<!-- rust-inventory:start -->$/{p=1}' MIGRATION.md \
             | diff -u - <("$RUNNER_TEMP/gr8-inventory")
+
+  native-mutter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      # archlinux:base-devel-20261129.0.632636
+      image: archlinux@sha256:25f10772416c8021a1a6bbdc2598c76b71645cc405335b52c02d13bdf37059a3
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install native build dependencies from the Arch snapshot
+        run: |
+          pacman-key --init
+          printf '%s\n' 'Server = https://archive.archlinux.org/repos/2026/11/30/$repo/os/$arch' \
+            > /etc/pacman.d/mirrorlist
+          pacman -Syu --noconfirm --needed git glib2-devel meson ninja rust python-docutils \
+            gobject-introspection gsettings-desktop-schemas graphene gtk4 libadwaita libcanberra \
+            libcolord libdisplay-info libei libgudev libinput libpipewire libwacom libxcvt \
+            libxcomposite libxcursor libxdamage libxi libxinerama libxkbcommon libxrandr \
+            mesa systemd wayland-protocols xkeyboard-config xorg-xwayland
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build the reference and GR8 with the same dependencies
+        env:
+          GSETTINGS_BACKEND: memory
+        run: |
+          mkdir -p build/reference
+          git archive "$MUTTER_REFERENCE" | tar -x -C build/reference
+
+          gvdb=$(sed -n 's/^revision = //p' mutter/subprojects/gvdb.wrap)
+          test -n "$gvdb"
+          cmp build/reference/subprojects/gvdb.wrap mutter/subprojects/gvdb.wrap
+          git init -q build/gvdb
+          git -C build/gvdb fetch --depth 1 --no-tags https://github.com/GNOME/gvdb.git "$gvdb"
+          for source in build/reference mutter; do
+            mkdir "$source/subprojects/gvdb"
+            git -C build/gvdb archive "$gvdb" | tar -x -C "$source/subprojects/gvdb"
+          done
+
+          options=(--prefix=/usr --libdir=lib --wrap-mode=nodownload
+                   -Dlibgnome_desktop=false -Dstartup_notification=false
+                   -Dprofiler=false -Dbash_completion=false -Dtests=disabled)
+          meson setup build/original build/reference "${options[@]}"
+          meson setup build/mutter mutter "${options[@]}"
+          meson compile -C build/original --jobs 4
+          meson compile -C build/mutter --jobs 4
+      - name: Compare native exported symbols and introspection metadata
+        env:
+          LC_ALL: C
+        run: |
+          for library in mtk/mtk/libmutter-mtk-51 clutter/clutter/libmutter-clutter-51 \
+            cogl/cogl/libmutter-cogl-51 src/libmutter-51; do
+            for tree in original mutter; do
+              nm -DP --defined-only "build/$tree/$library.so.0" \
+                | awk '{ print $1, $2 }' | sort > "build/$tree.exports"
+              test -s "build/$tree.exports"
+            done
+            diff -u build/original.exports build/mutter.exports
+          done
+
+          for gir in mtk/mtk/Mtk-51 clutter/clutter/Clutter-51 cogl/cogl/Cogl-51 src/Meta-51; do
+            for tree in original mutter; do
+              sed -E 's/ line="[0-9]+"//g; s|filename="build/reference/|filename="mutter/|g' \
+                "build/$tree/$gir.gir" > "build/$tree.gir"
+              test -s "build/$tree.gir"
+            done
+            diff -u build/original.gir build/mutter.gir
+          done
+      - name: Run native differential probes
+        env:
+          GSETTINGS_BACKEND: memory
+        run: |
+          for probe in constraint monitor-selection window-state; do
+            rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
+            "build/probe-$probe"
+          done
+
+          for probe in transform rectangle window-config; do
+            rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe" \
+              -L native=build/original/mtk/mtk -L native=build/original/src
+            for tree in original mutter; do
+              LD_LIBRARY_PATH="$PWD/build/$tree/src:$PWD/build/$tree/mtk/mtk" \
+                "build/probe-$probe" > "build/$tree.$probe"
+              test -s "build/$tree.$probe"
+            done
+            diff -u "build/original.$probe" "build/mutter.$probe"
+          done
