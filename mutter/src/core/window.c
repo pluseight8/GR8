@@ -166,6 +166,7 @@ typedef struct
 } Gr8ConfigDispatch;
 
 static void apply_maximize_config (Gr8ConfigDispatch *dispatch);
+static gboolean gr8_config_is_superseded (Gr8ConfigDispatch *dispatch);
 
 static void meta_window_dispatch_config (MetaWindow       *window,
                                          MetaWindowConfig *config,
@@ -3527,11 +3528,11 @@ meta_window_maybe_apply_size_hints (MetaWindow   *window,
 }
 
 static void
-unmaximize_window (MetaWindow       *window,
-                   MetaWindowConfig *config)
+unmaximize_window (Gr8ConfigDispatch *dispatch)
 {
+  MetaWindow *window = dispatch->window;
   MetaMaximizeFlags new_flags =
-    meta_window_config_get_maximize_flags (config);
+    meta_window_config_get_maximize_flags (dispatch->config);
   MetaMaximizeFlags directions = META_MAXIMIZE_NONE;
   gboolean unmaximize_horizontally, unmaximize_vertically;
   gboolean was_maximized_horizontally, was_maximized_vertically;
@@ -3638,17 +3639,19 @@ unmaximize_window (MetaWindow       *window,
                                           META_SIZE_CHANGE_UNMAXIMIZE,
                                           &old_frame_rect, &old_buffer_rect);
 
-      if (window->unmanaging)
+      if (window->unmanaging || gr8_config_is_superseded (dispatch))
         return;
 
       meta_window_move_resize_internal (window, flags, place_flags,
                                         target_rect,
                                         NULL);
 
-      if (window->unmanaging)
+      if (window->unmanaging || gr8_config_is_superseded (dispatch))
         return;
 
       meta_window_recalc_features (window);
+      if (window->unmanaging || gr8_config_is_superseded (dispatch))
+        return;
       set_net_wm_state (window);
       if (window->monitor && !window->monitor->in_fullscreen)
         meta_display_queue_check_fullscreen (window->display);
@@ -3730,9 +3733,14 @@ raise_fullscreen_window (MetaWindow *window)
 }
 
 static void
-publish_fullscreen_window (MetaWindow *window)
+publish_fullscreen_window (Gr8ConfigDispatch *dispatch)
 {
+  MetaWindow *window = dispatch->window;
+
   meta_window_recalc_features (window);
+  if (window->unmanaging || gr8_config_is_superseded (dispatch))
+    return;
+
   set_net_wm_state (window);
 
   /* For the auto-minimize feature, if we fail to get focus */
@@ -3755,10 +3763,11 @@ animate_fullscreen_window (MetaWindow *window)
 }
 
 static void
-unfullscreen_window (MetaWindow       *window,
-                     MetaWindowConfig *config)
+unfullscreen_window (Gr8ConfigDispatch *dispatch)
 {
-  g_return_if_fail (!meta_window_config_get_is_fullscreen (config));
+  MetaWindow *window = dispatch->window;
+
+  g_return_if_fail (!meta_window_config_get_is_fullscreen (dispatch->config));
   g_return_if_fail (META_IS_WINDOW (window));
   g_return_if_fail (!window->override_redirect);
 
@@ -3803,13 +3812,15 @@ unfullscreen_window (MetaWindow       *window,
       /* Need to update window->has_resize_func before we move_resize()
        */
       meta_window_recalc_features (window);
+      if (window->unmanaging || gr8_config_is_superseded (dispatch))
+        return;
       set_net_wm_state (window);
 
       meta_compositor_size_change_window (window->display->compositor,
                                           window, META_SIZE_CHANGE_UNFULLSCREEN,
                                           &old_frame_rect, &old_buffer_rect);
 
-      if (window->unmanaging)
+      if (window->unmanaging || gr8_config_is_superseded (dispatch))
         return;
 
       meta_window_move_resize_internal (window, flags, place_flags,
@@ -8862,7 +8873,7 @@ gr8_maximize_apply (gpointer context,
   switch (action)
     {
     case GR8_REMOVE_MAXIMIZE_AXES:
-      unmaximize_window (dispatch->window, dispatch->config);
+      unmaximize_window (dispatch);
       return;
     case GR8_ADD_MAXIMIZE_AXES:
       prepare_maximize_window (dispatch->window, dispatch->config);
@@ -8995,10 +9006,10 @@ gr8_mode_apply (gpointer context,
       raise_fullscreen_window (window);
       break;
     case GR8_MODE_PUBLISH_FULLSCREEN:
-      publish_fullscreen_window (window);
+      publish_fullscreen_window (dispatch);
       break;
     case GR8_MODE_RESTORE_FULLSCREEN:
-      unfullscreen_window (window, dispatch->config);
+      unfullscreen_window (dispatch);
       break;
     case GR8_MODE_NOTIFY_UNFULLSCREEN:
       meta_display_queue_check_fullscreen (window->display);

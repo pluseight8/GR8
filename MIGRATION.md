@@ -234,9 +234,11 @@ between the unconstrained request, the saved fullscreen rectangle and
 the axis-specific saved maximize rectangle. It also selects placement,
 rectangle validity and the positive-size hint path. The probe compares
 these choices and both rectangles across the 79,321 original inputs.
-The two restore helpers contain some internal steps that can reenter
-before returning to Rust. Hardware hotplug and arbitrary callbacks
-inside those groups remain unverified.
+The restore helpers check teardown and request identity after animation,
+resize and feature recalculation before forwarding the next effect.
+The underlying move and resize implementation still emits signals and
+performs its own monitor updates in C. Hardware hotplug and arbitrary
+callbacks inside those groups remain unverified.
 
 ## Rust source by component
 
@@ -260,7 +262,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2233 | 217939 | 1.01% |
+| Mutter core and backends | 2233 | 217947 | 1.01% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
