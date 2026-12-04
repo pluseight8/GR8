@@ -41,6 +41,15 @@ mtk_private_headers = []
 abi_prefix = '#include <stddef.h>\n#define MTK_COMPILATION 1\n#include "mtk/mtk-monitor-transform.h"'
 abi_checks = [
   'sizeof(MtkMonitorTransform) == 4',
+  'MTK_MONITOR_N_TRANSFORMS == 8',
+  'MTK_MONITOR_TRANSFORM_NORMAL == 0',
+  'MTK_MONITOR_TRANSFORM_90 == 1',
+  'MTK_MONITOR_TRANSFORM_180 == 2',
+  'MTK_MONITOR_TRANSFORM_270 == 3',
+  'MTK_MONITOR_TRANSFORM_FLIPPED == 4',
+  'MTK_MONITOR_TRANSFORM_FLIPPED_90 == 5',
+  'MTK_MONITOR_TRANSFORM_FLIPPED_180 == 6',
+  'MTK_MONITOR_TRANSFORM_FLIPPED_270 == 7',
   'sizeof(graphene_euler_order_t) == 4',
   'GRAPHENE_EULER_ORDER_SYXZ == 12',
   'sizeof(graphene_euler_t) <= 32',
