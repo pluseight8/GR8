@@ -150,3 +150,82 @@ Check the active workspace indicator at the top left as well. The virtual input 
 ## Scope
 
 GDM, PolicyKit, login services, networking, audio and the camera are unavailable in the sandbox. Warnings about these services and client disconnects during shutdown are expected. The original Xwayland startup failed in the device-free sandbox while loading NVIDIA EGL. The test uses Wayland alone and selects Mesa. It does not validate Xwayland, authentication, a complete login session, rendering correctness on physical displays, GPU performance or touchpad gestures. The monitor check verifies reported configuration. Visual orientation and gesture behavior need separate hardware tests.
+
+## Compare window placement
+
+Use the `isolate` function from **Prepare the sandbox** and the same staged
+Shell for both runs. Build both Mutter versions using the same options in
+[CHECKS.md](CHECKS.md). The probe measures visible surface bounds from Shell
+screenshots. Each window paints a solid test color so the measured coordinates
+exclude shadows and other compositor effects. The session uses software
+rendering and a fresh settings profile for each run.
+
+```bash
+set -euo pipefail
+meson install -C build/original --no-rebuild --destdir "$W/placement-original"
+meson install -C build/mutter --no-rebuild --destdir "$W/placement-fork"
+cargo build --locked --manifest-path settings/Cargo.toml --example window-placement
+
+placement_probe() {
+  local tree="$1" monitor="$2" mode="$3" direction="$4" attached="$5" centered=false
+  local out="$W/layout-$tree-$monitor-$mode-$direction-$attached"
+  local lib=lib/libmutter-51.so.0.0.0
+  local mtk=lib/mutter-51/libmutter-mtk-51.so.0.0.0
+  local M="$W/placement-$tree/usr"
+  local overlay=(--overlay-src "$W/fork-stage/usr")
+  mkdir -p "$out"
+  if [[ "$mode" == centered ]]; then centered=true; fi
+  printf '[org.gnome.mutter:GNOME]\ncenter-new-windows=%s\nattach-modal-dialogs=%s\n\n[org.gnome.desktop.notifications]\nshow-banners=false\n' \
+    "$centered" "$attached" > "$out/95-placement.gschema.override"
+  isolate --setenv XDG_SESSION_TYPE wayland --setenv XDG_CURRENT_DESKTOP GNOME \
+    --setenv WAYLAND_DISPLAY wayland-0 --setenv GDK_BACKEND wayland \
+    --setenv GSK_RENDERER cairo --setenv LIBGL_ALWAYS_SOFTWARE 1 \
+    --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
+    --setenv MESA_LOADER_DRIVER_OVERRIDE swrast --setenv GIO_USE_VFS local \
+    --setenv GR8_PLACEMENT_MODE "$mode" --setenv CLUTTER_TEXT_DIRECTION "$direction" \
+    --setenv GR8_ATTACH_DIALOGS "$attached" \
+    --ro-bind "$out/95-placement.gschema.override" /usr/share/glib-2.0/schemas/95-placement.gschema.override \
+    --ro-bind "$PWD/settings/target/debug/examples/window-placement" /window-placement \
+    --ro-bind "$M/$lib" /reference.so --ro-bind "$M/$mtk" /reference-mtk.so \
+    --bind "$out" /output \
+    timeout 55 dbus-run-session bash -ec '
+      export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+      glib-compile-schemas /usr/share/glib-2.0/schemas
+      gnome-shell --wayland --headless --no-x11 --virtual-monitor "$1" >/output/shell.log 2>&1 &
+      pid=$!
+      trap "kill \"$pid\"; wait \"$pid\"" EXIT
+      gdbus wait --session org.gnome.Shell --timeout 12
+      grep -Fq "/usr/$2" /proc/$pid/maps
+      grep -Fq "/usr/$3" /proc/$pid/maps
+      cmp /reference.so "/usr/$2"
+      cmp /reference-mtk.so "/usr/$3"
+      /window-placement
+    ' bash "$monitor" "$lib" "$mtk" >"$out/preview.txt" 2>"$out/probe.log"
+  grep '^geometry ' "$out/preview.txt" > "$out/coordinates.txt"
+  local expected=8
+  if [[ "$mode" == centered ]]; then expected=6; fi
+  test "$(wc -l < "$out/coordinates.txt")" -eq "$expected"
+}
+
+for scenario in '1440x900 centered ltr true' '1440x900 centered rtl true' \
+                '1440x900 first-fit ltr true' '1024x600 first-fit ltr true' \
+                '1025x601 first-fit rtl true' '1440x900 first-fit ltr false'; do
+  read -r monitor mode direction attached <<< "$scenario"
+  placement_probe original "$monitor" "$mode" "$direction" "$attached"
+  placement_probe fork "$monitor" "$mode" "$direction" "$attached"
+  suffix="$monitor-$mode-$direction-$attached/coordinates.txt"
+  cmp "$W/layout-original-$suffix" "$W/layout-fork-$suffix"
+done
+```
+
+The probe measures the first window, a second window, its transient modal,
+maximize, restore and tiling with Super+Left. The modal is measured with
+attachment enabled and disabled. First-fit runs also exercise
+two large windows that cannot fit side by side. Review the
+[GNOME HIG window guidance](https://developer.gnome.org/hig/patterns/containers/windows.html)
+and [scaling guidance](https://developer.gnome.org/hig/guidelines/adaptive.html).
+The dialog stays within its parent in the tested scenarios. Tiling and
+maximizing leave the top panel usable, including at the recommended
+1024 × 600 desktop size. These checks cover measured Wayland surfaces at scale
+one. The ABI probe separately exercises fractional rectangle scaling. Mixed
+monitor layouts, physical devices, text reflow and Xwayland remain unverified.

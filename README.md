@@ -7,10 +7,10 @@ early development, with no public release or supported installation. It has
 no affiliation with the GNOME Foundation.
 
 The [pinned sources](upstream.toml) include the full histories of Mutter and
-GNOME Shell 51.1. The first port replaces the six exported monitor transform
-functions in Mutter's toolkit with Rust. The rest of the compositor and the
-entire Shell still use inherited code. The goal is Rust throughout GR8-owned
-software, including the shell, compositor, settings, services and applications.
+GNOME Shell 51.1. Mutter now runs monitor transforms, Mtk rectangle geometry
+and window placement calculations in Rust. Mutter's window lifecycle and
+Shell still use inherited code. The goal is Rust throughout GR8-owned software,
+including the shell, compositor, settings, services and applications.
 
 ## Try the window editor
 

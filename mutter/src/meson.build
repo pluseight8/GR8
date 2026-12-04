@@ -1111,9 +1111,17 @@ subdir('helpers')
 
 subdir('third_party')
 
+gr8_placement = custom_target('gr8-placement',
+  input: 'core/gr8-placement.rs',
+  output: 'gr8-placement.o',
+  depend_files: gr8_geometry + files('core/placement.rs'),
+  command: [rustc, '--crate-name=gr8_placement', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
+)
+
 libmutter = library(libmutter_name,
   mutter_sources,
   mutter_built_sources,
+  objects: gr8_placement,
   version: '0.0.0',
   soversion: 0,
   gnu_symbol_visibility: 'hidden',

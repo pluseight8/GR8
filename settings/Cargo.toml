@@ -11,6 +11,10 @@ publish = false
 name = "super"
 path = "../checks/super.rs"
 
+[[example]]
+name = "window-placement"
+path = "../checks/window-placement.rs"
+
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }

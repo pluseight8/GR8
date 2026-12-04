@@ -1,7 +1,8 @@
-# Building the first port
+# Building and checking Mutter
 
-The root Cargo workspace has no external crates. Run these checks in the
-repository root and repeat them in `settings/` for the editor and Super probe.
+The root Cargo workspace has no external crates. Its tests link against GLib
+and Graphene. Run these checks in the repository root and repeat them in
+`settings/` for the editor and session probes.
 
 ```sh
 cargo fmt --all --check
@@ -39,15 +40,20 @@ ninja -C build/original -j4
 ninja -C build/mutter -j4
 rustc --edition=2024 checks/transform-parity.rs \
   -L native=build/original/mtk/mtk -o build/parity
+rustc --edition=2024 checks/rectangle-parity.rs \
+  -L native=build/original/mtk/mtk -o build/rectangle-parity
 for tree in original mutter; do
   dir="$PWD/build/$tree/mtk/mtk"
   test -f "$dir/libmutter-mtk-51.so.0"
   LD_LIBRARY_PATH="$dir" build/parity > "build/$tree.txt"
   test "$(wc -l < "build/$tree.txt")" -eq 2160
+  LD_LIBRARY_PATH="$dir" build/rectangle-parity > "build/rectangles-$tree.txt"
+  test "$(wc -l < "build/rectangles-$tree.txt")" -eq 30295
   nm -D --defined-only "$dir/libmutter-mtk-51.so.0" \
     | awk '{ print $3 }' | sort > "build/$tree.exports"
 done
 cmp build/original.txt build/mutter.txt
+cmp build/rectangles-original.txt build/rectangles-mutter.txt
 cmp build/original.exports build/mutter.exports
 meson install -C build/mutter --no-rebuild --destdir "$PWD/build/stage"
 ```
@@ -58,17 +64,30 @@ Production builds and a full upstream regression run remain separate gates.
 
 ## Interpreting the results
 
-The probe checks eight name round trips and inversions, 64 ordered pairs,
+The transform probe checks eight name round trips and inversions, 64 ordered pairs,
 1,960 coordinate samples and 128 matrices. It serializes individual float
 bit patterns. Compare both outputs from the same machine. Matching results
 cover only these cases. Rust tests separately cover checked subtraction
 and null handling because the C reference has no defined result for some
 invalid inputs.
 
-The C header and inline predicates remain original. Meson checks enum and
-Graphene layout assumptions, compiles a position-independent Rust object and
-links it into the existing Mtk library. Check `nm -D --defined-only` for
-the six exports and `nm -u` on the object after compiler changes.
+The rectangle probe compares union, intersection, overlap, containment,
+adjacency, conversion, cropping, fractional scaling and all eight rotations
+and reflections. It exercises negative origins, degenerate dimensions,
+half-open edges, float rounding near 2²⁴ and outputs that alias inputs.
+Rectangle arithmetic uses widened intermediate coordinates. Public geometry
+outputs saturate at the C integer limits when a result cannot fit. Placement
+keeps the existing coordinates or falls back to another candidate in those
+cases. Upstream C arithmetic outside its representable range has no parity
+guarantee.
+Run the upstream rectangle test from
+[`mutter/src/tests/mtk/rectangle-tests.c`](mutter/src/tests/mtk/rectangle-tests.c)
+against each library for an additional check of the public Mtk ABI.
+
+Meson checks integer, enum and Graphene layouts, then links
+position-independent Rust objects into Mtk and libmutter. Compare
+`nm -D --defined-only` for both builds and check `nm -u` on the objects after
+compiler changes. Use [SESSION.md](SESSION.md) to compare real window placement.
 Only native Linux builds have been exercised. Unknown names and invalid
 enum arguments to scalar functions are fatal. Point and matrix operations
 ignore invalid codes and null pointers. A point transformation with an

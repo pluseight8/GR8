@@ -37,9 +37,26 @@ endif
 
 mtk_private_headers = []
 
-# Guard the stack allocation and enum conversions at the Rust/Graphene ABI.
-abi_prefix = '#include <stddef.h>\n#define MTK_COMPILATION 1\n#include "mtk/mtk-monitor-transform.h"'
+# Guard the layouts and enum conversions at the C ABI.
+abi_prefix = '#include <stddef.h>\n#define MTK_COMPILATION 1\n#include "mtk/mtk-rectangle.h"'
 abi_checks = [
+  'sizeof(int) == 4',
+  'sizeof(MtkRectangle) == 16',
+  '_Alignof(MtkRectangle) == 4',
+  'offsetof(MtkRectangle, x) == 0',
+  'offsetof(MtkRectangle, y) == 4',
+  'offsetof(MtkRectangle, width) == 8',
+  'offsetof(MtkRectangle, height) == 12',
+  'sizeof(graphene_rect_t) == 16',
+  '_Alignof(graphene_rect_t) == 4',
+  'offsetof(graphene_rect_t, origin.x) == 0',
+  'offsetof(graphene_rect_t, origin.y) == 4',
+  'offsetof(graphene_rect_t, size.width) == 8',
+  'offsetof(graphene_rect_t, size.height) == 12',
+  'sizeof(MtkRoundingStrategy) == 4',
+  'MTK_ROUNDING_STRATEGY_SHRINK == 0',
+  'MTK_ROUNDING_STRATEGY_GROW == 1',
+  'MTK_ROUNDING_STRATEGY_ROUND == 2',
   'sizeof(MtkMonitorTransform) == 4',
   'MTK_MONITOR_N_TRANSFORMS == 8',
   'MTK_MONITOR_TRANSFORM_NORMAL == 0',
@@ -62,21 +79,23 @@ abi_checks = [
 ]
 if cc.compute_int(' && '.join(abi_checks), prefix: abi_prefix,
                   dependencies: [graphene_dep, gobject_dep], include_directories: mtk_includepath) != 1
-  error('Unsupported monitor transform ABI')
+  error('Unsupported Mtk geometry ABI')
 endif
 
 rustc = find_program('rustc', version: '>=1.85')
-mtk_transform = custom_target('gr8-monitor-transform',
-  input: 'transform.rs',
-  output: 'gr8-monitor-transform.o',
-  command: [rustc, '--edition=2024', '--crate-type=lib', '--emit=obj',
-            '-Copt-level=2', '-Crelocation-model=pic', '-Cpanic=abort',
-            '@INPUT@', '-o', '@OUTPUT@'],
+gr8_rust_args = ['--edition=2024', '--crate-type=lib', '--emit=obj',
+                 '-Copt-level=2', '-Crelocation-model=pic', '-Cpanic=abort']
+gr8_geometry = files('geometry.rs')
+mtk_rust = custom_target('gr8-mtk',
+  input: 'lib.rs',
+  output: 'gr8-mtk.o',
+  depend_files: gr8_geometry + files('rectangle.rs', 'transform.rs'),
+  command: [rustc, '--crate-name=gr8_mtk', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
 )
 
 libmutter_mtk_name = 'mutter-mtk-' + libmutter_api_version
 libmutter_mtk = library(libmutter_mtk_name,
-  objects: mtk_transform,
+  objects: mtk_rust,
   sources: [
     mtk_sources,
     mtk_headers,

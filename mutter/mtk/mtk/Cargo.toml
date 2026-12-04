@@ -1,9 +1,9 @@
 [package]
-name = "gr8-monitor-transform"
+name = "gr8-mutter-port"
 version = "0.1.0-dev"
 edition = "2024"
 license = "GPL-2.0-or-later"
 publish = false
 
 [lib]
-path = "transform.rs"
+path = "lib.rs"

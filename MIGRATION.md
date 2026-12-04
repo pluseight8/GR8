@@ -26,7 +26,9 @@ ownership or new non-Rust implementation code.
 | Area | Current state | Next evidence required |
 | --- | --- | --- |
 | Monitor transforms | Six exported functions ported, C definitions removed | Physical rotation, scale and touch coordinate checks |
-| Mtk, Mutter, Clutter, Cogl | Remaining code inherited | Port rectangle operations, then window placement. Compare edge rounding, constraints and mixed-scale layouts |
+| Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
+| Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
+| Other Mutter, Clutter and Cogl code | Inherited | Port window constraints incrementally, testing size hints, work areas and tile transitions |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
 | Settings | Original Rust window editor only | Test persistence and accessibility across apps. Map and port Control Center panels and settings services |
 | Session, portals, lock and login | No GR8 port | Inventory interfaces and privileges, then test failure, recovery and privacy in disposable VMs |
@@ -39,6 +41,15 @@ counts. Track each replacement by upstream commit, original symbols, removal
 of old implementations, licenses, callers, tests and remaining dependencies.
 Review new files and build commands for executable code in other languages.
 The CI extension check is only a first filter.
+
+For the geometry port, compared the pinned tag with GNOME's maintained
+`gnome-51` branch at `5d5d68da8a6146d6c7d419567ef7cfa2baf4e210`. The rectangle,
+placement and constraint sources are identical between those revisions.
+State selection and workspace, monitor and focus policy remain in the
+original callers. Treat the exported Mtk C ABI and GIR as compatibility
+surfaces. Keep placement internals private to libmutter.
+Check the empty work area case early. On crowded desktops, profile candidate
+ordering before making performance claims about the first-fit port.
 
 ## Maintenance and release gates
 

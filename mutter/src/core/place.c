@@ -26,9 +26,6 @@
 
 #include "core/place.h"
 
-#include <math.h>
-#include <stdlib.h>
-
 #include "backends/meta-backend-private.h"
 #include "backends/meta-logical-monitor-private.h"
 #include "core/boxes-private.h"
@@ -41,307 +38,58 @@
 #include "x11/window-x11-private.h"
 #endif
 
-/* arbitrary-ish threshold, honors user attempts to manually cascade. */
-#define CASCADE_FUZZ 15
-/* space between top-left corners of cascades */
-#define CASCADE_INTERVAL 50
-
-typedef enum
-{
-  META_LEFT,
-  META_RIGHT,
-  META_TOP,
-  META_BOTTOM
-} MetaWindowDirection;
-
 typedef struct
 {
-  MtkRectangle area;
-  MtkRectangle window;
-  gboolean ltr;
-} WindowDistanceComparisonData;
+  MtkRectangle frame;
+  gboolean blocks;
+} PlacementWindow;
 
-static gint
-window_distance_cmp (gconstpointer a,
-                     gconstpointer b,
-                     gpointer      user_data)
-{
-  MetaWindow *aw = (gpointer) a;
-  MetaWindow *bw = (gpointer) b;
-  WindowDistanceComparisonData *data = user_data;
-  MtkRectangle *area = &data->area;
-  MtkRectangle *window = &data->window;
-  MtkRectangle a_frame;
-  MtkRectangle b_frame;
-  int from_origin_a;
-  int from_origin_b;
-  int ax, ay, bx, by;
-  int corner_x, corner_y;
+G_STATIC_ASSERT (sizeof (PlacementWindow) == sizeof (int) * 5);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (PlacementWindow, blocks) == sizeof (int) * 4);
+G_STATIC_ASSERT (G_ALIGNOF (PlacementWindow) == G_ALIGNOF (int));
 
-  meta_window_get_frame_rect (aw, &a_frame);
-  meta_window_get_frame_rect (bw, &b_frame);
-  ax = a_frame.x - area->x;
-  ay = a_frame.y - area->y;
-  bx = b_frame.x - area->x;
-  by = b_frame.y - area->y;
-  corner_x = area->width / 2 + ((data->ltr ? -1 : 1) * window->width / 2);
-  corner_y = area->height / 2 - window->height / 2;
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_mtk_find_first_fit (const MtkRectangle    *area,
+                                  int                    width,
+                                  int                    height,
+                                  const PlacementWindow *windows,
+                                  gsize                  count,
+                                  gboolean               ltr,
+                                  int                   *x,
+                                  int                   *y);
 
-  from_origin_a = (corner_x - ax) * (corner_x - ax) +
-                  (corner_y - ay) * (corner_y - ay);
-  from_origin_b = (corner_x - bx) * (corner_x - bx) +
-                  (corner_y - by) * (corner_y - by);
+__attribute__ ((visibility ("hidden")))
+void gr8_mtk_find_next_cascade (const MtkRectangle *area,
+                                int                 width,
+                                int                 height,
+                                PlacementWindow    *windows,
+                                gsize               count,
+                                gboolean            centered,
+                                gboolean            ltr,
+                                int                 titlebar_height,
+                                int                *x,
+                                int                *y);
 
-  if (from_origin_a < from_origin_b)
-    return -1;
-  else if (from_origin_a > from_origin_b)
-    return 1;
-  else
-    return 0;
-}
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_mtk_place_transient (const MtkRectangle *parent,
+                                   int                 width,
+                                   int                 height,
+                                   int                *x,
+                                   int                *y);
 
-static gint
-northwest_cmp (gconstpointer a,
-               gconstpointer b,
-               gpointer      user_data)
-{
-  MetaWindow *aw = (gpointer) a;
-  MetaWindow *bw = (gpointer) b;
-  MtkRectangle *area = user_data;
-  MtkRectangle a_frame;
-  MtkRectangle b_frame;
-  int from_origin_a;
-  int from_origin_b;
-  int ax, ay, bx, by;
-
-  meta_window_get_frame_rect (aw, &a_frame);
-  meta_window_get_frame_rect (bw, &b_frame);
-  ax = a_frame.x - area->x;
-  ay = a_frame.y - area->y;
-  bx = b_frame.x - area->x;
-  by = b_frame.y - area->y;
-
-  from_origin_a = ax * ax + ay * ay;
-  from_origin_b = bx * bx + by * by;
-
-  if (from_origin_a < from_origin_b)
-    return -1;
-  else if (from_origin_a > from_origin_b)
-    return 1;
-  else
-    return 0;
-}
-
-static gint
-northeast_cmp (gconstpointer a,
-               gconstpointer b,
-               gpointer      user_data)
-{
-  MetaWindow *aw = (gpointer) a;
-  MetaWindow *bw = (gpointer) b;
-  MtkRectangle *area = user_data;
-  MtkRectangle a_frame;
-  MtkRectangle b_frame;
-  int from_origin_a;
-  int from_origin_b;
-  int ax, ay, bx, by;
-
-  meta_window_get_frame_rect (aw, &a_frame);
-  meta_window_get_frame_rect (bw, &b_frame);
-  ax = (area->x + area->width) - (a_frame.x + a_frame.width);
-  ay = a_frame.y - area->y;
-  bx = (area->x + area->width) - (b_frame.x + b_frame.width);
-  by = b_frame.y - area->y;
-
-  from_origin_a = ax * ax + ay * ay;
-  from_origin_b = bx * bx + by * by;
-
-  if (from_origin_a < from_origin_b)
-    return -1;
-  else if (from_origin_a > from_origin_b)
-    return 1;
-  else
-    return 0;
-}
-
-static void
-find_next_cascade (MetaWindow   *window,
-                   MtkRectangle  work_area,
-                   /* visible windows on relevant workspaces */
-                   GList        *windows,
-                   int           width,
-                   int           height,
-                   int          *new_x,
-                   int          *new_y,
-                   gboolean      place_centered)
-{
-  GList *tmp;
-  GList *sorted;
-  int adjusted_center_x, adjusted_center_y;
-  int cascade_origin_x, cascade_x, cascade_y;
-  int x_threshold, y_threshold;
-  MtkRectangle frame_rect;
-  int window_width, window_height;
-  int cascade_stage;
-  gboolean ltr = clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_LTR;
-
-  /* This is a "fuzzy" cascade algorithm.
-   * For each window in the list, we find where we'd cascade a
-   * new window after it. If a window is already nearly at that
-   * position, we move on.
-   */
-
-  x_threshold = CASCADE_FUZZ;
-  y_threshold = CASCADE_FUZZ;
-
-  /* Find furthest-SE origin of all workspaces.
-   * cascade_x, cascade_y are the target position
-   * of NW corner of window frame.
-   */
-
-  meta_window_get_frame_rect (window, &frame_rect);
-  window_width = width;
-  window_height = height;
-
-  sorted = g_list_copy (windows);
-  if (place_centered)
-    {
-      WindowDistanceComparisonData window_distance_data = {
-        .area = work_area,
-        .window = MTK_RECTANGLE_INIT (frame_rect.x, frame_rect.y,
-                                      width, height),
-        .ltr = ltr,
-      };
-
-      sorted = g_list_sort_with_data (sorted, window_distance_cmp,
-                                      &window_distance_data);
-    }
-  else if (ltr)
-    {
-      sorted = g_list_sort_with_data (sorted, northwest_cmp, &work_area);
-    }
-  else
-    {
-      sorted = g_list_sort_with_data (sorted, northeast_cmp, &work_area);
-    }
-
-  adjusted_center_x = work_area.x + work_area.width / 2 - window_width / 2;
-  adjusted_center_y = work_area.y + work_area.height / 2 - window_height / 2;
-
-  if (place_centered)
-    {
-      cascade_origin_x = adjusted_center_x;
-    }
-  else if (ltr)
-    {
-      cascade_origin_x = MAX (0, work_area.x);
-    }
-  else
-    {
-      cascade_origin_x = work_area.x + work_area.width - window_width;
-    }
-  cascade_x = cascade_origin_x;
-  cascade_y = MAX (0, place_centered ? adjusted_center_y : work_area.y);
-
-  /* Find first cascade position that's not used. */
-
-  cascade_stage = 0;
-  tmp = sorted;
-  while (tmp != NULL)
-    {
-      MetaWindow *w;
-      MtkRectangle w_frame_rect;
-      int wx, ww, wy;
-      gboolean nearby;
-
-      w = tmp->data;
-
-      /* we want frame position, not window position */
-      meta_window_get_frame_rect (w, &w_frame_rect);
-      wx = w_frame_rect.x;
-      ww = w_frame_rect.width;
-      wy = w_frame_rect.y;
-
-      if (ltr)
-        nearby = ABS (wx - cascade_x) < x_threshold &&
-                 ABS (wy - cascade_y) < y_threshold;
-      else
-        nearby = ABS ((wx + ww) - (cascade_x + window_width)) < x_threshold &&
-                 ABS (wy - cascade_y) < y_threshold;
-
-      if (nearby)
-        {
-          /* Cascade the window evenly by the titlebar height; this isn't a typo. */
-          cascade_x = ltr
-            ? wx + META_WINDOW_TITLEBAR_HEIGHT
-            : wx + ww - META_WINDOW_TITLEBAR_HEIGHT - window_width;
-          cascade_y = wy + META_WINDOW_TITLEBAR_HEIGHT;
-
-          /* If we go off the screen, start over with a new cascade */
-          if (((cascade_x + window_width) >
-               (work_area.x + work_area.width)) ||
-              (cascade_x < work_area.x) ||
-              ((cascade_y + window_height) >
-               (work_area.y + work_area.height)))
-            {
-              cascade_x = cascade_origin_x;
-              cascade_y = MAX (0, place_centered ? adjusted_center_y : work_area.y);
-
-              cascade_stage += 1;
-              if (ltr)
-                cascade_x += CASCADE_INTERVAL * cascade_stage;
-              else
-                cascade_x -= CASCADE_INTERVAL * cascade_stage;
-
-              /* start over with a new cascade translated to the right
-               * (or to the left in RTL environment), unless we are out of space
-               */
-              if (((cascade_x + window_width) <
-                   (work_area.x + work_area.width)) &&
-                  (cascade_x >= work_area.x))
-                {
-                  tmp = sorted;
-                  continue;
-                }
-              else
-                {
-                  /* All out of space, this cascade_x won't work */
-                  cascade_x = cascade_origin_x;
-                  break;
-                }
-            }
-        }
-      else
-        {
-          /* Keep searching for a further-down-the-diagonal window. */
-        }
-
-      tmp = tmp->next;
-    }
-
-  /* cascade_x and cascade_y will match the last window in the list
-   * that was "in the way" (in the approximate cascade diagonal)
-   */
-
-  g_list_free (sorted);
-
-  *new_x = cascade_x;
-  *new_y = cascade_y;
-}
+__attribute__ ((visibility ("hidden")))
+void gr8_mtk_find_most_free_space (const MtkRectangle *area,
+                                   const MtkRectangle *focus,
+                                   const MtkRectangle *window,
+                                   int                *x,
+                                   int                *y);
 
 static void
 find_most_freespace (MetaWindow *window,
-                     /* visible windows on relevant workspaces */
                      MetaWindow *focus_window,
-                     int         x,
-                     int         y,
                      int        *new_x,
                      int        *new_y)
 {
-  MetaWindowDirection side;
-  int max_area;
-  int max_width, max_height, left, right, top, bottom;
-  int left_space, right_space, top_space, bottom_space;
   MtkRectangle work_area;
   MtkRectangle avoid;
   MtkRectangle frame_rect;
@@ -350,76 +98,7 @@ find_most_freespace (MetaWindow *window,
   meta_window_get_frame_rect (focus_window, &avoid);
   meta_window_get_frame_rect (window, &frame_rect);
 
-  /* Find the areas of choosing the various sides of the focus window */
-  max_width  = MIN (avoid.width, frame_rect.width);
-  max_height = MIN (avoid.height, frame_rect.height);
-  left_space   = avoid.x - work_area.x;
-  right_space  = work_area.width - (avoid.x + avoid.width - work_area.x);
-  top_space    = avoid.y - work_area.y;
-  bottom_space = work_area.height - (avoid.y + avoid.height - work_area.y);
-  left   = MIN (left_space,   frame_rect.width);
-  right  = MIN (right_space,  frame_rect.width);
-  top    = MIN (top_space,    frame_rect.height);
-  bottom = MIN (bottom_space, frame_rect.height);
-
-  /* Find out which side of the focus_window can show the most of the window */
-  side = META_LEFT;
-  max_area = left * max_height;
-  if (right * max_height > max_area)
-    {
-      side = META_RIGHT;
-      max_area = right * max_height;
-    }
-  if (top * max_width > max_area)
-    {
-      side = META_TOP;
-      max_area = top * max_width;
-    }
-  if (bottom * max_width > max_area)
-    {
-      side = META_BOTTOM;
-      max_area = bottom * max_width;
-    }
-
-  /* Give up if there's no where to put it (i.e. focus window is maximized) */
-  if (max_area == 0)
-    return;
-
-  /* Place the window on the relevant side; if the whole window fits,
-   * make it adjacent to the focus window; if not, make sure the
-   * window doesn't go off the edge of the screen.
-   */
-  switch (side)
-    {
-    case META_LEFT:
-      *new_y = avoid.y;
-      if (left_space > frame_rect.width)
-        *new_x = avoid.x - frame_rect.width;
-      else
-        *new_x = work_area.x;
-      break;
-    case META_RIGHT:
-      *new_y = avoid.y;
-      if (right_space > frame_rect.width)
-        *new_x = avoid.x + avoid.width;
-      else
-        *new_x = work_area.x + work_area.width - frame_rect.width;
-      break;
-    case META_TOP:
-      *new_x = avoid.x;
-      if (top_space > frame_rect.height)
-        *new_y = avoid.y - frame_rect.height;
-      else
-        *new_y = work_area.y;
-      break;
-    case META_BOTTOM:
-      *new_x = avoid.x;
-      if (bottom_space > frame_rect.height)
-        *new_y = avoid.y + avoid.height;
-      else
-        *new_y = work_area.y + work_area.height - frame_rect.height;
-      break;
-    }
+  gr8_mtk_find_most_free_space (&work_area, &avoid, &frame_rect, new_x, new_y);
 }
 
 static gboolean
@@ -491,7 +170,7 @@ avoid_being_obscured_as_second_modal_dialog (MetaWindow    *window,
 #endif
       window_overlaps_focus_window (window, *x, *y))
     {
-      find_most_freespace (window, focus_window, *x, *y, x, y);
+      find_most_freespace (window, focus_window, x, y);
       meta_topic (META_DEBUG_PLACEMENT,
                   "Dialog window %s was denied focus but may be modal "
                   "to the focus window; had to move it to avoid the "
@@ -501,137 +180,56 @@ avoid_being_obscured_as_second_modal_dialog (MetaWindow    *window,
 }
 
 static gboolean
-rectangle_overlaps_some_window (MtkRectangle *rect,
-                                GList        *windows)
+window_blocks_placement (MetaWindow *window)
 {
-  GList *tmp;
-  MtkRectangle dest;
+  return window->type == META_WINDOW_NORMAL ||
+         window->type == META_WINDOW_UTILITY ||
+         window->type == META_WINDOW_TOOLBAR ||
+         window->type == META_WINDOW_MENU;
+}
 
-  tmp = windows;
-  while (tmp != NULL)
+static PlacementWindow *
+snapshot_windows (GList  *windows,
+                  gsize  *count)
+{
+  GList *iter;
+  PlacementWindow *placement_windows;
+  PlacementWindow *next;
+
+  *count = g_list_length (windows);
+  placement_windows = g_new (PlacementWindow, *count);
+
+  for (iter = windows, next = placement_windows; iter; iter = iter->next, next++)
     {
-      MetaWindow *other = tmp->data;
-      MtkRectangle other_rect;
+      MetaWindow *window = iter->data;
 
-      switch (other->type)
-        {
-        case META_WINDOW_DOCK:
-        case META_WINDOW_SPLASHSCREEN:
-        case META_WINDOW_DESKTOP:
-        case META_WINDOW_DIALOG:
-        case META_WINDOW_MODAL_DIALOG:
-        /* override redirect window types: */
-        case META_WINDOW_DROPDOWN_MENU:
-        case META_WINDOW_POPUP_MENU:
-        case META_WINDOW_TOOLTIP:
-        case META_WINDOW_NOTIFICATION:
-        case META_WINDOW_COMBO:
-        case META_WINDOW_DND:
-        case META_WINDOW_OVERRIDE_OTHER:
-          break;
-
-        case META_WINDOW_NORMAL:
-        case META_WINDOW_UTILITY:
-        case META_WINDOW_TOOLBAR:
-        case META_WINDOW_MENU:
-          meta_window_get_frame_rect (other, &other_rect);
-
-          if (mtk_rectangle_intersect (rect, &other_rect, &dest))
-            return TRUE;
-          break;
-        }
-
-      tmp = tmp->next;
+      meta_window_get_frame_rect (window, &next->frame);
+      next->blocks = window_blocks_placement (window);
     }
 
-  return FALSE;
-}
-
-static gint
-leftmost_cmp (gconstpointer a,
-              gconstpointer b)
-{
-  MetaWindow *aw = (gpointer) a;
-  MetaWindow *bw = (gpointer) b;
-  MtkRectangle a_frame;
-  MtkRectangle b_frame;
-  int ax, bx;
-
-  meta_window_get_frame_rect (aw, &a_frame);
-  meta_window_get_frame_rect (bw, &b_frame);
-  ax = a_frame.x;
-  bx = b_frame.x;
-
-  if (ax < bx)
-    return -1;
-  else if (ax > bx)
-    return 1;
-  else
-    return 0;
-}
-
-static gint
-rightmost_cmp (gconstpointer a,
-               gconstpointer b)
-{
-  return -leftmost_cmp (a, b);
-}
-
-static gint
-topmost_cmp (gconstpointer a,
-             gconstpointer b)
-{
-  MetaWindow *aw = (gpointer) a;
-  MetaWindow *bw = (gpointer) b;
-  MtkRectangle a_frame;
-  MtkRectangle b_frame;
-  int ay, by;
-
-  meta_window_get_frame_rect (aw, &a_frame);
-  meta_window_get_frame_rect (bw, &b_frame);
-  ay = a_frame.y;
-  by = b_frame.y;
-
-  if (ay < by)
-    return -1;
-  else if (ay > by)
-    return 1;
-  else
-    return 0;
+  return placement_windows;
 }
 
 static void
-center_tile_rect_in_area (MtkRectangle *rect,
-                          MtkRectangle *work_area)
+find_next_cascade (MtkRectangle  work_area,
+                   GList        *windows,
+                   int           width,
+                   int           height,
+                   int          *new_x,
+                   int          *new_y,
+                   gboolean      place_centered)
 {
-  int fluff;
+  gsize count;
+  g_autofree PlacementWindow *placement_windows = snapshot_windows (windows, &count);
+  gboolean ltr = clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_LTR;
 
-  /* The point here is to tile a window such that "extra"
-   * space is equal on either side (i.e. so a full screen
-   * of windows tiled this way would center the windows
-   * as a group)
-   */
-
-  fluff = (work_area->width % (rect->width + 1)) / 2;
-  if (clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_LTR)
-    rect->x = work_area->x + fluff;
-  else
-    rect->x = work_area->x + work_area->width - rect->width - fluff;
-  fluff = (work_area->height % (rect->height + 1)) / 3;
-  rect->y = work_area->y + fluff;
+  gr8_mtk_find_next_cascade (&work_area, width, height,
+                             placement_windows, count, place_centered, ltr,
+                             META_WINDOW_TITLEBAR_HEIGHT, new_x, new_y);
 }
 
-/* Find the leftmost, then topmost, empty area on the workspace
- * that can contain the new window.
- *
- * Cool feature to have: if we can't fit the current window size,
- * try shrinking the window (within geometry constraints). But
- * beware windows such as Emacs with no sane minimum size, we
- * don't want to create a 1x1 Emacs.
- */
 static gboolean
 find_first_fit (MetaWindow         *window,
-                /* visible windows on relevant workspaces */
                 GList              *windows,
                 MetaLogicalMonitor *logical_monitor,
                 int                 width,
@@ -639,32 +237,10 @@ find_first_fit (MetaWindow         *window,
                 int                *new_x,
                 int                *new_y)
 {
-  /* This algorithm is limited - it just brute-force tries
-   * to fit the window in a small number of locations that are aligned
-   * with existing windows. It tries to place the window on
-   * the bottom of each existing window, and then to the right
-   * of each existing window, aligned with the left/top of the
-   * existing window in each of those cases.
-   */
-  int retval;
-  GList *below_sorted;
-  GList *end_sorted;
-  GList *tmp;
-  MtkRectangle rect = MTK_RECTANGLE_INIT (0, 0, width, height);
   MtkRectangle work_area;
+  gsize count;
+  g_autofree PlacementWindow *placement_windows = snapshot_windows (windows, &count);
   gboolean ltr = clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_LTR;
-
-  retval = FALSE;
-
-  /* Below each window */
-  below_sorted = g_list_copy (windows);
-  below_sorted = g_list_sort (below_sorted, ltr ? leftmost_cmp : rightmost_cmp);
-  below_sorted = g_list_sort (below_sorted, topmost_cmp);
-
-  /* To the right of each window */
-  end_sorted = g_list_copy (windows);
-  end_sorted = g_list_sort (end_sorted, topmost_cmp);
-  end_sorted = g_list_sort (end_sorted, ltr ? leftmost_cmp : rightmost_cmp);
 
 #ifdef WITH_VERBOSE_MODE
   {
@@ -682,78 +258,9 @@ find_first_fit (MetaWindow         *window,
                                                  logical_monitor,
                                                  &work_area);
 
-  center_tile_rect_in_area (&rect, &work_area);
-
-  if (mtk_rectangle_contains_rect (&work_area, &rect) &&
-      !rectangle_overlaps_some_window (&rect, windows))
-    {
-      *new_x = rect.x;
-      *new_y = rect.y;
-
-      retval = TRUE;
-
-      goto out;
-    }
-
-  /* try below each window */
-  tmp = below_sorted;
-  while (tmp != NULL)
-    {
-      MetaWindow *w = tmp->data;
-      MtkRectangle frame_rect;
-
-      meta_window_get_frame_rect (w, &frame_rect);
-
-      rect.x = frame_rect.x;
-      rect.y = frame_rect.y + frame_rect.height;
-
-      if (mtk_rectangle_contains_rect (&work_area, &rect) &&
-          !rectangle_overlaps_some_window (&rect, below_sorted))
-        {
-          *new_x = rect.x;
-          *new_y = rect.y;
-
-          retval = TRUE;
-
-          goto out;
-        }
-
-      tmp = tmp->next;
-    }
-
-  /* try to the right (or left in RTL environment) of each window */
-  tmp = end_sorted;
-  while (tmp != NULL)
-    {
-      MetaWindow *w = tmp->data;
-      MtkRectangle frame_rect;
-
-      meta_window_get_frame_rect (w, &frame_rect);
-
-      if (ltr)
-        rect.x = frame_rect.x + frame_rect.width;
-      else
-        rect.x = frame_rect.x - rect.width;
-      rect.y = frame_rect.y;
-
-      if (mtk_rectangle_contains_rect (&work_area, &rect) &&
-          !rectangle_overlaps_some_window (&rect, end_sorted))
-        {
-          *new_x = rect.x;
-          *new_y = rect.y;
-
-          retval = TRUE;
-
-          goto out;
-        }
-
-      tmp = tmp->next;
-    }
-
-out:
-  g_list_free (below_sorted);
-  g_list_free (end_sorted);
-  return retval;
+  return gr8_mtk_find_first_fit (&work_area, width, height,
+                                placement_windows, count, ltr,
+                                new_x, new_y);
 }
 
 void
@@ -987,17 +494,8 @@ meta_window_place (MetaWindow        *window,
 
           meta_window_get_frame_rect (parent, &parent_frame_rect);
 
-          y = parent_frame_rect.y;
-
-          /* center of parent */
-          x = parent_frame_rect.x + parent_frame_rect.width / 2;
-          /* center of child over center of parent */
-          x -= new_width / 2;
-
-          /* "visually" center window over parent, leaving twice as
-           * much space below as on top.
-           */
-          y += (parent_frame_rect.height - new_height) / 3;
+          gr8_mtk_place_transient (&parent_frame_rect,
+                                   new_width, new_height, &x, &y);
 
           meta_topic (META_DEBUG_PLACEMENT,
                       "Centered window %s over transient parent",
@@ -1025,7 +523,7 @@ meta_window_place (MetaWindow        *window,
       meta_topic (META_DEBUG_PLACEMENT, "Centered window %s on monitor %d",
                   window->desc, logical_monitor->number);
 
-      find_next_cascade (window, work_area, windows, new_width, new_height,
+      find_next_cascade (work_area, windows, new_width, new_height,
                          &x, &y, place_centered);
     }
   else
@@ -1039,7 +537,7 @@ meta_window_place (MetaWindow        *window,
                            logical_monitor, new_width, new_height,
                            &x, &y))
         {
-          find_next_cascade (window, work_area, windows, new_width, new_height,
+          find_next_cascade (work_area, windows, new_width, new_height,
                              &x, &y, place_centered);
         }
     }
@@ -1082,7 +580,7 @@ meta_window_place (MetaWindow        *window,
        * as possible.
        */
       if (!found_fit)
-        find_most_freespace (window, focus_window, x, y, &x, &y);
+        find_most_freespace (window, focus_window, &x, &y);
     }
 
 maybe_automaximize:

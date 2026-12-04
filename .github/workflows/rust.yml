@@ -21,8 +21,10 @@ jobs:
           git merge-base --is-ancestor "$mutter" HEAD
           git merge-base --is-ancestor "$shell" HEAD
           git diff --exit-code "$shell^{tree}" HEAD:gnome-shell
-          git diff --exit-code --diff-filter=ACMRT "$mutter^{tree}" HEAD:mutter \
-            -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala'
+          # Only these inherited files contain transitional C changes.
+          git diff --name-only --diff-filter=ACMRT "$mutter^{tree}" HEAD:mutter \
+            -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala' \
+            | diff -u <(printf '%s\n' mtk/mtk/mtk-rectangle.c src/core/place.c) -
           test ! -e mutter/mtk/mtk/mtk-monitor-transform.c
           test -z "$(git ls-files -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala' ':!mutter' ':!gnome-shell')"
       - name: Prepare disposable runner
@@ -41,4 +43,4 @@ jobs:
             cargo +stable test --manifest-path "$manifest" --locked
             cargo +stable build --manifest-path "$manifest" --locked --all-targets
           done
-          rustfmt +stable --edition 2024 --check checks/transform-parity.rs
+          rustfmt +stable --edition 2024 --check checks/{rectangle,transform}-parity.rs
