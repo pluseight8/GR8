@@ -84,6 +84,7 @@ struct Mutter {
     display: unsafe extern "C" fn(Object) -> Object,
     title: unsafe extern "C" fn(Object) -> *const c_char,
     frame: unsafe extern "C" fn(Object, *mut Rect),
+    buffer: unsafe extern "C" fn(Object, *mut Rect),
     workspace: unsafe extern "C" fn(Object) -> Object,
     workspace_index: unsafe extern "C" fn(Object) -> c_int,
     config_rect: unsafe extern "C" fn(Object) -> Rect,
@@ -136,6 +137,10 @@ fn load_mutter(title_filter: &'static [u8]) -> Result<Mutter, &'static CStr> {
         ),
         frame: function!(
             c"meta_window_get_frame_rect",
+            unsafe extern "C" fn(Object, *mut Rect)
+        ),
+        buffer: function!(
+            c"meta_window_get_buffer_rect",
             unsafe extern "C" fn(Object, *mut Rect)
         ),
         workspace: function!(
@@ -426,6 +431,8 @@ enum GeometryMode {
     MonitorDestroy,
     External,
     ExternalResize,
+    ExternalScaleUp,
+    ExternalScaleDown,
 }
 
 impl GeometryMode {
@@ -440,6 +447,8 @@ impl GeometryMode {
                 "monitor-destroy" => Self::MonitorDestroy,
                 "external" => Self::External,
                 "external-protocol" => Self::ExternalResize,
+                "external-scale-up" => Self::ExternalScaleUp,
+                "external-scale-down" => Self::ExternalScaleDown,
                 _ => return None,
             },
         )
@@ -448,10 +457,25 @@ impl GeometryMode {
     fn signal(self) -> Option<&'static CStr> {
         Some(match self {
             Self::ResizeNested => c"size-changed",
-            Self::External | Self::ExternalResize => return None,
+            Self::External
+            | Self::ExternalResize
+            | Self::ExternalScaleUp
+            | Self::ExternalScaleDown => return None,
             Self::Monitor | Self::MonitorDestroy => c"main-monitor",
             _ => c"position-changed",
         })
+    }
+
+    fn scale_transition(self) -> Option<(c_int, c_int)> {
+        match self {
+            Self::ExternalScaleUp => Some((1, 2)),
+            Self::ExternalScaleDown => Some((2, 1)),
+            _ => None,
+        }
+    }
+
+    fn external_protocol(self) -> bool {
+        self == Self::ExternalResize || self.scale_transition().is_some()
     }
 }
 
@@ -553,7 +577,11 @@ unsafe fn observe_geometry(window: Object, signal: &CStr) {
                 }
                 log_geometry(api, window, "reconfigured");
             }
-            GeometryMode::Compare | GeometryMode::External | GeometryMode::ExternalResize => {}
+            GeometryMode::Compare
+            | GeometryMode::External
+            | GeometryMode::ExternalResize
+            | GeometryMode::ExternalScaleUp
+            | GeometryMode::ExternalScaleDown => {}
         }
         g_idle_add_full(200, finish_geometry, g_object_ref(window), g_object_unref);
     }
@@ -577,21 +605,25 @@ fn pump_geometry_callbacks(mut done: impl FnMut() -> bool) -> bool {
 }
 
 fn remove_geometry_monitor() -> Result<(), String> {
+    apply_nested_display_layout([
+        "set",
+        "--layout-mode",
+        "logical",
+        "--logical-monitor",
+        "--monitor",
+        "Meta-0",
+        "--primary",
+        "--x",
+        "0",
+        "--y",
+        "0",
+    ])
+}
+
+fn apply_nested_display_layout<const N: usize>(arguments: [&str; N]) -> Result<(), String> {
     // The process runs in the same disposable session with a private bus.
     let mut child = Command::new("gdctl")
-        .args([
-            "set",
-            "--layout-mode",
-            "logical",
-            "--logical-monitor",
-            "--monitor",
-            "Meta-0",
-            "--primary",
-            "--x",
-            "0",
-            "--y",
-            "0",
-        ])
+        .args(arguments)
         .spawn()
         .map_err(|error| format!("start gdctl: {error}"))?;
     let mut status = Ok(None);
@@ -601,7 +633,7 @@ fn remove_geometry_monitor() -> Result<(), String> {
     }) {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("gdctl did not finish inside the monitor callback".into());
+        return Err("gdctl did not finish inside the nested callback".into());
     }
     match status {
         Ok(Some(status)) if status.success() => Ok(()),
@@ -641,8 +673,11 @@ unsafe extern "C" fn begin_geometry(window: Object) -> c_int {
     unsafe {
         log_geometry(api, window, "start");
         match mode {
-            GeometryMode::External | GeometryMode::ExternalResize => {
-                start_external_constraint(api, window, mode == GeometryMode::ExternalResize);
+            GeometryMode::External
+            | GeometryMode::ExternalResize
+            | GeometryMode::ExternalScaleUp
+            | GeometryMode::ExternalScaleDown => {
+                start_external_constraint(api, window, mode.external_protocol());
             }
             GeometryMode::ResizeNested => (api.move_resize_frame)(window, 0, 240, 210, 500, 340),
             GeometryMode::Monitor | GeometryMode::MonitorDestroy => {
@@ -858,7 +893,10 @@ unsafe extern "C" fn reenter_constraint(
         let rect = &*info.proposed;
         (rect.x, rect.y, info.flags)
     };
-    let protocol = GeometryMode::from_env() == Some(GeometryMode::ExternalResize);
+    let Some(mode) = GeometryMode::from_env() else {
+        return 0;
+    };
+    let protocol = mode.external_protocol();
     let matches_request = if protocol {
         flags & EXTERNAL_CONSTRAINT_RESIZE != 0
     } else {
@@ -873,10 +911,55 @@ unsafe extern "C" fn reenter_constraint(
     }
     let api = MUTTER.get().unwrap();
     println!("geometry external receives {x},{y}");
+    if let Some((before, _)) = mode.scale_transition() {
+        // SAFETY: The external constraint callback borrows the window.
+        if let Err(error) = unsafe { check_backend_scale(api, window, before, "before callback") } {
+            complete_geometry(&error);
+            return 0;
+        }
+    }
     // SAFETY: Mutter keeps the window live throughout this callback.
     unsafe {
         (api.move_frame)(window, 0, 520, 330);
         log_geometry(api, window, "external after nested");
+    }
+    if let Some((_, after)) = mode.scale_transition() {
+        let scale = after.to_string();
+        let result = apply_nested_display_layout([
+            "set",
+            "--layout-mode",
+            "physical",
+            "--logical-monitor",
+            "--monitor",
+            "Meta-0",
+            "--primary",
+            "--scale",
+            &scale,
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--logical-monitor",
+            "--monitor",
+            "Meta-1",
+            "--scale",
+            "1",
+            "--x",
+            "1920",
+            "--y",
+            "0",
+        ]);
+        if let Err(error) = result {
+            complete_geometry(&error);
+            return 0;
+        }
+        // SAFETY: Mutter still keeps the same window live in this callback.
+        if let Err(error) =
+            unsafe { check_backend_scale(api, window, after, "after output change") }
+        {
+            complete_geometry(&error);
+            return 0;
+        }
     }
     EXTERNAL_STATE.store(2, Ordering::Relaxed);
     if protocol {
@@ -898,7 +981,105 @@ unsafe extern "C" fn finish_external_protocol(window: Object) -> c_int {
     let api = MUTTER.get().unwrap();
     // SAFETY: The idle source owns a strong reference to this window.
     unsafe { log_geometry(api, window, "external after client request") };
+    if let Some((_, scale)) = GeometryMode::from_env().and_then(GeometryMode::scale_transition) {
+        // SAFETY: The idle owns the window and the timeout keeps a separate ref.
+        unsafe {
+            if let Err(error) = verify_scaled_geometry(api, window, scale, "after client resize") {
+                complete_geometry(&error);
+                return 0;
+            }
+            if let Err(error) = std::fs::write("/run/test/gr8-scale-frame-ready", []) {
+                complete_geometry(&error.to_string());
+                return 0;
+            }
+            g_timeout_add_full(
+                200,
+                10,
+                finish_scale_ack,
+                g_object_ref(window),
+                g_object_unref,
+            );
+        }
+        return 0;
+    }
     complete_geometry("ok");
+    0
+}
+
+unsafe fn check_backend_scale(
+    api: &Mutter,
+    window: Object,
+    expected: c_int,
+    stage: &str,
+) -> Result<(), String> {
+    let address = private_symbol(api, "meta_window_wayland_get_geometry_scale")
+        .ok_or("integer scale test requires an unstripped staged libmutter")?;
+    // SAFETY: The address and declaration belong to the same pinned Mutter
+    // library. The caller pins a native Wayland window.
+    let live_scale = unsafe {
+        let scale = mem::transmute::<Object, unsafe extern "C" fn(Object) -> c_int>(address);
+        scale(window)
+    };
+    println!("geometry external {stage} backend-scale={live_scale}");
+    if live_scale != expected {
+        return Err(format!(
+            "{stage}: expected backend scale {expected}, got {live_scale}"
+        ));
+    }
+    Ok(())
+}
+
+unsafe fn verify_scaled_geometry(
+    api: &Mutter,
+    window: Object,
+    scale: c_int,
+    stage: &str,
+) -> Result<(), String> {
+    let mut frame = Rect::default();
+    let mut buffer = Rect::default();
+    // SAFETY: The caller owns a strong reference to a native Wayland window
+    // and both getters write to initialized rectangle storage.
+    unsafe {
+        check_backend_scale(api, window, scale, stage)?;
+        (api.frame)(window, &mut frame);
+        (api.buffer)(window, &mut buffer);
+    }
+    println!(
+        "geometry external {stage} frame={},{} {}x{} buffer={},{} {}x{}",
+        frame.x,
+        frame.y,
+        frame.width,
+        frame.height,
+        buffer.x,
+        buffer.y,
+        buffer.width,
+        buffer.height,
+    );
+    let expected = (520, 330, 510 * scale, 362 * scale);
+    for (name, rect) in [("frame", frame), ("buffer", buffer)] {
+        let actual = (rect.x, rect.y, rect.width, rect.height);
+        if actual != expected {
+            return Err(format!(
+                "{stage}: expected {name} {expected:?}, got {actual:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+unsafe extern "C" fn finish_scale_ack(window: Object) -> c_int {
+    if !Path::new("/run/test/gr8-scale-client-acked").exists() {
+        return 1;
+    }
+    let (_, scale) = GeometryMode::from_env()
+        .and_then(GeometryMode::scale_transition)
+        .unwrap();
+    let api = MUTTER.get().unwrap();
+    // SAFETY: The timeout source still owns a strong reference to the window.
+    match unsafe { verify_scaled_geometry(api, window, scale, "after configure acknowledgement") } {
+        Ok(()) => complete_geometry("ok"),
+        Err(error) => complete_geometry(&error),
+    }
     0
 }
 

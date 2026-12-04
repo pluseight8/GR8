@@ -4551,10 +4551,8 @@ gr8_read_geometry (const Gr8GeometryOperation *operation,
   geometry->temporary = meta_window_config_get_rect (window->config);
   geometry->gravity = meta_window_get_gravity (window);
   geometry->wayland_scale = 1;
-#ifdef HAVE_WAYLAND
   if (operation->flags & META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE)
     geometry->wayland_scale = meta_window_wayland_get_geometry_scale (window);
-#endif
   geometry->rel_x = window->placement.rule ? window->placement.pending.rel_x : 0;
   geometry->rel_y = window->placement.rule ? window->placement.pending.rel_y : 0;
 }

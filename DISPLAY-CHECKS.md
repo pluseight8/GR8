@@ -69,8 +69,12 @@ display_probe() {
         shell_prefix=(env LD_PRELOAD=/window-config-signals.so)
       fi
       : >/output/shell.log
+      monitors=(--virtual-monitor 1440x900 --virtual-monitor 1600x1000)
+      if [[ "${GR8_WINDOW_GEOMETRY_TEST:-}" == external-scale-* ]]; then
+        monitors=(--virtual-monitor 1920x1200 --virtual-monitor 1920x1200)
+      fi
       "${shell_prefix[@]}" gnome-shell --wayland --headless --no-x11 \
-        --virtual-monitor 1440x900 --virtual-monitor 1600x1000 >>/output/shell.log 2>&1 &
+        "${monitors[@]}" >>/output/shell.log 2>&1 &
       pid=$!
       trap "kill \"$pid\"; wait \"$pid\"" EXIT
       gdbus wait --session org.gnome.Shell --timeout 12
@@ -79,9 +83,11 @@ display_probe() {
       cmp /reference.so "/usr/$1"
       cmp /reference-mtk.so "/usr/$2"
       if [[ "$GR8_WINDOW_STATE_TEST" == 1 || "${GR8_WINDOW_CONFIG_TRACE:-}" == 1 ]]; then sleep 2; fi
-      gdctl set --layout-mode logical \
-        --logical-monitor --monitor Meta-0 --primary --x 0 --y 0 \
-        --logical-monitor --monitor Meta-1 --scale 1.25 --transform 90 --x 1440 --y 200
+      if [[ "${GR8_WINDOW_GEOMETRY_TEST:-}" != external-scale-* ]]; then
+        gdctl set --layout-mode logical \
+          --logical-monitor --monitor Meta-0 --primary --x 0 --y 0 \
+          --logical-monitor --monitor Meta-1 --scale 1.25 --transform 90 --x 1440 --y 200
+      fi
       gdctl show > /output/display-before.txt
       if [[ "${GR8_WINDOW_CONFIG_TRACE:-}" == 1 ]]; then
         /display-probe >>/output/shell.log
@@ -165,6 +171,9 @@ initial=$(sed -nE 's/^geometry start frame=([^ ]+).*/\1/p' "$original")
 grep -Fq "geometry external after client request frame=$initial 510x362 " "$original"
 grep -q '^geometry external after client request frame=520,330 510x362 ' \
   "$W/display-geometry-external-protocol-fork/layout.txt"
+
+display_probe fork "$W/placement-fork" geometry-external-scale-up
+display_probe fork "$W/placement-fork" geometry-external-scale-down
 ```
 
 Each geometry case starts a separate session. The monitor case disables the
@@ -178,6 +187,16 @@ The callback moves the window before the outer constraint finishes. In the
 client-driven case the client commits a new buffer without a pending resize
 request from the compositor. GR8 applies the 510 × 362 buffer and publishes
 the nested move. The reference applies the buffer at the older position.
+
+The integer scale cases configure two physical-layout virtual outputs and
+switch the primary output from 100% to 200% and back from 200% to 100%
+inside the external constraint. The client submits a real 510 × 362
+logical buffer, then acknowledges the follow-up configure using that
+same logical size. The observer checks scale, frame and buffer position
+and size before and after the acknowledgment. Running these cases on
+the initial pipeline revision reproduced the original-scale dimensions.
+Running them on Mutter 51.1 reproduced a compositor crash while using the
+invalidated workspace region during the resize.
 
 The expected geometry is a 360 × 240 window at scale 1, an 800 × 1280
 fullscreen surface at scale 1.25, then a 1440 × 900 fullscreen surface at

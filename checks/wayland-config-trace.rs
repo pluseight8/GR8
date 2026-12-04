@@ -334,6 +334,47 @@ fn display_layout(portrait_scale: Option<&str>) -> TestResult {
     Ok(())
 }
 
+fn initial_integer_scale(mode: &str) -> Option<&'static str> {
+    match mode {
+        "external-scale-up" => Some("1"),
+        "external-scale-down" => Some("2"),
+        _ => None,
+    }
+}
+
+fn integer_display_layout(scale: &str) -> TestResult {
+    let status = Command::new("gdctl")
+        .args([
+            "set",
+            "--layout-mode",
+            "physical",
+            "--logical-monitor",
+            "--monitor",
+            "Meta-0",
+            "--primary",
+            "--scale",
+            scale,
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--logical-monitor",
+            "--monitor",
+            "Meta-1",
+            "--scale",
+            "1",
+            "--x",
+            "1920",
+            "--y",
+            "0",
+        ])
+        .status()?;
+    if !status.success() {
+        return Err(format!("setting physical layout with primary scale {scale}: {status}").into());
+    }
+    Ok(())
+}
+
 fn request(client: &Client, description: &str) -> usize {
     println!("protocol request {description}");
     client.received
@@ -370,14 +411,21 @@ fn run_geometry_probe(
 ) -> TestResult {
     let expect_destroy = match mode {
         "destroy" | "monitor-destroy" => true,
-        "compare" | "nested" | "resize-nested" | "monitor" | "external" | "external-protocol" => {
-            false
-        }
+        "compare"
+        | "nested"
+        | "resize-nested"
+        | "monitor"
+        | "external"
+        | "external-protocol"
+        | "external-scale-up"
+        | "external-scale-down" => false,
         _ => return Err(format!("unknown geometry probe mode {mode}").into()),
     };
     fs::write("/run/test/gr8-geometry-ready", [])?;
     let deadline = Instant::now() + Duration::from_secs(8);
-    let mut resize_pending = mode == "external-protocol";
+    let changes_scale = initial_integer_scale(mode).is_some();
+    let mut resize_pending = mode == "external-protocol" || changes_scale;
+    let mut resize_sent = false;
     loop {
         queue.roundtrip(client)?;
         if client.close_requested {
@@ -396,11 +444,21 @@ fn run_geometry_probe(
             return Ok(());
         }
         if let Some(configure) = client.pending.last().cloned() {
-            window.present(client, queue, &configure)?;
+            if changes_scale && resize_sent {
+                if Path::new("/run/test/gr8-scale-frame-ready").exists() {
+                    // This is a floating window. Keep the latest logical
+                    // buffer size while acknowledging the monitor configure.
+                    window.commit_size(client, queue, 510, 362, Some(&configure))?;
+                    fs::write("/run/test/gr8-scale-client-acked", [])?;
+                }
+            } else {
+                window.present(client, queue, &configure)?;
+            }
         }
         if resize_pending && Path::new("/run/test/gr8-external-armed").exists() {
             window.commit_size(client, queue, 510, 362, None)?;
             resize_pending = false;
+            resize_sent = true;
         }
         if geometry_complete()? {
             if expect_destroy {
@@ -411,6 +469,9 @@ fn run_geometry_probe(
             return Ok(());
         }
         if Instant::now() >= deadline {
+            if changes_scale && Path::new("/run/test/gr8-scale-frame-ready").exists() {
+                return Err("monitor scale changed without a completed follow-up configure".into());
+            }
             return Err("missing geometry test result".into());
         }
         thread::sleep(Duration::from_millis(10));
@@ -419,7 +480,12 @@ fn run_geometry_probe(
 
 fn run() -> TestResult {
     check_sandbox()?;
-    display_layout(Some("1.25"))?;
+    let mode = env::var("GR8_WINDOW_GEOMETRY_TEST").ok();
+    if let Some(scale) = mode.as_deref().and_then(initial_integer_scale) {
+        integer_display_layout(scale)?;
+    } else {
+        display_layout(Some("1.25"))?;
+    }
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
     let handle = queue.handle();
@@ -473,8 +539,8 @@ fn run() -> TestResult {
     )?;
     window.present(&mut client, &mut queue, &activated)?;
 
-    if let Ok(mode) = env::var("GR8_WINDOW_GEOMETRY_TEST") {
-        return run_geometry_probe(&mode, window, &mut client, &mut queue);
+    if let Some(mode) = mode.as_deref() {
+        return run_geometry_probe(mode, window, &mut client, &mut queue);
     }
 
     if let Ok(mode) = env::var("GR8_WINDOW_AXIS_TEST") {

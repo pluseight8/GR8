@@ -350,6 +350,34 @@ has the same constraint and placement routines.
   The linked differential helper is private to the Mutter library.
   The native exported-symbol lists and normalized GIR match the reference.
 
+### Geometry operation identities
+
+| Counter | Advances when | Used to |
+| --- | --- | --- |
+| `config_serial` | `meta_window_process_config` starts processing a request | Identify the current window-state request and its deferred continuation |
+| `geometry_serial` | Move/resize starts, including direct calls, or the backend takes a fresh snapshot for a required response | Prevent an older operation from publishing geometry, unconstrained bounds or `result_rect` after a newer action |
+| `geometry_commit_serial` | A Wayland commit enters move/resize with the finish flag | Prevent an older commit from being rebased over a newer commit already handled by the geometry pipeline |
+| `layout_serial` | A window enters reconciliation after the monitor manager changes configuration | Invalidate geometry and monitor effects prepared under the preceding output layout |
+| `monitor_transition_serial` | The window's main logical monitor changes identity | Preserve monitor notifications through same-monitor nested moves and stop an obsolete monitor transition |
+
+These process-local counters have separate lifetimes from the Wayland
+configure serial. Rust rebases a still-required client response against
+current geometry if an external constraint supersedes the request.
+Wayland supplies the latest geometry scale at both ends of this rebase.
+The [integer-scale cases](DISPLAY-CHECKS.md) verify a real 510 × 362
+logical buffer at 100% and 200%, with both directions changing inside the
+constraint callback. The final frame and buffer retain the nested move at
+(520, 330) with size 1020 × 724 after the increase and 510 × 362 after the
+decrease, including after acknowledging the follow-up configure.
+
+The previous GR8 build used scale 1 in the rebase snapshot because the
+getter was behind an undefined build conditional. On Mutter 51.1 the
+equivalent callback invalidated a workspace region used by the outer
+constraint. Both directions crashed the reference. The 200% to 100%
+backtrace shows the check pass passing a null rectangle to
+`mtk_rectangle_could_fit_rect`. GR8's workspace region copies and
+freshness checks already protect that pass.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party
@@ -372,7 +400,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 2875 | 218096 | 1.30% |
+| Mutter core and backends | 2875 | 218094 | 1.30% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
