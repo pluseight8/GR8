@@ -164,7 +164,9 @@ fn build_adapter(reference_only: bool) -> CString {
     if reference_only {
         command.arg("-DREFERENCE_ONLY");
     } else {
-        command.args(["build/mutter/src/gr8-placement.o", "-lgobject-2.0", "-lglib-2.0"]);
+        command
+            .arg("build/mutter/src/gr8-placement.o")
+            .args(["-lgobject-2.0", "-lglib-2.0"]);
     }
     let result = command
         .args(["-lm", "-o"])
