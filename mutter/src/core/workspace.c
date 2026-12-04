@@ -1562,6 +1562,7 @@ typedef struct
 typedef struct
 {
   gboolean invalidated;
+  gboolean candidate_unavailable;
   gboolean is_async;
   gboolean still_avoided;
 } Gr8FocusObservation;
@@ -1661,6 +1662,11 @@ workspace_focus_request (gpointer       data,
   MetaWindow *window = focus->candidate;
   MetaWorkspaceManager *manager = focus->workspace->manager;
   MetaDisplay *display = focus->workspace->display;
+  guint64 generation = meta_display_get_focus_operation (display);
+  int closing = display->closing;
+  gboolean previous_focus_unmanaging = display->focus_window &&
+                                       display->focus_window->unmanaging;
+  gboolean still_avoided;
 
   switch (source)
     {
@@ -1678,11 +1684,21 @@ workspace_focus_request (gpointer       data,
 
   meta_window_focus (window, focus->timestamp);
 
-  /* The strong reference guarantees storage, but not a managed window or
-   * an active workspace after synchronous effects and signal handlers.
-   */
-  if (window->unmanaging ||
+  if (display->closing != closing ||
       meta_workspace_manager_get_active_workspace (manager) != focus->active_workspace)
+    return (Gr8FocusObservation) { .invalidated = TRUE };
+
+  still_avoided = focus->excluded && display->focus_window == focus->excluded;
+
+  /* The candidate may have been destroyed before any backend focus request.
+   * Retry selection so the excluded (possibly closing) window loses focus.
+   */
+  if (window->unmanaging && still_avoided &&
+      meta_display_get_focus_operation (display) == generation)
+    return (Gr8FocusObservation) { .candidate_unavailable = TRUE };
+
+  if (!meta_window_focus_request_is_current (window, generation,
+                                             previous_focus_unmanaging))
     return (Gr8FocusObservation) { .invalidated = TRUE };
 
   if (source == GR8_FOCUS_POINTER)
@@ -1690,8 +1706,7 @@ workspace_focus_request (gpointer       data,
 
   return (Gr8FocusObservation) {
     .is_async = meta_window_is_focus_async (window),
-    .still_avoided = focus->excluded &&
-                     meta_display_get_focus_window (display) == focus->excluded,
+    .still_avoided = still_avoided,
   };
 }
 
@@ -1744,6 +1759,7 @@ meta_workspace_focus_default_window (MetaWorkspace *workspace,
     .focus = workspace_focus_request,
     .effect = workspace_focus_effect,
   };
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (workspace->display));
   Gr8WorkspaceFocus focus = {
     .workspace = g_object_ref (workspace),
     .active_workspace = meta_workspace_manager_get_active_workspace (workspace->manager),

@@ -104,6 +104,8 @@ fn prepare() -> CString {
     assert!(flags.status.success());
     let flags = std::str::from_utf8(&flags.stdout).expect("GLib flags are UTF-8");
     let mtk = fs::canonicalize("build/original/mtk/mtk").expect("build pinned Mutter first");
+    let object = std::env::var_os("GR8_PLACEMENT_OBJECT")
+        .unwrap_or_else(|| "build/mutter/src/gr8-placement.o".into());
     let library = dir.join("fixture.so");
     let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
     assert!(
@@ -111,7 +113,7 @@ fn prepare() -> CString {
             .args(["-std=c17", "-O2", "-shared", "-fPIC", "-Wl,-z,defs"])
             .arg(dir.join("original.c"))
             .arg(dir.join("fork.c"))
-            .arg("build/mutter/src/gr8-placement.o")
+            .arg(object)
             .arg(format!("-L{}", mtk.display()))
             .arg(format!("-Wl,-rpath,{}", mtk.display()))
             .args(["-lmutter-mtk-51", "-lm"])
@@ -247,12 +249,36 @@ fn main() {
     );
     assert!(!port.events.contains(&81), "GR8 skips raise after removal");
     assert_eq!(upstream.focused, port.focused);
+
+    input.windows[0].flags = 3 | 256;
+    let upstream = run(reference, &input);
+    let port = run(fork, &input);
+    assert!(
+        upstream.events.contains(&81),
+        "upstream raises superseded ancestor"
+    );
+    assert!(!port.events.contains(&81), "GR8 skips superseded raise");
+    assert_eq!(upstream.focused, port.focused);
+
+    input.focused = input.excluded;
+    input.windows[0].flags = 3 | 128;
+    compare(&input);
+    assert_eq!(run(fork, &input).focused, 3, "retry with the current MRU");
+    for window in &mut input.windows[1..5] {
+        window.flags = 0;
+    }
+    compare(&input);
+    assert_eq!(
+        run(fork, &input).focused,
+        0,
+        "clear if no candidate remains"
+    );
     // SAFETY: No probe calls follow closing this live handle.
     assert_eq!(unsafe { dlclose(handle) }, 0);
     println!(
-        "{GENERATED_CASES} generated and 72 directed workspace focus traces matched Mutter 51.1 (seed {SEED:#x})"
+        "{GENERATED_CASES} generated and 74 directed workspace focus traces matched Mutter 51.1 (seed {SEED:#x})"
     );
-    println!("Intentional difference: a removed focus candidate is not raised");
+    println!("Intentional differences: a removed or superseded focus candidate is not raised");
 }
 
 const HEADER: &str = r#"
@@ -279,6 +305,8 @@ typedef struct {
   MetaWindow *focus_window, *autoraise_window;
   MetaStack *stack;
   gboolean mouse_mode;
+  int closing;
+  guint64 generation;
 } MetaDisplay;
 struct _MetaWindow {
   MetaDisplay *display;
@@ -311,6 +339,10 @@ enum { META_CURRENT_TIME = 0 };
 #define g_clear_object(dest) (*(dest) = NULL)
 #undef g_object_ref
 #define g_object_ref(ptr) (ptr)
+#undef G_OBJECT
+#define G_OBJECT(object) ((GObject *) (object))
+static void discard_gobject_ref (GObject **object) { *object = NULL; }
+#define glib_autoptr_cleanup_GObject discard_gobject_ref
 
 static void focus_ancestor_or_mru_window (MetaWorkspace *, MetaWindow *, guint32);
 static MetaWindow *get_pointer_window (MetaWorkspace *, MetaWindow *);
@@ -337,6 +369,11 @@ static guint meta_prefs_get_focus_mode (void) { return preferences & 3; }
 static gboolean meta_prefs_get_raise_on_click (void) { return (preferences & 8) != 0; }
 static gboolean meta_prefs_get_auto_raise (void) { return (preferences & 16) != 0; }
 static MetaWindow *meta_display_get_focus_window (MetaDisplay *d) { return d->focus_window; }
+static guint64 meta_display_get_focus_operation (MetaDisplay *d) { return d->generation; }
+static gboolean meta_window_focus_request_is_current (MetaWindow *window, guint64 previous,
+                                                       gboolean previous_focus_unmanaging) {
+  return !window->unmanaging && window->display->generation == previous;
+}
 static MetaWorkspace *meta_workspace_manager_get_active_workspace (MetaWorkspaceManager *m) {
   return m->active;
 }
@@ -376,6 +413,10 @@ static void meta_window_focus (MetaWindow *window, guint32 timestamp) {
   }
   if (window->flags & 128)
     window->unmanaging = TRUE;
+  if (window->flags & 256) {
+    display.generation += 2;
+    display.focus_window = &windows[2];
+  }
 }
 static void meta_window_raise (MetaWindow *window) { record (80 + window->id); }
 static void meta_display_queue_autoraise_callback (MetaDisplay *d, MetaWindow *window) {

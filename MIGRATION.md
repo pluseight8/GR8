@@ -31,7 +31,7 @@ ownership or new non-Rust implementation code.
 | Window constraints | Rust prepares geometry, chooses constraint monitors, handles initial placement and anchored popup lifecycles, and computes constraint applicability and onscreen requirements | Port the remaining providers for live workspace regions, size hints and protocol effects as their object owners move |
 | Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
-| Focus | Rust selects the default target, applies pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Complete click and grab adapters, then retain cross-backend regression coverage |
+| Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
 | Workspaces | Inherited | Cover dynamic workspaces, modal carryover, per-monitor policy and races during switches |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
@@ -142,13 +142,10 @@ fallback for globally active input clients.
   The compositor also evaluated both versions on live window transitions.
   [Wayland display checks](DISPLAY-CHECKS.md) verify a scale-1 landscape
   display and an offset, rotated scale-1.25 output, then disable one output.
-- Rust focus selection walks the original MRU list and falls back to the
-  first eligible desktop window after testing primary candidates. C still
-  owns the list and eligibility checks. The comparison build evaluated both
-  paths for four primary selections and two fallback or empty decisions.
-  Eight observable focus checkpoints compare window selection, close,
-  minimize and workspace switching. The under-pointer selector and final
-  focus change remain in C.
+- The initial MRU comparison tested four primary selections and two
+  fallback or empty decisions. Eight observable checkpoints compared window
+  selection, close, minimize and workspace switching. The wider focus
+  comparison above also covers pointer selection and the final handoff.
 
 The public Mutter and Mtk ABI is preserved. These runs use virtual displays
 and Mesa software rendering. They leave physical hotplug, output color and
@@ -187,8 +184,9 @@ comparison build also checked minimizing and restoring a visible window
 and honoring an initial XWayland IconicState request from ICCCM hints.
 The later XWayland run adds those two snapshots to the original 30.
 
-C still owns protocol state, configure scheduling, geometry application,
-animation effects and final focus notifications.
+C still owns protocol state, configure scheduling, geometry application
+and animation effects. Focus effects use the shared Rust controller and
+the native GObject signal adapters.
 
 ## Evidence for window configuration dispatch
 
@@ -508,7 +506,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 4056 | 218215 | 1.82% |
+| Mutter core and backends | 4139 | 218326 | 1.86% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

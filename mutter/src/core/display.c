@@ -3671,12 +3671,16 @@ meta_focus_data_free (MetaFocusData *focus_data)
   g_free (focus_data);
 }
 
-static void
+static gboolean
 focus_mouse_mode (MetaDisplay *display,
                   MetaWindow  *window,
                   uint32_t     timestamp_ms)
 {
   g_autoptr (MetaWindow) held_window = window ? g_object_ref (window) : NULL;
+  guint64 generation = meta_display_get_focus_operation (display);
+  int closing = display->closing;
+  gboolean previous_focus_unmanaging = display->focus_window &&
+                                       display->focus_window->unmanaging;
 
   switch (gr8_focus_pointer_target (meta_prefs_get_focus_mode (),
                                     held_window != NULL,
@@ -3692,8 +3696,10 @@ focus_mouse_mode (MetaDisplay *display,
 
       meta_window_focus (held_window, timestamp_ms);
 
-      if (held_window->unmanaging)
-        break;
+      if (display->closing != closing ||
+          !meta_window_focus_request_is_current (held_window, generation,
+                                                 previous_focus_unmanaging))
+        return FALSE;
 
       if (meta_prefs_get_auto_raise ())
         meta_display_queue_autoraise_callback (display, held_window);
@@ -3710,6 +3716,8 @@ focus_mouse_mode (MetaDisplay *display,
     default:
       g_assert_not_reached ();
     }
+
+  return TRUE;
 }
 
 static Gr8PointerPosition
@@ -3739,6 +3747,7 @@ focus_on_pointer_rest_callback (gpointer data)
   MetaFocusData *focus_data = data;
   MetaWindow *window = focus_data->window;
   MetaDisplay *display = focus_data->display;
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
   guint timeout_id = display->focus_timeout_id;
   Gr8PointerPosition previous = { focus_data->pointer_x, focus_data->pointer_y };
   Gr8PointerRestDecision decision;
@@ -3824,6 +3833,7 @@ typedef struct
   uint32_t timestamp;
   int root_x;
   int root_y;
+  gboolean current;
 } Gr8PointerEnterContext;
 
 static gboolean
@@ -3832,7 +3842,8 @@ pointer_window_is_dock (gpointer data)
   Gr8PointerEnterContext *context = data;
   MetaWindow *window = context->window;
 
-  return window && !window->unmanaging && window->type == META_WINDOW_DOCK;
+  return context->current && window &&
+         !window->unmanaging && window->type == META_WINDOW_DOCK;
 }
 
 static void
@@ -3848,7 +3859,8 @@ apply_pointer_enter_action (gpointer         data,
                                    context->root_x, context->root_y);
       break;
     case GR8_POINTER_FOCUS:
-      focus_mouse_mode (context->display, context->window, context->timestamp);
+      context->current = focus_mouse_mode (context->display,
+                                           context->window, context->timestamp);
       break;
     case GR8_POINTER_RAISE:
       meta_window_raise (context->window);
@@ -3870,12 +3882,14 @@ meta_display_handle_window_enter (MetaDisplay *display,
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
   g_autoptr (MetaWindow) held_window = window ? g_object_ref (window) : NULL;
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
   Gr8PointerEnterContext context = {
     .display = display,
     .window = held_window,
     .timestamp = timestamp_ms,
     .root_x = root_x,
     .root_y = root_y,
+    .current = TRUE,
   };
   Gr8PointerEnter event;
 

@@ -865,6 +865,9 @@ gboolean meta_window_shortcuts_inhibited (MetaWindow         *window,
                                           ClutterInputDevice *source);
 gboolean meta_window_is_stackable (MetaWindow *window);
 gboolean meta_window_is_focus_async (MetaWindow *window);
+gboolean meta_window_focus_request_is_current (MetaWindow *window,
+                                               guint64     previous_operation,
+                                               gboolean    previous_focus_unmanaging);
 
 GFile *meta_window_get_unit_cgroup (MetaWindow *window);
 gboolean meta_window_unit_cgroup_equal (MetaWindow *window1,

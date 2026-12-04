@@ -8041,6 +8041,79 @@ meta_window_has_pointer (MetaWindow *window)
 }
 
 gboolean
+meta_window_focus_request_is_current (MetaWindow *window,
+                                      guint64     previous_operation,
+                                      gboolean    previous_focus_unmanaging)
+{
+  MetaDisplay *display = window->display;
+  guint64 current = meta_display_get_focus_operation (display);
+  gboolean committed_expected_target = FALSE;
+
+  if (window->unmanaging)
+    return FALSE;
+
+  if (current == previous_operation + 1)
+    {
+      MetaWindow *target = display->focus_window;
+
+      if (target)
+        committed_expected_target =
+          target == window || target == get_modal_transient (window);
+      else if (previous_focus_unmanaging)
+        {
+          MetaWindow *modal = get_modal_transient (window);
+          MetaWindow *candidate = modal && !modal->unmanaging &&
+                                  meta_window_transient_can_focus (modal) ? modal : window;
+
+          /* X11 can clear a closing target before WM_TAKE_FOCUS. */
+          committed_expected_target = meta_window_is_focus_async (candidate);
+        }
+    }
+
+  return gr8_focus_request_owns_effects (previous_operation, current,
+                                        committed_expected_target);
+}
+
+typedef enum
+{
+  GR8_CLICK_FOCUS_PROPAGATE,
+  GR8_CLICK_FOCUS_REQUEST,
+  GR8_CLICK_FOCUS_KEEP,
+} Gr8ClickFocus;
+
+typedef enum
+{
+  GR8_CLICK_NONE,
+  GR8_CLICK_RAISE,
+  GR8_CLICK_KEEP_ORDER,
+  GR8_CLICK_RESIZE,
+  GR8_CLICK_MENU,
+  GR8_CLICK_MENU_AND_RAISE,
+  GR8_CLICK_MOVE,
+} Gr8ClickAction;
+
+typedef struct
+{
+  guint button;
+  int resize_button;
+  int menu_button;
+  guint event_modifiers;
+  guint grab_modifiers;
+  gboolean grab_allowed;
+  gboolean raise_on_click;
+} Gr8ClickBinding;
+
+G_STATIC_ASSERT (CLUTTER_BUTTON_PRIMARY == 1);
+
+__attribute__ ((visibility ("hidden")))
+Gr8ClickFocus gr8_click_focus (gboolean supported_press,
+                              gboolean override_redirect,
+                              gboolean dock);
+
+__attribute__ ((visibility ("hidden")))
+Gr8ClickAction gr8_click_action (Gr8ClickBinding binding);
+
+gboolean
 meta_window_handle_ungrabbed_event (MetaWindow         *window,
                                     const ClutterEvent *event)
 {
@@ -8050,12 +8123,14 @@ meta_window_handle_ungrabbed_event (MetaWindow         *window,
   ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
   ClutterBackend *clutter_backend = meta_backend_get_clutter_backend (backend);
   ClutterSprite *sprite;
-  gboolean unmodified;
-  gboolean is_window_grab;
-  gboolean is_window_button_grab_allowed;
-  ClutterModifierType grab_mods, event_mods;
   ClutterInputDevice *source;
   ClutterEventType event_type;
+  Gr8ClickFocus focus_action;
+  Gr8ClickBinding binding;
+  guint64 generation;
+  Gr8ClickAction click_action;
+  g_autoptr (MetaWindow) held_window = NULL;
+  g_autoptr (GObject) held_display = NULL;
   uint32_t time_ms;
   gfloat x, y;
   guint button;
@@ -8066,32 +8141,46 @@ meta_window_handle_ungrabbed_event (MetaWindow         *window,
   event_type = clutter_event_type (event);
   time_ms = clutter_event_get_time (event);
 
-  if (event_type != CLUTTER_BUTTON_PRESS &&
-      event_type != CLUTTER_TOUCH_BEGIN)
+  focus_action = gr8_click_focus (event_type == CLUTTER_BUTTON_PRESS ||
+                                  event_type == CLUTTER_TOUCH_BEGIN,
+                                  window->override_redirect,
+                                  window->type == META_WINDOW_DOCK);
+  if (focus_action == GR8_CLICK_FOCUS_PROPAGATE)
     return CLUTTER_EVENT_PROPAGATE;
 
+  held_window = g_object_ref (window);
+  held_display = g_object_ref (G_OBJECT (display));
   if (event_type == CLUTTER_TOUCH_BEGIN)
     button = CLUTTER_BUTTON_PRIMARY;
   else
     button = clutter_event_get_button (event);
 
-  /* Some windows might not ask for input, in which case we might be here
-   * because we selected for ButtonPress on the root window. In that case,
-   * we have to take special care not to act for an override-redirect window.
-   */
-  if (window->override_redirect)
-    return CLUTTER_EVENT_PROPAGATE;
-
-  /* Don't focus panels--they must explicitly request focus.
-   * See bug 160470
-   */
-  if (window->type != META_WINDOW_DOCK)
+  generation = meta_display_get_focus_operation (display);
+  if (focus_action == GR8_CLICK_FOCUS_REQUEST)
     {
+      gboolean previous_focus_unmanaging = display->focus_window &&
+                                           display->focus_window->unmanaging;
+      guint64 after_focus;
+
       meta_topic (META_DEBUG_FOCUS,
                   "Focusing %s due to button %u press (display.c)",
                   window->desc, button);
       meta_window_focus (window, time_ms);
+      if (window->unmanaging || display->closing)
+        return CLUTTER_EVENT_PROPAGATE;
+
+      after_focus = meta_display_get_focus_operation (display);
       meta_window_check_alive (window, time_ms);
+
+      /* Wayland may immediately commit focus to the target or its modal.
+       * Asynchronous X11 focus can leave the generation unchanged.
+       */
+      if (after_focus != meta_display_get_focus_operation (display) ||
+          !meta_window_focus_request_is_current (window, generation,
+                                                 previous_focus_unmanaging))
+        return CLUTTER_EVENT_PROPAGATE;
+
+      generation = after_focus;
     }
 
   /* We have three passive button grabs:
@@ -8114,29 +8203,35 @@ meta_window_handle_ungrabbed_event (MetaWindow         *window,
    * care about. Just let the event through.
    */
 
-  grab_mods = meta_display_get_compositor_modifiers (display);
-  event_mods = clutter_event_get_state (event);
-  unmodified = (event_mods & grab_mods) == 0;
   source = clutter_event_get_source_device (event);
-  is_window_button_grab_allowed = !display->focus_window ||
-                                  !meta_window_shortcuts_inhibited (display->focus_window, source);
-  is_window_grab = (is_window_button_grab_allowed &&
-                    ((event_mods & grab_mods) == grab_mods));
+  binding = (Gr8ClickBinding) {
+    .button = button,
+    .resize_button = meta_prefs_get_mouse_button_resize (),
+    .menu_button = meta_prefs_get_mouse_button_menu (),
+    .event_modifiers = clutter_event_get_state (event),
+    .grab_modifiers = meta_display_get_compositor_modifiers (display),
+    .grab_allowed = !display->focus_window ||
+                    !meta_window_shortcuts_inhibited (display->focus_window, source),
+    .raise_on_click = meta_prefs_get_raise_on_click (),
+  };
+  click_action = gr8_click_action (binding);
 
   clutter_event_get_coords (event, &x, &y);
 
   sprite = clutter_backend_get_sprite (clutter_backend, stage, event);
 
-  if (unmodified)
+  switch (click_action)
     {
-      if (meta_prefs_get_raise_on_click ())
-        meta_window_raise (window);
-      else
-        meta_topic (META_DEBUG_FOCUS,
-                    "Not raising window on click due to don't-raise-on-click option");
-    }
-  else if (is_window_grab && (int) button == meta_prefs_get_mouse_button_resize ())
-    {
+    case GR8_CLICK_NONE:
+      break;
+    case GR8_CLICK_RAISE:
+      meta_window_raise (window);
+      break;
+    case GR8_CLICK_KEEP_ORDER:
+      meta_topic (META_DEBUG_FOCUS,
+                  "Not raising window on click due to don't-raise-on-click option");
+      break;
+    case GR8_CLICK_RESIZE:
       if (window->has_resize_func)
         {
           gboolean north, south;
@@ -8171,20 +8266,20 @@ meta_window_handle_ungrabbed_event (MetaWindow         *window,
                 return CLUTTER_EVENT_STOP;
             }
         }
-    }
-  else if (is_window_grab && (int) button == meta_prefs_get_mouse_button_menu ())
-    {
-      if (meta_prefs_get_raise_on_click ())
-        meta_window_raise (window);
-
+      break;
+    case GR8_CLICK_MENU_AND_RAISE:
+      meta_window_raise (window);
+      if (window->unmanaging || display->closing ||
+          generation != meta_display_get_focus_operation (display))
+        return CLUTTER_EVENT_STOP;
+      G_GNUC_FALLTHROUGH;
+    case GR8_CLICK_MENU:
       meta_window_show_menu (window,
                              META_WINDOW_MENU_WM,
                              (int) x, (int) y);
 
       return CLUTTER_EVENT_STOP;
-    }
-  else if (is_window_grab && (int) button == 1)
-    {
+    case GR8_CLICK_MOVE:
       if (window->has_move_func)
         {
           if (meta_window_begin_grab_op (window,
@@ -8195,6 +8290,7 @@ meta_window_handle_ungrabbed_event (MetaWindow         *window,
                                          NULL))
             return CLUTTER_EVENT_STOP;
         }
+      break;
     }
 
   return CLUTTER_EVENT_PROPAGATE;

@@ -302,6 +302,15 @@ and MRU fallback, deferred input focus and changes during the selection
 callbacks. The intentional lifetime guard skips raising a window that
 was unmanaged during its focus callback.
 
+The click focus probe compares 4,096 generated pointer and touch
+events and a directed asynchronous handoff against the original C.
+It covers modifier and grab precedence, including inhibited shortcuts
+and menus. Two intentional differences suppress stale drag or menu
+effects after a callback replaces the request or unmanages its window.
+The workspace probe also checks fresh MRU or clearing focus when the
+candidate disappears before the request can move focus off the excluded
+window. Twelve native focus scenarios passed on each compositor.
+
 Rust pointer-policy tests cover motion sampling, pointer-rest timing,
 containment query order and mouse versus sloppy desktop behavior. The
 pointer adapter preserves a replacement timeout queued by a focus

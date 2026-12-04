@@ -161,6 +161,7 @@ impl FocusPreferences {
 #[repr(C)]
 struct FocusObservation {
     invalidated: c_int,
+    candidate_unavailable: c_int,
     is_async: c_int,
     still_avoided: c_int,
 }
@@ -196,18 +197,25 @@ unsafe extern "C" fn gr8_focus_workspace_default(
                 if CandidatePriority::from((ops.select)(context, FocusSource::Pointer))
                     == CandidatePriority::Primary
                 {
-                    if timestamp == 0 {
+                    let unavailable = if timestamp == 0 {
                         // EnterNotify will carry a real X server timestamp.
                         (ops.effect)(context, FocusEffect::DeferPointer);
-                    } else if (ops.focus)(context, FocusSource::Pointer).invalidated != 0 {
+                        false
+                    } else {
+                        let observation = (ops.focus)(context, FocusSource::Pointer);
+                        if observation.invalidated != 0 {
+                            return;
+                        }
+                        observation.candidate_unavailable != 0
+                    };
+
+                    if !unavailable {
+                        let preferences = (ops.preferences)(context);
+                        if preferences.auto_raise != 0 && preferences.is_autoraise_target == 0 {
+                            (ops.effect)(context, FocusEffect::QueueAutoraise);
+                        }
                         return;
                     }
-
-                    let preferences = (ops.preferences)(context);
-                    if preferences.auto_raise != 0 && preferences.is_autoraise_target == 0 {
-                        (ops.effect)(context, FocusEffect::QueueAutoraise);
-                    }
-                    return;
                 }
 
                 if (ops.preferences)(context).focus_mode() == FocusMode::Mouse {
@@ -228,7 +236,9 @@ unsafe extern "C" fn gr8_focus_workspace_default(
                 return;
             }
             // Globally active X11 clients accept focus asynchronously.
-            if observation.is_async != 0 || observation.still_avoided == 0 {
+            if observation.candidate_unavailable == 0
+                && (observation.is_async != 0 || observation.still_avoided == 0)
+            {
                 let preferences = (ops.preferences)(context);
                 if preferences.focus_mode() == FocusMode::Click && preferences.raise_on_click != 0 {
                     (ops.effect)(context, FocusEffect::Raise);
@@ -389,6 +399,84 @@ unsafe extern "C" fn gr8_pointer_autoraise(
         AutoraiseAction::Raise
     } else {
         AutoraiseAction::PointerOutside
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+enum ClickFocus {
+    Propagate,
+    Request,
+    Keep,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_click_focus(
+    supported_press: c_int,
+    override_redirect: c_int,
+    dock: c_int,
+) -> ClickFocus {
+    if supported_press == 0 || override_redirect != 0 {
+        ClickFocus::Propagate
+    } else if dock != 0 {
+        ClickFocus::Keep
+    } else {
+        ClickFocus::Request
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+enum ClickAction {
+    None,
+    Raise,
+    KeepOrder,
+    Resize,
+    Menu,
+    MenuAndRaise,
+    Move,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ClickBinding {
+    button: c_uint,
+    resize_button: c_int,
+    menu_button: c_int,
+    event_modifiers: c_uint,
+    grab_modifiers: c_uint,
+    grab_allowed: c_int,
+    raise_on_click: c_int,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_click_action(binding: ClickBinding) -> ClickAction {
+    let active_modifiers = binding.event_modifiers & binding.grab_modifiers;
+    let raise = binding.raise_on_click != 0;
+    if active_modifiers == 0 {
+        return if raise {
+            ClickAction::Raise
+        } else {
+            ClickAction::KeepOrder
+        };
+    }
+    if binding.grab_allowed == 0 || active_modifiers != binding.grab_modifiers {
+        return ClickAction::None;
+    }
+    // The preference API returns int and Mutter compares it to (int) button.
+    let button = binding.button as c_int;
+    if button == binding.resize_button {
+        ClickAction::Resize
+    } else if button == binding.menu_button {
+        if raise {
+            ClickAction::MenuAndRaise
+        } else {
+            ClickAction::Menu
+        }
+    } else if button == 1 {
+        ClickAction::Move
+    } else {
+        ClickAction::None
     }
 }
 
@@ -590,5 +678,88 @@ mod tests {
         assert_eq!(pointer.queries, 2);
         pointer.inside = false;
         assert_eq!(raise(0, &mut pointer), AutoraiseAction::PointerOutside);
+    }
+
+    #[test]
+    fn click_focus_ignores_unsupported_events_and_dock_requests() {
+        assert_eq!(gr8_click_focus(0, 0, 0), ClickFocus::Propagate);
+        assert_eq!(gr8_click_focus(1, 1, 1), ClickFocus::Propagate);
+        assert_eq!(gr8_click_focus(1, 0, 1), ClickFocus::Keep);
+        assert_eq!(gr8_click_focus(1, 0, 0), ClickFocus::Request);
+    }
+
+    #[test]
+    fn click_bindings_keep_passive_grab_precedence_and_no_modifier_path() {
+        use ClickAction::*;
+        let binding = ClickBinding {
+            button: 1,
+            resize_button: 2,
+            menu_button: 3,
+            event_modifiers: 0b1100,
+            grab_modifiers: 0b1100,
+            grab_allowed: 1,
+            raise_on_click: 1,
+        };
+        assert_eq!(gr8_click_action(binding), Move);
+        assert_eq!(
+            gr8_click_action(ClickBinding {
+                button: 2,
+                ..binding
+            }),
+            Resize
+        );
+        assert_eq!(
+            gr8_click_action(ClickBinding {
+                button: 3,
+                ..binding
+            }),
+            MenuAndRaise
+        );
+        assert_eq!(
+            gr8_click_action(ClickBinding {
+                button: 3,
+                raise_on_click: 0,
+                ..binding
+            }),
+            Menu
+        );
+        assert_eq!(
+            gr8_click_action(ClickBinding {
+                resize_button: 1,
+                menu_button: 1,
+                ..binding
+            }),
+            Resize
+        );
+        assert_eq!(
+            gr8_click_action(ClickBinding {
+                grab_allowed: 0,
+                ..binding
+            }),
+            None
+        );
+        assert_eq!(
+            gr8_click_action(ClickBinding {
+                event_modifiers: 0b0100,
+                ..binding
+            }),
+            None
+        );
+        assert_eq!(
+            gr8_click_action(ClickBinding {
+                event_modifiers: 0b0011,
+                grab_allowed: 0,
+                ..binding
+            }),
+            Raise
+        );
+        assert_eq!(
+            gr8_click_action(ClickBinding {
+                grab_modifiers: 0,
+                raise_on_click: 0,
+                ..binding
+            }),
+            KeepOrder
+        );
     }
 }
