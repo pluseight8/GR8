@@ -27,7 +27,7 @@ ownership or new non-Rust implementation code.
 | --- | --- | --- |
 | Monitor transforms | Six exported functions ported, C definitions removed | Physical rotation, scale and touch coordinate checks |
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
-| Window placement | First-fit, transient, cascade and free-space calculations ported behind a private ABI | Exercise focus rejection, monitor selection and Xwayland placement in a VM |
+| Window placement | Rust sequences monitor choice, geometry hints, transient centering, first fit, cascade, denied-focus fallback and automaximize | Exercise pointer-driven placement with physical output changes |
 | Window constraints | Rust runs the solver, window mode and visibility constraints, modal positioning, gravity, region operations and anchored popup geometry | Port the remaining placement lifecycle, frame integrations and window-specific constraints |
 | Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
@@ -369,6 +369,14 @@ has the same constraint and placement routines.
   comparison matched 24,576 additional gravity cases, including omitted
   borders and default gravity. All ten live `_NET_MOVERESIZE_WINDOW`
   gravity requests matched the reference on a decorated XWayland window.
+- Rust sequences ordinary initial placement from eligibility and monitor
+  selection through transient centering, the denied-focus path and the
+  automaximize threshold. The adapter supplies the live monitor, window,
+  preferences and existing effects. The [placement probe](CHECKS.md#initial-window-placement)
+  matched 16,390 exact-source cases with and without XWayland, including
+  the strict 80% work-area threshold. Five stacking cases matched across
+  the reference and GR8, including multi-monitor placement, mapping
+  maximized, restoration and mapping without an active output.
 
 ### Geometry operation identities
 
@@ -432,7 +440,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 649 | 2889 | 18.34% |
-| Mutter core and backends | 3080 | 217953 | 1.39% |
+| Mutter core and backends | 3206 | 217794 | 1.45% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

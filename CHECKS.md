@@ -126,6 +126,18 @@ messages alongside failed assertions.
 The workflow accepts manual dispatch when a GitHub push event does not
 produce a run. Verify the run's head SHA against the revision under test.
 
+## Initial window placement
+
+```bash
+rustc --edition 2024 -D warnings checks/placement-parity.rs -o build/placement-parity-check
+build/placement-parity-check
+```
+
+The probe builds both the pinned `place.c` and the current adapter over
+the same fixture. It links the production Rust placement object and
+compares positions, live monitor and focus lookup order, diagnostic
+paths and queued automaximize decisions with and without XWayland.
+
 ## Window constraint comparison
 
 The constraint geometry probe also builds the exact original

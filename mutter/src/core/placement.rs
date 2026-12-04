@@ -7,13 +7,14 @@
 // Geometry port from Mutter 51.1 src/core/place.c.
 
 use crate::geometry::Rectangle;
-use core::ffi::{c_int, c_void};
+use core::ffi::{c_int, c_uint, c_void};
+use core::ptr;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
-pub(crate) struct PlacementWindow {
+struct PlacementWindow {
     frame: Rectangle,
-    blocks: c_int,
+    window_type: c_uint,
 }
 
 fn first_fit(
@@ -37,7 +38,7 @@ fn first_fit(
         let blocked = width > 0
             && height > 0
             && windows.iter().any(|window| {
-                window.blocks != 0
+                matches!(window.window_type, NORMAL | TOOLBAR | MENU | UTILITY)
                     && window.frame.width > 0
                     && window.frame.height > 0
                     && candidate.overlaps(window.frame)
@@ -105,6 +106,12 @@ fn transient_position(
     // twice as much space below the transient as above it.
     let x = i64::from(parent.x) + i64::from(parent.width / 2) - i64::from(width / 2);
     let y = i64::from(parent.y) + (i64::from(parent.height) - i64::from(height)) / 3;
+    Some((c_int::try_from(x).ok()?, c_int::try_from(y).ok()?))
+}
+
+fn centered_position(area: Rectangle, (width, height): (c_int, c_int)) -> Option<(c_int, c_int)> {
+    let x = i64::from(area.x) + (i64::from(area.width) - i64::from(width)) / 2;
+    let y = i64::from(area.y) + (i64::from(area.height) - i64::from(height)) / 2;
     Some((c_int::try_from(x).ok()?, c_int::try_from(y).ok()?))
 }
 
@@ -252,30 +259,6 @@ fn most_free_space(area: Rectangle, focus: Rectangle, window: Rectangle) -> Opti
     Some((c_int::try_from(x).ok()?, c_int::try_from(y).ok()?))
 }
 
-/// # Safety
-///
-/// The caller passes readable work-area, focus and window rectangles and
-/// writable output integers, all aligned and valid for the duration.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn gr8_mtk_find_most_free_space(
-    area: *const Rectangle,
-    focus: *const Rectangle,
-    window: *const Rectangle,
-    x: *mut c_int,
-    y: *mut c_int,
-) {
-    // SAFETY: The caller provides three readable rectangles. Copy them
-    // before writing the outputs.
-    let (area, focus, window) = unsafe { (*area, *focus, *window) };
-    if let Some((new_x, new_y)) = most_free_space(area, focus, window) {
-        // SAFETY: The caller provides writable storage for both outputs.
-        unsafe {
-            x.write(new_x);
-            y.write(new_y);
-        }
-    }
-}
-
 impl CascadeOrder {
     fn distance(&self, frame: Rectangle) -> i128 {
         let ax = i64::from(frame.x) - i64::from(self.area.x);
@@ -315,7 +298,7 @@ unsafe extern "C" fn compare_cascade_windows(
     context: *mut c_void,
 ) -> c_int {
     // SAFETY: GLib supplies initialized PlacementWindow elements and the
-    // live CascadeOrder passed by gr8_mtk_find_next_cascade. None are mutated.
+    // live CascadeOrder passed by find_cascade. None are mutated.
     let (a, b, order) = unsafe {
         (
             (*left.cast::<PlacementWindow>()).frame,
@@ -330,31 +313,15 @@ unsafe extern "C" fn compare_cascade_windows(
     }
 }
 
-/// # Safety
-///
-/// The work area and output integers must be aligned, non-null and valid
-/// throughout the call. If count is nonzero, windows must point to count
-/// initialized, writable records in a single allocation. The work area,
-/// windows and outputs must occupy disjoint storage.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn gr8_mtk_find_next_cascade(
-    area: *const Rectangle,
-    width: c_int,
-    height: c_int,
-    windows: *mut PlacementWindow,
-    count: usize,
-    centered: c_int,
-    ltr: c_int,
+fn find_cascade(
+    area: Rectangle,
+    (width, height): (c_int, c_int),
+    windows: &mut [PlacementWindow],
+    centered: bool,
+    ltr: bool,
     titlebar_height: c_int,
-    x: *mut c_int,
-    y: *mut c_int,
-) {
-    let Ok(sort_count) = c_int::try_from(count) else {
-        return;
-    };
-    // SAFETY: The caller provides a readable work area.
-    let area = unsafe { *area };
-    let (centered, ltr) = (centered != 0, ltr != 0);
+) -> Option<(c_int, c_int)> {
+    let sort_count = c_int::try_from(windows.len()).ok()?;
     let mut order = CascadeOrder {
         area,
         width,
@@ -362,12 +329,12 @@ pub(crate) unsafe extern "C" fn gr8_mtk_find_next_cascade(
         centered,
         ltr,
     };
-    if count > 1 {
-        // SAFETY: GLib receives the valid mutable array from C. The comparator
+    if sort_count > 1 {
+        // SAFETY: GLib receives the valid mutable slice's storage. The comparator
         // borrows its elements and the call-local order only while sorting.
         unsafe {
             g_qsort_with_data(
-                windows.cast(),
+                windows.as_mut_ptr().cast(),
                 sort_count,
                 core::mem::size_of::<PlacementWindow>(),
                 compare_cascade_windows,
@@ -376,94 +343,275 @@ pub(crate) unsafe extern "C" fn gr8_mtk_find_next_cascade(
         }
     }
 
-    // The empty case accepts null and never constructs a slice from it.
-    let sorted = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: The caller provides initialized storage for count elements.
-        unsafe { core::slice::from_raw_parts(windows, count) }
-    };
-    if let Some((new_x, new_y)) = cascade_position(
+    cascade_position(
         area,
         (width, height),
-        sorted,
+        windows,
         centered,
         ltr,
         titlebar_height,
-    ) {
-        // SAFETY: The caller provides valid writable output integers.
-        unsafe {
-            x.write(new_x);
-            y.write(new_y);
-        }
-    }
+    )
 }
 
-/// # Safety
-///
-/// The caller passes a non-null work area, `count` initialized window records
-/// in a single allocation when count is nonzero, and writable output integers.
-/// All non-null addresses must be aligned for their type and valid during the
-/// call. Input records and output integers must occupy disjoint storage.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn gr8_mtk_find_first_fit(
-    area: *const Rectangle,
-    width: c_int,
-    height: c_int,
-    windows: *const PlacementWindow,
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct WindowPlacement {
+    frame: Rectangle,
+    window_type: c_uint,
+    attributes: c_uint,
+    titlebar_height: c_int,
+}
+
+const POSITION_USER: c_uint = 1 << 0;
+const POSITION_PROGRAM: c_uint = 1 << 1;
+const DENIED_FOCUS: c_uint = 1 << 2;
+const WAYLAND: c_uint = 1 << 3;
+const SHOWING_FIRST_TIME: c_uint = 1 << 4;
+const CAN_MAXIMIZE: c_uint = 1 << 5;
+
+const NORMAL: c_uint = 0;
+const DIALOG: c_uint = 3;
+const MODAL_DIALOG: c_uint = 4;
+const TOOLBAR: c_uint = 5;
+const MENU: c_uint = 6;
+const UTILITY: c_uint = 7;
+const SPLASHSCREEN: c_uint = 8;
+
+const MAX_UNMAXIMIZED_WINDOW_AREA: f64 = 0.8;
+
+#[repr(u32)]
+enum PlacementEffect {
+    DisableWorkarounds,
+    HonorUserPosition,
+    HonorPositionHints,
+    WindowMonitor,
+    PointerMonitor,
+    PrimaryMonitor,
+    ReadWorkArea,
+    ReadParent,
+    CenteredOverParent,
+    CollectWindows,
+    CenterPreference,
+    CenteredOnMonitor,
+    ReadDirection,
+    ReadFirstFitArea,
+    CheckModalApplication,
+    ReadFocusFrames,
+    ReadFocusWorkArea,
+    MovedModal,
+    AutoMaximizePreference,
+    QueueAutoMaximize,
+}
+
+#[repr(C)]
+struct PlacementData {
+    rect: Rectangle,
+    focus: PlacementWindow,
+    window_frame: Rectangle,
+    windows: *mut PlacementWindow,
     count: usize,
-    ltr: c_int,
-    x: *mut c_int,
-    y: *mut c_int,
-) -> c_int {
-    // SAFETY: The caller provides the required allocations. An empty slice
-    // does not access the window pointer, which can be null in that case.
-    let (area, windows) = unsafe {
-        let windows = if count == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(windows, count)
-        };
-        (*area, windows)
-    };
-    if let Some((new_x, new_y)) = first_fit(area, (width, height), windows, ltr != 0) {
-        // SAFETY: The caller provides writable x and y integers. No reference
-        // to the input storage can alias either output.
-        unsafe {
-            x.write(new_x);
-            y.write(new_y);
-        }
-        1
-    } else {
-        0
+}
+
+type PlacementCallback =
+    unsafe extern "C" fn(*mut c_void, PlacementEffect, *mut PlacementData) -> c_int;
+
+struct PlacementContext {
+    context: *mut c_void,
+    callback: PlacementCallback,
+    data: PlacementData,
+}
+
+impl PlacementContext {
+    fn apply(&mut self, effect: PlacementEffect) -> bool {
+        // SAFETY: Both the callback and its context remain live throughout
+        // placement, and C borrows the data only during the call.
+        unsafe { (self.callback)(self.context, effect, &mut self.data) != 0 }
     }
+
+    fn windows(&mut self) -> &mut [PlacementWindow] {
+        if self.data.count == 0 {
+            return &mut [];
+        }
+        // SAFETY: CollectWindows returned a live initialized array. C
+        // cannot access it until the next callback or until placement ends.
+        unsafe { core::slice::from_raw_parts_mut(self.data.windows, self.data.count) }
+    }
+
+    fn read_rect(&mut self, effect: PlacementEffect) -> Rectangle {
+        self.apply(effect);
+        self.data.rect
+    }
+
+    fn overlaps_focus(&mut self, (x, y): (c_int, c_int)) -> bool {
+        if !self.apply(PlacementEffect::ReadFocusFrames) {
+            return false;
+        }
+        let current = Rectangle {
+            x,
+            y,
+            ..self.data.rect
+        };
+        let focus = self.data.focus.frame;
+        current.width > 0
+            && current.height > 0
+            && focus.width > 0
+            && focus.height > 0
+            && current.overlaps(focus)
+    }
+
+    fn free_space(&mut self) -> Option<(c_int, c_int)> {
+        if !self.apply(PlacementEffect::ReadFocusWorkArea) {
+            return None;
+        }
+        most_free_space(
+            self.data.rect,
+            self.data.focus.frame,
+            self.data.window_frame,
+        )
+    }
+
+    fn avoid_second_modal(&mut self, position: (c_int, c_int)) -> (c_int, c_int) {
+        use PlacementEffect::*;
+
+        // Some second modal dialogs only declare themselves transient to
+        // the main window, even when they are also modal to the focus window.
+        if self.apply(CheckModalApplication) && self.overlaps_focus(position) {
+            let position = self.free_space().unwrap_or(position);
+            self.apply(MovedModal);
+            position
+        } else {
+            position
+        }
+    }
+}
+
+fn place_window(state: WindowPlacement, context: &mut PlacementContext) -> (c_int, c_int) {
+    use PlacementEffect::*;
+
+    let window_type = state.window_type;
+    let attributes = state.attributes;
+    let mut position = (state.frame.x, state.frame.y);
+    let dialog = matches!(window_type, DIALOG | MODAL_DIALOG);
+    let denied_focus = attributes & DENIED_FOCUS != 0;
+    let first_show = attributes & SHOWING_FIRST_TIME != 0;
+    let second_modal = denied_focus && window_type == MODAL_DIALOG;
+
+    if !matches!(window_type, NORMAL | DIALOG | MODAL_DIALOG | SPLASHSCREEN) {
+        return position;
+    }
+
+    if context.apply(DisableWorkarounds) {
+        if window_type == NORMAL && attributes & POSITION_USER != 0 {
+            context.apply(HonorUserPosition);
+            return position;
+        }
+    } else if attributes & (POSITION_USER | POSITION_PROGRAM) != 0 {
+        context.apply(HonorPositionHints);
+        if second_modal {
+            position = context.avoid_second_modal(position);
+        }
+        return position;
+    }
+
+    let monitor = if first_show {
+        PointerMonitor
+    } else {
+        WindowMonitor
+    };
+    if !context.apply(monitor) && !context.apply(PrimaryMonitor) {
+        return position;
+    }
+    let origin = (context.data.rect.x, context.data.rect.y);
+    let work_area = context.read_rect(ReadWorkArea);
+    let size = (state.frame.width, state.frame.height);
+
+    if (dialog || window_type == NORMAL && attributes & WAYLAND != 0) && context.apply(ReadParent) {
+        position = transient_position(context.data.rect, size).unwrap_or(position);
+        context.apply(CenteredOverParent);
+        if second_modal {
+            position = context.avoid_second_modal(position);
+        }
+    } else {
+        context.apply(CollectWindows);
+        let centered = dialog
+            || window_type == SPLASHSCREEN
+            || window_type == NORMAL && context.apply(CenterPreference);
+        let fit = if centered {
+            position = centered_position(work_area, size).unwrap_or(position);
+            context.apply(CenteredOnMonitor);
+            None
+        } else {
+            position = origin;
+            let ltr = context.apply(ReadDirection);
+            let area = context.read_rect(ReadFirstFitArea);
+            first_fit(area, size, context.windows(), ltr)
+        };
+        position = fit
+            .or_else(|| {
+                let ltr = context.apply(ReadDirection);
+                find_cascade(
+                    work_area,
+                    size,
+                    context.windows(),
+                    centered,
+                    ltr,
+                    state.titlebar_height,
+                )
+            })
+            .unwrap_or(position);
+
+        if denied_focus && context.overlaps_focus(position) {
+            let focus = context.data.focus;
+            let ltr = context.apply(ReadDirection);
+            let area = context.read_rect(ReadFirstFitArea);
+            position = first_fit(area, size, &[focus], ltr)
+                .or_else(|| context.free_space())
+                .unwrap_or(origin);
+        }
+    }
+
+    if context.apply(AutoMaximizePreference) && first_show && attributes & CAN_MAXIMIZE != 0 {
+        let window_area = i64::from(size.0) * i64::from(size.1);
+        let area = i64::from(work_area.width) * i64::from(work_area.height);
+        if window_area as f64 > area as f64 * MAX_UNMAXIMIZED_WINDOW_AREA {
+            context.apply(QueueAutoMaximize);
+        }
+    }
+    position
 }
 
 /// # Safety
 ///
-/// The caller passes a readable parent rectangle and writable output
-/// integers, aligned for their types and valid throughout the call.
+/// The caller passes a live context and aligned, exclusive storage for the
+/// placement. The callback may synchronously update the data record and
+/// provide a GLib-owned array of initialized PlacementWindow values with its
+/// length. The array must remain exclusively accessible to this call between
+/// callbacks, fit in an allocation of at most isize::MAX bytes, and must not
+/// alias the placement or the data record. The callback and any invocations
+/// it makes must not retain or reenter with the same placement or data.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn gr8_mtk_place_transient(
-    parent: *const Rectangle,
-    width: c_int,
-    height: c_int,
-    x: *mut c_int,
-    y: *mut c_int,
-) -> c_int {
-    // SAFETY: The caller provides a readable parent rectangle. Copy it
-    // before writing the outputs.
-    let parent = unsafe { *parent };
-    if let Some((new_x, new_y)) = transient_position(parent, (width, height)) {
-        // SAFETY: The caller provides writable storage for both outputs.
-        unsafe {
-            x.write(new_x);
-            y.write(new_y);
-        }
-        1
-    } else {
-        0
-    }
+unsafe extern "C" fn gr8_place_window(
+    context: *mut c_void,
+    state: *mut WindowPlacement,
+    callback: PlacementCallback,
+) {
+    let mut context = PlacementContext {
+        context,
+        callback,
+        data: PlacementData {
+            rect: Rectangle::default(),
+            focus: PlacementWindow {
+                frame: Rectangle::default(),
+                window_type: NORMAL,
+            },
+            window_frame: Rectangle::default(),
+            windows: ptr::null_mut(),
+            count: 0,
+        },
+    };
+    // SAFETY: The caller guarantees that state is initialized and exclusive.
+    let state = unsafe { &mut *state };
+    (state.frame.x, state.frame.y) = place_window(*state, &mut context);
 }
 
 #[cfg(test)]
@@ -482,7 +630,7 @@ mod tests {
     fn window(frame: Rectangle, blocks: bool) -> PlacementWindow {
         PlacementWindow {
             frame,
-            blocks: c_int::from(blocks),
+            window_type: if blocks { NORMAL } else { DIALOG },
         }
     }
 
