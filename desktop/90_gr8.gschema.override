@@ -1,0 +1,6 @@
+[org.gnome.desktop.interface]
+accent-color='purple'
+
+[org.gnome.desktop.background]
+primary-color='#2d1c47'
+secondary-color='#2d1c47'
