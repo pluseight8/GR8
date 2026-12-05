@@ -113,6 +113,7 @@ jobs:
           git archive "$MUTTER_REFERENCE" | tar -x -C build/reference
           # Run the same GTK and virtual-output fixtures against both compositors.
           for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest meson.build \
+            stacking/close-pending-headless.metatest \
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
             stacking/sloppy-focus-pointer-rest.metatest stacking/unminimize.metatest \
             stacking/workspace-modal-family.metatest stacking/workspace-drag.metatest \
@@ -215,7 +216,7 @@ jobs:
           for tree in original mutter; do
             meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase geometry-scenarios \
-              unmaximize-headless maximize-unmaximize-race \
+              unmaximize-headless close-pending-headless maximize-unmaximize-race \
               fullscreen-after-tiled fullscreen-maximize fullscreen-unmaximize \
               move-maximized-to-monitor unmaximize-placement workspace-maximized \
               workspace-unmanaging-window workspace-only-on-primary-focus \

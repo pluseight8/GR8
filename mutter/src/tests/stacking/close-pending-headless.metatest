@@ -1,0 +1,46 @@
+set_pref center-new-windows true
+new_client w wayland
+new_client x x11
+create w/1 csd
+resize w/1 200 200
+maximize w/1
+show w/1
+wait_reconfigure w/1
+create x/1 csd
+resize x/1 200 200
+maximize x/1
+show x/1
+wait_reconfigure x/1
+wait
+assert_size w/1 800 600
+assert_size x/1 800 600
+
+# These requests defer while the display has no active output.
+remove_monitor default
+unmaximize w/1
+wait_reconfigure w/1
+unmaximize x/1
+wait_reconfigure x/1
+fullscreen w/1
+wait_reconfigure w/1
+maximize x/1
+wait_reconfigure x/1
+destroy w/1
+destroy x/1
+wait
+assert_stacking
+
+add_monitor default 800 600
+create w/2 csd
+resize w/2 200 200
+show w/2
+wait_reconfigure w/2
+assert_size w/2 200 200
+assert_position w/2 center
+create x/2 csd
+resize x/2 200 200
+show x/2
+wait_reconfigure x/2
+assert_size x/2 200 200
+assert_window_main_monitor x/2 default
+wait_focused x/2

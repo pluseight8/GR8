@@ -1416,6 +1416,7 @@ stacking_tests = [
   'move-maximized-to-monitor',
   'barrier-race',
   'unmaximize-headless',
+  'close-pending-headless',
   'map-after-headless',
   'partial-unmaximize',
 ]

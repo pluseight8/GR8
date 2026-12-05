@@ -165,6 +165,42 @@ typedef struct
   guint64 serial;
 } Gr8ConfigDispatch;
 
+/* Private capacity and alignment are checked in window-dispatch.rs.
+ * The initializer makes this opaque storage a Rust ConfigSlot. */
+typedef struct
+{
+  guint64 storage[5];
+} Gr8ConfigSlot;
+
+typedef struct
+{
+  MetaWindowConfig *config;
+  guint phase;
+  gboolean current;
+} Gr8TakenConfig;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_init_window_config_slot (Gr8ConfigSlot *slot);
+
+__attribute__ ((visibility ("hidden")))
+void gr8_finalize_window_config_slot (Gr8ConfigSlot *slot);
+
+__attribute__ ((visibility ("hidden")))
+guint64 gr8_window_config_generation (const Gr8ConfigSlot *slot);
+
+__attribute__ ((visibility ("hidden")))
+guint64 gr8_next_window_config_generation (Gr8ConfigSlot *slot);
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_queue_window_config (Gr8ConfigSlot     *slot,
+                                  MetaWindowConfig *config,
+                                  guint             phase,
+                                  guint64           generation,
+                                  gboolean          keep_current);
+
+__attribute__ ((visibility ("hidden")))
+Gr8TakenConfig gr8_take_window_config (Gr8ConfigSlot *slot);
+
 static void apply_maximize_config (Gr8ConfigDispatch *dispatch);
 static gboolean gr8_config_is_superseded (Gr8ConfigDispatch *dispatch);
 
@@ -205,10 +241,7 @@ typedef struct _MetaWindowPrivate
 
   GHashTable *external_constraints;
 
-  MetaWindowConfig *pending_config;
-  Gr8ConfigPhase pending_config_phase;
-  guint64 config_serial;
-  guint64 pending_config_serial;
+  Gr8ConfigSlot config_slot;
   guint64 geometry_serial;
   guint64 geometry_commit_serial;
   guint64 layout_serial;
@@ -417,7 +450,7 @@ meta_window_finalize (GObject *object)
   g_clear_object (&window->target_monitor);
   g_clear_object (&window->highest_scale_monitor);
   g_clear_object (&window->config);
-  g_clear_object (&priv->pending_config);
+  gr8_finalize_window_config_slot (&priv->config_slot);
 
   if (priv->transient_children)
     {
@@ -881,6 +914,7 @@ meta_window_init (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
+  gr8_init_window_config_slot (&priv->config_slot);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -4462,7 +4496,7 @@ gr8_geometry_is_current (gconstpointer context)
 
   return !window->unmanaging &&
          operation->geometry_serial == priv->geometry_serial &&
-         operation->config_serial == priv->config_serial &&
+         operation->config_serial == gr8_window_config_generation (&priv->config_slot) &&
          operation->layout_serial == priv->layout_serial;
 }
 
@@ -4703,7 +4737,7 @@ gr8_apply_geometry_effect (gpointer     context,
           return 0;
 
         operation->geometry_serial = ++priv->geometry_serial;
-        operation->config_serial = priv->config_serial;
+        operation->config_serial = gr8_window_config_generation (&priv->config_slot);
         operation->layout_serial = priv->layout_serial;
         gr8_read_geometry (operation, geometry);
         if (window->placement.rule &&
@@ -4792,7 +4826,7 @@ meta_window_move_resize_internal (MetaWindow          *window,
     .flags = flags,
     .place_flags = place_flags,
     .geometry_serial = ++priv->geometry_serial,
-    .config_serial = priv->config_serial,
+    .config_serial = gr8_window_config_generation (&priv->config_slot),
     .layout_serial = priv->layout_serial,
     .commit_serial = priv->geometry_commit_serial,
   };
@@ -4969,8 +5003,7 @@ meta_window_idle_move_resize (MetaWindow *window)
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
   g_autoptr (MetaWindowConfig) pending = NULL;
-  Gr8ConfigPhase phase;
-  gboolean pending_is_current;
+  Gr8TakenConfig taken;
   MetaMoveResizeFlags flags;
 
   meta_window_unqueue (window, META_QUEUE_MOVE_RESIZE);
@@ -4981,12 +5014,11 @@ meta_window_idle_move_resize (MetaWindow *window)
   if (!meta_window_is_ready (window))
     return;
 
-  phase = priv->pending_config_phase;
-  pending_is_current = priv->pending_config_serial == priv->config_serial;
-  pending = meta_window_take_pending_config (window);
-  if (pending && pending_is_current)
+  taken = gr8_take_window_config (&priv->config_slot);
+  pending = taken.config;
+  if (taken.current)
     {
-      meta_window_dispatch_config (window, pending, phase);
+      meta_window_dispatch_config (window, pending, taken.phase);
       return;
     }
 
@@ -9311,24 +9343,15 @@ tile_config_changed (MetaWindow       *window,
   return FALSE;
 }
 
-__attribute__ ((visibility ("hidden")))
-void gr8_queue_window_config (gpointer *slot,
-                              gpointer  config);
-
-__attribute__ ((visibility ("hidden")))
-gpointer gr8_take_window_config (gpointer *slot);
-
 static void
-meta_window_queue_config (MetaWindow       *window,
-                          MetaWindowConfig *config,
-                          Gr8ConfigPhase    phase)
+meta_window_queue_config (Gr8ConfigDispatch *dispatch,
+                          Gr8ConfigPhase     phase,
+                          gboolean          keep_current)
 {
-  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  MetaWindowPrivate *priv = meta_window_get_instance_private (dispatch->window);
 
-  /* Releasing a replaced request may synchronously reenter this slot. */
-  priv->pending_config_phase = phase;
-  priv->pending_config_serial = priv->config_serial;
-  gr8_queue_window_config ((gpointer *) &priv->pending_config, config);
+  gr8_queue_window_config (&priv->config_slot, dispatch->config,
+                           phase, dispatch->serial, keep_current);
 }
 
 MetaWindowConfig *
@@ -9336,7 +9359,7 @@ meta_window_take_pending_config (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  return gr8_take_window_config ((gpointer *) &priv->pending_config);
+  return gr8_take_window_config (&priv->config_slot).config;
 }
 
 static gboolean
@@ -9344,7 +9367,7 @@ gr8_config_is_superseded (Gr8ConfigDispatch *dispatch)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (dispatch->window);
 
-  return dispatch->serial != priv->config_serial;
+  return dispatch->serial != gr8_window_config_generation (&priv->config_slot);
 }
 
 static gboolean
@@ -9411,8 +9434,7 @@ gr8_maximize_apply (gpointer context,
       prepare_maximize_window (dispatch->window, dispatch->config);
       return;
     case GR8_DEFER_MAXIMIZE:
-      meta_window_queue_config (dispatch->window, dispatch->config,
-                                GR8_CONFIG_CONTINUE_MAXIMIZE);
+      meta_window_queue_config (dispatch, GR8_CONFIG_CONTINUE_MAXIMIZE, FALSE);
       return;
     case GR8_ANIMATE_MAXIMIZE:
       animate_maximize_window (dispatch->window);
@@ -9548,7 +9570,7 @@ gr8_mode_apply (gpointer context,
       g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_FULLSCREEN]);
       break;
     case GR8_MODE_DEFER_FULLSCREEN:
-      meta_window_queue_config (window, dispatch->config, GR8_CONFIG_CONTINUE_FULLSCREEN);
+      meta_window_queue_config (dispatch, GR8_CONFIG_CONTINUE_FULLSCREEN, FALSE);
       break;
     default:
       g_assert_not_reached ();
@@ -9642,7 +9664,6 @@ gr8_config_apply (gpointer context,
   Gr8ConfigDispatch *dispatch = context;
   MetaWindow *window = dispatch->window;
   MetaWindowConfig *config = dispatch->config;
-  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
   MetaMoveResizeFlags flags = (META_MOVE_RESIZE_RESIZE_ACTION |
                                META_MOVE_RESIZE_CONSTRAIN);
 
@@ -9650,11 +9671,10 @@ gr8_config_apply (gpointer context,
     {
     case GR8_CONFIG_QUEUE_FULLSCREEN_IF_EMPTY:
       /* A nested request may have already filled the pending slot. */
-      if (!priv->pending_config || priv->pending_config_serial != dispatch->serial)
-        meta_window_queue_config (window, config, GR8_CONFIG_CONTINUE_FULLSCREEN);
+      meta_window_queue_config (dispatch, GR8_CONFIG_CONTINUE_FULLSCREEN, TRUE);
       return;
     case GR8_CONFIG_QUEUE:
-      meta_window_queue_config (window, config, dispatch->phase);
+      meta_window_queue_config (dispatch, dispatch->phase, FALSE);
       return;
     case GR8_CONFIG_TILE:
       apply_tile_config (dispatch);
@@ -9683,7 +9703,7 @@ meta_window_dispatch_config (MetaWindow       *window,
                              Gr8ConfigPhase    phase)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
-  guint64 serial = ++priv->config_serial;
+  guint64 serial = gr8_next_window_config_generation (&priv->config_slot);
   g_autoptr (MetaWindow) held_window = g_object_ref (window);
   g_autoptr (MetaWindowConfig) held_config = g_object_ref (config);
   Gr8ConfigDispatch dispatch = { held_window, held_config, phase, serial };

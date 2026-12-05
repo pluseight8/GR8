@@ -2,7 +2,11 @@
 // Port of the configuration dispatcher and pending config slot handling.
 // Upstream copyright and license notices are retained in window.c.
 
-use core::ffi::{c_int, c_uint, c_void};
+use core::{
+    ffi::{c_int, c_uint, c_void},
+    mem::{align_of, size_of},
+    ptr::{self, NonNull},
+};
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
@@ -29,13 +33,28 @@ enum Action {
     QueueFullscreenIfEmpty = 6,
 }
 
-const FULL_REQUEST: c_uint = 0;
-const CONTINUE_FULLSCREEN: c_uint = 1;
-const CONTINUE_MAXIMIZE: c_uint = 2;
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+enum Phase {
+    Request,
+    Fullscreen,
+    Maximize,
+}
+
+impl Phase {
+    fn from_raw(value: c_uint) -> Option<Self> {
+        match value {
+            0 => Some(Self::Request),
+            1 => Some(Self::Fullscreen),
+            2 => Some(Self::Maximize),
+            _ => None,
+        }
+    }
+}
 
 fn dispatch<T>(
     context: &mut T,
-    phase: c_uint,
+    phase: Phase,
     mut query: impl FnMut(&mut T, Query) -> bool,
     mut apply: impl FnMut(&mut T, Action),
 ) {
@@ -47,14 +66,14 @@ fn dispatch<T>(
         return;
     }
 
-    if phase == CONTINUE_FULLSCREEN {
+    if phase == Phase::Fullscreen {
         if query(context, Query::FullscreenChanged) {
             apply(context, Action::Fullscreen);
         }
         return;
     }
 
-    let applied = if phase == FULL_REQUEST && query(context, Query::TileChanged) {
+    let applied = if phase == Phase::Request && query(context, Query::TileChanged) {
         apply(context, Action::Tile);
         true
     } else if query(context, Query::MaximizeChanged) {
@@ -77,7 +96,7 @@ fn dispatch<T>(
         } else {
             apply(context, Action::Fullscreen);
         }
-    } else if !applied && phase != CONTINUE_MAXIMIZE && query(context, Query::FloatingGeometry) {
+    } else if !applied && phase != Phase::Maximize && query(context, Query::FloatingGeometry) {
         let action = if query(context, Query::HasPosition) {
             Action::MoveResize
         } else {
@@ -99,6 +118,9 @@ unsafe extern "C" fn gr8_process_window_config(
     probe: unsafe extern "C" fn(*mut c_void, c_uint) -> c_int,
     apply: unsafe extern "C" fn(*mut c_void, c_uint),
 ) {
+    let Some(phase) = Phase::from_raw(phase) else {
+        return;
+    };
     dispatch(
         &mut context,
         phase,
@@ -308,44 +330,163 @@ unsafe extern "C" {
     fn g_object_unref(object: *mut c_void);
 }
 
-/// Update the existing pending slot with a strong reference to the request.
+struct ConfigRef(NonNull<c_void>);
+
+impl Drop for ConfigRef {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: Each ConfigRef holds exactly one owned GObject reference.
+        unsafe { g_object_unref(self.0.as_ptr()) };
+    }
+}
+
+struct PendingConfig {
+    config: ConfigRef,
+    phase: Phase,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct ConfigSlot {
+    generation: u64,
+    pending: Option<PendingConfig>,
+    closed: bool,
+}
+
+// MetaWindowPrivate reserves this capacity and alignment. The GObject and
+// the Rust slot both stay at the same address once initialized.
+const _: () = {
+    assert!(size_of::<ConfigSlot>() <= size_of::<[u64; 5]>());
+    assert!(align_of::<ConfigSlot>() <= align_of::<u64>());
+};
+
+#[repr(C)]
+struct TakenConfig {
+    config: *mut c_void,
+    phase: c_uint,
+    current: c_int,
+}
+
+/// # Safety
+///
+/// The live window provides uninitialized inline storage of the size and
+/// alignment above and calls this once, on its owning thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_init_window_config_slot(slot: *mut ConfigSlot) {
+    // SAFETY: The caller owns the uninitialized storage.
+    unsafe { slot.write(ConfigSlot::default()) };
+}
+
+/// # Safety
+///
+/// The window slot is initialized, live and on its owning thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_config_generation(slot: *const ConfigSlot) -> u64 {
+    // SAFETY: The caller guarantees that the slot can be read.
+    unsafe { (*slot).generation }
+}
+
+/// # Safety
+///
+/// The window slot is initialized, live and on its owning thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_next_window_config_generation(slot: *mut ConfigSlot) -> u64 {
+    // SAFETY: No foreign call or reference to slot fields outlives this call.
+    let slot = unsafe { &mut *slot };
+    slot.generation = slot.generation.wrapping_add(1);
+    slot.generation
+}
+
+/// Publish the entire deferred request before releasing the older one.
 ///
 /// # Safety
 ///
-/// The slot is initialized, aligned and in a live window on its owning
-/// thread. It owns a reference to any non-null object stored in it. The
-/// caller provides a borrowed live config or null.
+/// The slot is initialized and stays live on the owning thread. The caller
+/// holds an ordinary strong reference to config through this call. Finalizers
+/// can reenter this slot when a replaced reference is released.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_queue_window_config(slot: *mut *mut c_void, config: *mut c_void) {
-    // SAFETY: The caller guarantees that the slot can be read.
-    let previous = unsafe { slot.read() };
-    if previous == config {
-        return;
+unsafe extern "C" fn gr8_queue_window_config(
+    slot: *mut ConfigSlot,
+    config: *mut c_void,
+    phase: c_uint,
+    generation: u64,
+    keep_current: c_int,
+) -> c_int {
+    let (Some(config), Some(phase)) = (NonNull::new(config), Phase::from_raw(phase)) else {
+        return 0;
+    };
+    {
+        // SAFETY: The slot is live and confined to this thread.
+        let slot = unsafe { &mut *slot };
+        if slot.closed || slot.generation != generation {
+            return 0;
+        }
+        if let Some(pending) = &mut slot.pending {
+            if keep_current != 0 && pending.generation == generation {
+                return 0;
+            }
+            if pending.config.0 == config {
+                pending.phase = phase;
+                pending.generation = generation;
+                return 1;
+            }
+        }
     }
-    if !config.is_null() {
-        // SAFETY: The config is a borrowed live object.
-        unsafe { g_object_ref(config) };
-    }
-    // SAFETY: The caller guarantees that the slot is writable. Store before
-    // releasing the old reference because finalization may reenter the queue.
-    unsafe { slot.write(config) };
-    if !previous.is_null() {
-        // SAFETY: The overwritten slot's reference belongs to this call.
-        unsafe { g_object_unref(previous) };
-    }
+    // SAFETY: Because config has an ordinary strong reference, taking
+    // another does not toggle GObject's last reference or run callbacks.
+    // The slot remains live and no borrow crosses either foreign call.
+    let old = unsafe {
+        g_object_ref(config.as_ptr());
+        (*slot).pending.replace(PendingConfig {
+            config: ConfigRef(config),
+            phase,
+            generation,
+        })
+    };
+    drop(old);
+    1
 }
 
 /// Transfer the pending request without dropping its reference.
 ///
 /// # Safety
 ///
-/// The caller owns a valid writable slot on the window's thread and takes
-/// responsibility for releasing the returned reference, when non-null.
+/// The caller owns a live initialized slot on the window's thread and takes
+/// responsibility for releasing the returned reference, including when stale.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_take_window_config(slot: *mut *mut c_void) -> *mut c_void {
-    // SAFETY: There are no callbacks in this transfer. Clear the slot before
-    // the caller starts processing the returned request.
-    unsafe { slot.replace(core::ptr::null_mut()) }
+unsafe extern "C" fn gr8_take_window_config(slot: *mut ConfigSlot) -> TakenConfig {
+    // SAFETY: There are no callbacks in this transfer. Empty the slot before
+    // handing its owned reference to the caller.
+    let slot = unsafe { &mut *slot };
+    if let Some(pending) = slot.pending.take() {
+        let config = core::mem::ManuallyDrop::new(pending.config);
+        TakenConfig {
+            config: config.0.as_ptr(),
+            phase: pending.phase as c_uint,
+            current: (pending.generation == slot.generation).into(),
+        }
+    } else {
+        TakenConfig {
+            config: ptr::null_mut(),
+            phase: Phase::Request as c_uint,
+            current: 0,
+        }
+    }
+}
+
+/// # Safety
+///
+/// Call once on the finalizing window's owning thread. The slot stays live
+/// through any callbacks triggered by releasing the pending reference.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_finalize_window_config_slot(slot: *mut ConfigSlot) {
+    // SAFETY: Mark the live slot closed before dropping the owned reference
+    // so a nested queue cannot put another reference into finalizing storage.
+    let pending = unsafe {
+        (*slot).closed = true;
+        (*slot).pending.take()
+    };
+    drop(pending);
 }
 
 #[cfg(test)]
@@ -394,7 +535,12 @@ mod tests {
     #[test]
     fn tile_precedence_and_live_fullscreen_query() {
         let mut unchanged = fixture();
-        dispatch(&mut unchanged, FULL_REQUEST, Fixture::query, Fixture::apply);
+        dispatch(
+            &mut unchanged,
+            Phase::Request,
+            Fixture::query,
+            Fixture::apply,
+        );
         assert!(matches!(
             unchanged.actions,
             [Some(Action::Tile), None, None]
@@ -403,7 +549,7 @@ mod tests {
         newly_changed.fullscreen_differs = false;
         dispatch(
             &mut newly_changed,
-            FULL_REQUEST,
+            Phase::Request,
             Fixture::query,
             Fixture::apply,
         );
@@ -420,7 +566,7 @@ mod tests {
         disconnected.fullscreen_differs = false;
         dispatch(
             &mut disconnected,
-            FULL_REQUEST,
+            Phase::Request,
             Fixture::query,
             Fixture::apply,
         );
@@ -435,7 +581,7 @@ mod tests {
         let mut closed = fixture();
         closed.headless_after_tile = true;
         closed.unmanages_after_tile = true;
-        dispatch(&mut closed, FULL_REQUEST, Fixture::query, Fixture::apply);
+        dispatch(&mut closed, Phase::Request, Fixture::query, Fixture::apply);
         assert!(matches!(closed.actions, [Some(Action::Tile), None, None]));
     }
 
@@ -444,7 +590,7 @@ mod tests {
         let mut outstanding = fixture();
         dispatch(
             &mut outstanding,
-            CONTINUE_FULLSCREEN,
+            Phase::Fullscreen,
             Fixture::query,
             Fixture::apply,
         );
@@ -457,7 +603,7 @@ mod tests {
         satisfied.fullscreen_differs = false;
         dispatch(
             &mut satisfied,
-            CONTINUE_FULLSCREEN,
+            Phase::Fullscreen,
             Fixture::query,
             Fixture::apply,
         );

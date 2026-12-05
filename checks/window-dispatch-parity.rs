@@ -92,6 +92,7 @@ struct Window {
     edges: Edges,
     emit: unsafe extern "C" fn(*mut Window, *mut c_void, c_uint, Rectangle),
     context: *mut c_void,
+    config_slot: [u64; 5],
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +133,7 @@ impl Window {
             edges: [0; 4],
             emit,
             context: null_mut(),
+            config_slot: [0; 5],
         }
     }
 }
@@ -146,6 +148,91 @@ type NativeDispatch = unsafe extern "C" fn(
 type Queue = unsafe extern "C" fn(*mut *mut c_void, *mut c_void);
 type Take = unsafe extern "C" fn(*mut *mut c_void) -> *mut c_void;
 type UpdateEdges = unsafe extern "C" fn(c_uint, c_uint, c_int, *mut Edges);
+type Slot = *mut [u64; 5];
+
+#[repr(C)]
+struct Taken {
+    config: *mut c_void,
+    phase: c_uint,
+    current: c_int,
+}
+
+#[derive(Clone, Copy)]
+struct PendingPort {
+    init: unsafe extern "C" fn(Slot),
+    finalize: unsafe extern "C" fn(Slot),
+    next: unsafe extern "C" fn(Slot) -> u64,
+    queue: unsafe extern "C" fn(Slot, *mut c_void, c_uint, u64, c_int) -> c_int,
+    take: unsafe extern "C" fn(Slot) -> Taken,
+}
+
+#[derive(Clone, Copy)]
+enum PendingDriver {
+    Reference(Queue, Take),
+    Port(PendingPort),
+}
+
+impl PendingDriver {
+    // SAFETY: Each window fixture is initialized at its final address and
+    // the comparison releases every transferred reference before teardown.
+    unsafe fn init(self, window: *mut Window) {
+        if let Self::Port(port) = self {
+            unsafe { (port.init)(addr_of_mut!((*window).config_slot)) };
+        }
+    }
+
+    // SAFETY: The caller holds the config and maintains window storage live
+    // across potential reentry. Trace comparisons use initial generation zero.
+    unsafe fn queue(
+        self,
+        window: *mut Window,
+        config: *mut c_void,
+        phase: c_uint,
+        keep_current: bool,
+    ) -> bool {
+        unsafe {
+            match self {
+                Self::Reference(queue, _) => {
+                    queue(addr_of_mut!((*window).private.pending_config), config);
+                    true
+                }
+                Self::Port(port) => {
+                    (port.queue)(
+                        addr_of_mut!((*window).config_slot),
+                        config,
+                        phase,
+                        0,
+                        keep_current.into(),
+                    ) != 0
+                }
+            }
+        }
+    }
+
+    // SAFETY: The window is initialized and the caller adopts any result.
+    unsafe fn take(self, window: *mut Window) -> Taken {
+        unsafe {
+            match self {
+                Self::Reference(_, take) => {
+                    let config = take(addr_of_mut!((*window).private.pending_config));
+                    Taken {
+                        config,
+                        phase: 0,
+                        current: (!config.is_null()).into(),
+                    }
+                }
+                Self::Port(port) => (port.take)(addr_of_mut!((*window).config_slot)),
+            }
+        }
+    }
+
+    // SAFETY: Call once with an initialized window after taking its request.
+    unsafe fn finalize(self, window: *mut Window) {
+        if let Self::Port(port) = self {
+            unsafe { (port.finalize)(addr_of_mut!((*window).config_slot)) };
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Dispatcher {
@@ -156,8 +243,7 @@ enum Dispatcher {
 #[derive(Clone, Copy)]
 struct Driver {
     dispatch: Dispatcher,
-    queue: Queue,
-    take: Take,
+    pending: PendingDriver,
     edges: UpdateEdges,
 }
 
@@ -229,10 +315,12 @@ unsafe extern "C" fn apply(context: *mut c_void, id: c_uint) {
             config,
             fullscreen_only,
         } = *context.cast::<NativeCall>();
+        let pending = (*(*window).context.cast::<Context>()).driver.pending;
         match id {
             0 => {
-                (*window).private.pending_fullscreen_only = fullscreen_only;
-                emit(window, config, QUEUE, ZERO_RECT);
+                if pending.queue(window, config, fullscreen_only as c_uint, false) {
+                    emit(window, config, QUEUE, ZERO_RECT);
+                }
             }
             1 => emit(window, config, TILE, ZERO_RECT),
             2 => emit(window, config, MAXIMIZE, ZERO_RECT),
@@ -243,8 +331,7 @@ unsafe extern "C" fn apply(context: *mut c_void, id: c_uint) {
             }
             5 => emit(window, config, RESIZE, MOVE_RECT),
             6 => {
-                if (*window).private.pending_config.is_null() {
-                    (*window).private.pending_fullscreen_only = 1;
+                if pending.queue(window, config, 1, true) {
                     emit(window, config, QUEUE, ZERO_RECT);
                 }
             }
@@ -270,7 +357,11 @@ unsafe extern "C" fn emit(
         } = *(*window).context.cast::<Context>();
         (*trace).events.push(event);
         match event {
-            QUEUE => (driver.queue)(addr_of_mut!((*window).private.pending_config), config),
+            QUEUE => {
+                if let PendingDriver::Reference(..) = driver.pending {
+                    driver.pending.queue(window, config, 0, false);
+                }
+            }
             TILE => {}
             MAXIMIZE => (*fields((*window).config)).maximize = (*fields(config)).maximize,
             FULLSCREEN => (*fields((*window).config)).fullscreen = (*fields(config)).fullscreen,
@@ -344,28 +435,32 @@ fn evaluate_through_recovery(
     // SAFETY: The scoped fixture owns all the objects and its context until
     // synchronous dispatch returns. Clear its owned slot before dropping.
     unsafe {
+        let window_ptr = addr_of_mut!(window);
+        driver.pending.init(window_ptr);
         run(driver.dispatch, addr_of_mut!(window), outer.0, 0);
         if let Some(fullscreen) = fullscreen_at_recovery {
             window.headless = 0;
             (*fields(current.0)).fullscreen = fullscreen;
-            let resumed = (driver.take)(addr_of_mut!(window.private.pending_config));
-            let fullscreen_only = std::mem::take(&mut window.private.pending_fullscreen_only);
-            assert_eq!(fullscreen_only, 1);
-            assert!(!resumed.is_null());
-            let resumed = Object(resumed);
+            let taken = driver.pending.take(window_ptr);
+            assert_eq!(taken.phase, 1);
+            assert_eq!(taken.current, 1);
+            assert!(!taken.config.is_null());
+            let resumed = Object(taken.config);
             run(
                 driver.dispatch,
                 addr_of_mut!(window),
                 resumed.0,
-                fullscreen_only,
+                taken.phase as c_int,
             );
         }
         trace.fullscreen = (*fields(current.0)).fullscreen;
         trace.placed = window.placed;
-        if !window.private.pending_config.is_null() {
-            trace.pending_request = (*fields(window.private.pending_config)).id;
-            (driver.queue)(addr_of_mut!(window.private.pending_config), null_mut());
+        let taken = driver.pending.take(window_ptr);
+        if !taken.config.is_null() {
+            trace.pending_request = (*fields(taken.config)).id;
+            drop(Object(taken.config));
         }
+        driver.pending.finalize(window_ptr);
     }
     trace
 }
@@ -430,8 +525,8 @@ unsafe fn fields(config: *mut c_void) -> *mut Config {
 }
 
 struct QueueProbe {
-    slot: *mut *mut c_void,
-    queue: Queue,
+    window: *mut Window,
+    pending: PendingDriver,
     replacement: *mut c_void,
     next: *mut c_void,
     events: Vec<c_uint>,
@@ -442,10 +537,13 @@ unsafe extern "C" fn finalize_first(data: *mut c_void, _dead: *mut c_void) {
     // this callback. No reference is kept across the nested queue call.
     unsafe {
         let probe = data.cast::<QueueProbe>();
-        let slot = (*probe).slot;
-        assert_eq!(*slot, (*probe).replacement);
+        let window = (*probe).window;
+        let pending = (*probe).pending;
+        let published = pending.take(window);
+        assert_eq!(published.config, (*probe).replacement);
         (*probe).events.push(3);
-        ((*probe).queue)(slot, (*probe).next);
+        pending.queue(window, (*probe).next, 0, false);
+        drop(Object(published.config));
     }
 }
 
@@ -465,10 +563,12 @@ unsafe extern "C" fn finalize_other(data: *mut c_void, _dead: *mut c_void) {
 
 fn queue_trace(driver: Driver) -> Vec<c_uint> {
     let mut window = Window::new(null_mut());
-    let slot = addr_of_mut!(window.private.pending_config);
+    let window = addr_of_mut!(window);
+    // SAFETY: The fixture is stationary and live until finalization below.
+    unsafe { driver.pending.init(window) };
     let mut probe = QueueProbe {
-        slot,
-        queue: driver.queue,
+        window,
+        pending: driver.pending,
         replacement: null_mut(),
         next: null_mut(),
         events: Vec::new(),
@@ -477,11 +577,11 @@ fn queue_trace(driver: Driver) -> Vec<c_uint> {
     let queue = |object| {
         // SAFETY: slot always holds an owned GObject reference or null. All
         // supplied objects remain alive throughout the synchronous call.
-        unsafe { (driver.queue)(slot, object) }
+        unsafe { driver.pending.queue(window, object, 0, false) }
     };
     let take = || {
         // SAFETY: Same slot invariant. The caller adopts the result.
-        unsafe { (driver.take)(slot) }
+        unsafe { driver.pending.take(window).config }
     };
     let (mut replace_event, mut later_event, mut take_event) = (
         FinalizeEvent {
@@ -522,22 +622,130 @@ fn queue_trace(driver: Driver) -> Vec<c_uint> {
     drop(first);
     probe.events.push(2);
     queue(replacement.0);
-    assert_eq!(window.private.pending_config, next.0);
     probe.events.push(4);
     drop(replacement);
     let next_pointer = next.0;
     drop(next);
     let taken = take();
     assert_eq!(taken, next_pointer);
-    assert!(window.private.pending_config.is_null());
+    assert!(take().is_null());
     probe.events.push(6);
     queue(later.0);
     drop(later);
-    queue(null_mut());
+    drop(Object(take()));
     drop(Object(taken));
     assert!(take().is_null());
     probe.events.push(9);
+    // SAFETY: The slot is initialized, still live, and empty.
+    unsafe { driver.pending.finalize(window) };
     probe.events
+}
+
+struct FinalizePending {
+    port: PendingPort,
+    slot: Slot,
+    replacement: *mut c_void,
+    generation: u64,
+    ran: bool,
+}
+
+unsafe extern "C" fn queue_during_finalize(data: *mut c_void, _: *mut c_void) {
+    // SAFETY: The fixture, finalizing slot and replacement are all live.
+    // Copy function inputs before invoking the foreign boundary.
+    unsafe {
+        let event = data.cast::<FinalizePending>();
+        let (port, slot, replacement, generation) = (
+            (*event).port,
+            (*event).slot,
+            (*event).replacement,
+            (*event).generation,
+        );
+        assert_eq!((port.queue)(slot, replacement, 0, generation, 0), 0);
+        assert!((port.take)(slot).config.is_null());
+        (*event).ran = true;
+    }
+}
+
+fn generated_pending_lifecycles(port: PendingPort) {
+    const STEPS: usize = 4096;
+    let inputs = [Object::new(), Object::new(), Object::new()];
+    let mut slot = [0; 5];
+    let slot = addr_of_mut!(slot);
+    // SAFETY: The inline slot remains stationary. The inputs have ordinary
+    // strong references and every take result is adopted immediately.
+    unsafe {
+        (port.init)(slot);
+        assert_eq!((port.queue)(slot, inputs[0].0, 0, 0, 0), 1);
+        assert_eq!((port.next)(slot), 1);
+        let stale = (port.take)(slot);
+        assert_eq!(
+            (stale.config, stale.phase, stale.current),
+            (inputs[0].0, 0, 0)
+        );
+        drop(Object(stale.config));
+        assert_eq!((port.queue)(slot, inputs[0].0, 1, 1, 0), 1);
+        assert_eq!((port.next)(slot), 2);
+        assert_eq!((port.queue)(slot, inputs[0].0, 2, 2, 0), 1);
+        let updated = (port.take)(slot);
+        assert_eq!(
+            (updated.config, updated.phase, updated.current),
+            (inputs[0].0, 2, 1)
+        );
+        drop(Object(updated.config));
+
+        let mut generation = 2;
+        let mut model = None;
+        let mut random = 0x7d58_50f1_u32;
+        for _ in 0..STEPS {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            match (random >> 22) % 4 {
+                0 => {
+                    generation += 1;
+                    assert_eq!((port.next)(slot), generation);
+                }
+                1 | 2 => {
+                    let value = inputs[(random >> 20) as usize % inputs.len()].0;
+                    let phase = (random >> 17) % 3;
+                    let keep = random & 0x4000 != 0;
+                    let proposed = generation - u64::from(random & 0x8000 != 0);
+                    let accepted = proposed == generation
+                        && !(keep && model.is_some_and(|(_, _, old)| old == generation));
+                    assert_eq!(
+                        (port.queue)(slot, value, phase, proposed, keep.into()),
+                        accepted.into()
+                    );
+                    if accepted {
+                        model = Some((value, phase, generation));
+                    }
+                }
+                _ => {
+                    let taken = (port.take)(slot);
+                    let actual = (taken.config, taken.phase, taken.current);
+                    if let Some((value, phase, old)) = model.take() {
+                        assert_eq!(actual, (value, phase, (old == generation).into()));
+                        drop(Object(taken.config));
+                    } else {
+                        assert_eq!(actual, (null_mut(), 0, 0));
+                    }
+                }
+            }
+        }
+
+        let last = Object::new();
+        let mut event = FinalizePending {
+            port,
+            slot,
+            replacement: inputs[0].0,
+            generation,
+            ran: false,
+        };
+        g_object_weak_ref(last.0, queue_during_finalize, addr_of_mut!(event).cast());
+        assert_eq!((port.queue)(slot, last.0, 2, generation, 0), 1);
+        drop(last);
+        (port.finalize)(slot);
+        assert!(event.ran);
+    }
+    println!("{STEPS} generated pending-config lifecycle operations");
 }
 
 // SAFETY: Linux loader API. Symbols are called only while the generated library
@@ -577,8 +785,10 @@ impl Library {
                 dispatch: Dispatcher::Reference(std::mem::transmute::<*mut c_void, Dispatch>(
                     self.symbol(c"meta_window_process_config"),
                 )),
-                queue: std::mem::transmute::<*mut c_void, Queue>(self.symbol(c"queue_reference")),
-                take: std::mem::transmute::<*mut c_void, Take>(self.symbol(c"take_reference")),
+                pending: PendingDriver::Reference(
+                    std::mem::transmute::<*mut c_void, Queue>(self.symbol(c"queue_reference")),
+                    std::mem::transmute::<*mut c_void, Take>(self.symbol(c"take_reference")),
+                ),
                 edges: std::mem::transmute::<*mut c_void, UpdateEdges>(
                     self.symbol(c"edges_reference"),
                 ),
@@ -593,12 +803,24 @@ impl Library {
                 dispatch: Dispatcher::Port(std::mem::transmute::<*mut c_void, NativeDispatch>(
                     self.symbol(c"gr8_process_window_config"),
                 )),
-                queue: std::mem::transmute::<*mut c_void, Queue>(
-                    self.symbol(c"gr8_queue_window_config"),
-                ),
-                take: std::mem::transmute::<*mut c_void, Take>(
-                    self.symbol(c"gr8_take_window_config"),
-                ),
+                pending: PendingDriver::Port(PendingPort {
+                    init: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Slot)>(
+                        self.symbol(c"gr8_init_window_config_slot"),
+                    ),
+                    finalize: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Slot)>(
+                        self.symbol(c"gr8_finalize_window_config_slot"),
+                    ),
+                    next: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Slot) -> u64>(
+                        self.symbol(c"gr8_next_window_config_generation"),
+                    ),
+                    queue: std::mem::transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(Slot, *mut c_void, c_uint, u64, c_int) -> c_int,
+                    >(self.symbol(c"gr8_queue_window_config")),
+                    take: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Slot) -> Taken>(
+                        self.symbol(c"gr8_take_window_config"),
+                    ),
+                }),
                 edges: std::mem::transmute::<*mut c_void, UpdateEdges>(
                     self.symbol(c"gr8_window_edge_constraints"),
                 ),
@@ -860,6 +1082,9 @@ fn main() {
     assert_eq!(expected_queue, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     if let Some(port) = port {
         assert_eq!(queue_trace(port), expected_queue);
+        if let PendingDriver::Port(pending) = port.pending {
+            generated_pending_lifecycles(pending);
+        }
     }
 
     let mut edge_cases = 0;

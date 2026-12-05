@@ -32,7 +32,7 @@ ownership or new non-Rust implementation code.
 | Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors, resolves live work-area monitors during topology changes, and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
-| Window state | Rust owns MetaWindowConfig data, dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Consolidate remaining dispatch adapters and port the remaining restoration and focus effects |
+| Window state | Rust owns MetaWindowConfig data and the pending request, dispatches config operations, sequences maximize, tile and fullscreen effects, and computes edge and restore geometry | Consolidate remaining dispatch adapters and port the remaining restoration and focus effects |
 | Workspaces | Rust computes layout and neighbors and controls activation, window membership, family and sticky moves, and manager lifecycle | Validate physical input and hotplug. Reduce native object adapters during the state ownership migration |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
@@ -280,16 +280,17 @@ window and request for the synchronous callbacks. Existing effects retain
 the same GObject and protocol call sites. Rust writes edge constraints
 directly into the four existing fields.
 
-Rust takes and replaces the strong reference in the existing pending slot.
-The idle move/resize callback takes the request before processing it,
-so a reentrant request can stay queued. When a tile or maximize callback
-removes the last active output, the dispatcher queues the request only if
-fullscreen still needs to change and the slot is empty. The same pending
-slot records that the idle callback should continue with fullscreen alone.
-This avoids reapplying tile, maximize or geometry when an output returns.
-A window that starts unmanaging stops at the next dispatcher boundary.
-The compositor's per-serial Wayland queue and monitor reconfiguration
-scheduler remain inherited.
+Rust owns the configuration generation and an optional request containing
+one strong GObject reference, its phase and the generation under which it
+was queued. `MetaWindowPrivate` reserves aligned inline space of up to
+40 bytes with no per-window allocation. Replacement publishes the complete
+request before releasing the old reference. Finalization closes the slot
+before dropping its reference. The idle path consumes a request, resumes it
+only if current, and retains a stale reference until the original scope ends.
+The initial Wayland and X11 setup still take ownership of any queued request.
+The fullscreen continuation resumes only unfinished work after an output
+returns. Geometry, commit, layout and membership generations remain separate.
+The protocol Wayland queue and monitor reconfiguration scheduler remain inherited.
 
 The native probe matched 768 dispatcher inputs, five focused geometry
 and defer cases, four callback mutation and reentry cases and 144
@@ -584,7 +585,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 5414 | 218823 | 2.41% |
+| Mutter core and backends | 5544 | 218837 | 2.47% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -228,6 +228,15 @@ dispatcher, queue, and edge updater extracted from the pinned 51.1 commit.
 The native fixture supplies observable window effects and uses real GObjects
 in the pending slot.
 
+The pending-slot probe covers 4,096 deterministic operations using real
+GObjects. It checks stale generations, phase changes to the same object,
+replacement before a nested weak-notification callback, and blocking
+replacement during finalization. The standalone Rust and C fixture passed
+ASan with leak detection. UBSan additionally covered the C fixture.
+The required `close-pending-headless` stacking case closes Wayland and
+XWayland windows while configure requests are deferred, restores an output,
+and verifies geometry and focus on newly mapped clients on both builds.
+
 ```bash
 set -euo pipefail
 rustc --edition 2024 -D warnings checks/window-dispatch-parity.rs \
