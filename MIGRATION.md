@@ -292,6 +292,12 @@ The fullscreen continuation resumes only unfinished work after an output
 returns. Geometry, commit, layout and membership generations remain separate.
 The protocol Wayland queue and monitor reconfiguration scheduler remain inherited.
 
+The dispatcher reads its generation directly from the pinned Rust slot
+before applying effects and again after reentrant tile or maximize effects.
+This removes one of eight native query cases and two Rust/C transitions
+per generation check. Native application and geometry adapters still
+query the generation where they perform their own freshness checks.
+
 The native probe matched 768 dispatcher inputs, five focused geometry
 and defer cases, four callback mutation and reentry cases and 144
 edge-constraint inputs. Four lifecycle cases, two fullscreen continuation
@@ -563,6 +569,23 @@ recomputed the frame to (0, 177) and 349 × 200. Further pointer motion
 and grab completion left the frame at (0, 177) and 250 × 200. Protocol
 traces show the client buffer scale sequence 1, 2 and 1.
 
+## Remaining state ownership
+
+| Native owner | Storage and lifetime | Candidate Rust boundary |
+| --- | --- | --- |
+| [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. It stores frame restore rectangles, unconstrained and buffer geometry, placement state, size hints, edge constraints, visibility, focus and workspace flags. Protocol subclasses still own the surface and configure queue or the X11 and frame state. | Move geometry and restore data behind one owner first. Keep native virtual methods and C-facing accessors while protocol stores still read or update it. Keep workspace identity and focus changes transactional across objects. |
+| [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Its focused and pointer-target windows are observed identities with unmanage handling. [Private storage](mutter/src/core/display.c) holds the focus operation, notification and pointer-rest state. | Port the bounded focus transaction state first. Reuse managed window identities and the existing backend handoff for X11 and Wayland. Leave display registration and session teardown as a later slice. |
+| [MetaWorkspace](mutter/src/core/workspace-private.h) | Owns membership and MRU list nodes with borrowed windows. It owns work-area rectangles, edge and region lists, strut copies and cache entries keyed by current logical monitors. It borrows its manager and display. | Start with the work-area cache and its invalidation contract. Keep membership and MRU as a separate port with a single transaction across the affected workspace and window. |
+| [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | The final GObject owns the workspace collection. The active pointer identifies a workspace in it. The manager stores layout, activation, lifecycle and work-area generations and the scoped activation adapter. | Move layout and generations first. Port the collection and active identity together after the workspace APIs can publish membership and notifications without exposing list links. |
+
+Begin with the manager layout and generations. Port the workspace work-area
+cache after converting its borrowed region consumers, then port the display
+focus transaction and the window geometry store. Keep membership and manager
+collection changes paired across their notification boundaries.
+Leave the backend objects for separate ports once the common owners are
+stable. Pin C objects required for an individual effect, release the Rust
+borrow before callbacks, and revalidate the same generation after reentry.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party
@@ -585,7 +608,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 5544 | 218837 | 2.47% |
+| Mutter core and backends | 5550 | 218837 | 2.47% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

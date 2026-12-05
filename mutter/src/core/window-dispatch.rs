@@ -18,7 +18,6 @@ enum Query {
     FullscreenChanged = 4,
     FloatingGeometry = 5,
     HasPosition = 6,
-    Superseded = 7,
 }
 
 #[derive(Clone, Copy)]
@@ -55,10 +54,11 @@ impl Phase {
 fn dispatch<T>(
     context: &mut T,
     phase: Phase,
+    mut is_current: impl FnMut() -> bool,
     mut query: impl FnMut(&mut T, Query) -> bool,
     mut apply: impl FnMut(&mut T, Action),
 ) {
-    if query(context, Query::Unmanaging) || query(context, Query::Superseded) {
+    if query(context, Query::Unmanaging) || !is_current() {
         return;
     }
     if query(context, Query::Defer) {
@@ -85,7 +85,7 @@ fn dispatch<T>(
 
     // Applying a change can emit GObject signals. Stop on teardown and
     // check whether the live state still needs the fullscreen operation.
-    if applied && (query(context, Query::Unmanaging) || query(context, Query::Superseded)) {
+    if applied && (query(context, Query::Unmanaging) || !is_current()) {
         return;
     }
     if query(context, Query::FullscreenChanged) {
@@ -108,13 +108,16 @@ fn dispatch<T>(
 
 /// # Safety
 ///
-/// The caller keeps the opaque context, window and request alive for the
-/// synchronous call. The callbacks handle the Query and Action values above
-/// and may reenter with an independent call context.
+/// The caller keeps the opaque context, initialized slot, window and request
+/// alive on the compositor thread for the synchronous call. The callbacks
+/// handle the Query and Action values above and may reenter with an
+/// independent call context.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_process_window_config(
     mut context: *mut c_void,
     phase: c_uint,
+    slot: *const ConfigSlot,
+    generation: u64,
     probe: unsafe extern "C" fn(*mut c_void, c_uint) -> c_int,
     apply: unsafe extern "C" fn(*mut c_void, c_uint),
 ) {
@@ -124,6 +127,9 @@ unsafe extern "C" fn gr8_process_window_config(
     dispatch(
         &mut context,
         phase,
+        // SAFETY: The pinned slot is readable on this thread. No borrow
+        // survives a callback, so each check sees any nested generation.
+        || unsafe { (*slot).generation == generation },
         |context, query| {
             // SAFETY: C owns the live context and implements every Query.
             unsafe { probe(*context, query as c_uint) != 0 }
@@ -505,7 +511,6 @@ mod tests {
         fn query(&mut self, query: Query) -> bool {
             match query {
                 Query::Unmanaging => self.count > 0 && self.unmanages_after_tile,
-                Query::Superseded => false,
                 Query::Defer => self.count > 0 && self.headless_after_tile,
                 Query::TileChanged | Query::MaximizeChanged => true,
                 Query::FullscreenChanged => self.fullscreen_differs,
@@ -538,6 +543,7 @@ mod tests {
         dispatch(
             &mut unchanged,
             Phase::Request,
+            || true,
             Fixture::query,
             Fixture::apply,
         );
@@ -550,6 +556,7 @@ mod tests {
         dispatch(
             &mut newly_changed,
             Phase::Request,
+            || true,
             Fixture::query,
             Fixture::apply,
         );
@@ -567,6 +574,7 @@ mod tests {
         dispatch(
             &mut disconnected,
             Phase::Request,
+            || true,
             Fixture::query,
             Fixture::apply,
         );
@@ -581,7 +589,13 @@ mod tests {
         let mut closed = fixture();
         closed.headless_after_tile = true;
         closed.unmanages_after_tile = true;
-        dispatch(&mut closed, Phase::Request, Fixture::query, Fixture::apply);
+        dispatch(
+            &mut closed,
+            Phase::Request,
+            || true,
+            Fixture::query,
+            Fixture::apply,
+        );
         assert!(matches!(closed.actions, [Some(Action::Tile), None, None]));
     }
 
@@ -591,6 +605,7 @@ mod tests {
         dispatch(
             &mut outstanding,
             Phase::Fullscreen,
+            || true,
             Fixture::query,
             Fixture::apply,
         );
@@ -604,6 +619,7 @@ mod tests {
         dispatch(
             &mut satisfied,
             Phase::Fullscreen,
+            || true,
             Fixture::query,
             Fixture::apply,
         );

@@ -141,7 +141,9 @@ impl Window {
 type Dispatch = unsafe extern "C" fn(*mut Window, *mut c_void);
 type NativeDispatch = unsafe extern "C" fn(
     *mut c_void,
-    c_int,
+    c_uint,
+    *const [u64; 5],
+    u64,
     unsafe extern "C" fn(*mut c_void, c_uint) -> c_int,
     unsafe extern "C" fn(*mut c_void, c_uint),
 );
@@ -182,12 +184,13 @@ impl PendingDriver {
     }
 
     // SAFETY: The caller holds the config and maintains window storage live
-    // across potential reentry. Trace comparisons use initial generation zero.
+    // across potential reentry.
     unsafe fn queue(
         self,
         window: *mut Window,
         config: *mut c_void,
         phase: c_uint,
+        generation: u64,
         keep_current: bool,
     ) -> bool {
         unsafe {
@@ -201,7 +204,7 @@ impl PendingDriver {
                         addr_of_mut!((*window).config_slot),
                         config,
                         phase,
-                        0,
+                        generation,
                         keep_current.into(),
                     ) != 0
                 }
@@ -258,30 +261,41 @@ struct Context {
 struct NativeCall {
     window: *mut Window,
     config: *mut c_void,
-    fullscreen_only: c_int,
+    phase: c_uint,
+    generation: u64,
 }
 
 // SAFETY: Each dispatch and all nested calls use live scoped mock windows and
 // requests. Transient callback context pointers are never retained.
-unsafe fn run(
-    dispatch: Dispatcher,
-    window: *mut Window,
-    config: *mut c_void,
-    fullscreen_only: c_int,
-) {
-    match dispatch {
-        Dispatcher::Reference(reference) => {
-            assert_eq!(fullscreen_only, 0);
+unsafe fn run(driver: Driver, window: *mut Window, config: *mut c_void, phase: c_uint) {
+    match (driver.dispatch, driver.pending) {
+        (Dispatcher::Reference(reference), PendingDriver::Reference(..)) => {
+            assert_eq!(phase, 0);
             unsafe { reference(window, config) };
         }
-        Dispatcher::Port(port) => {
-            let mut context = NativeCall {
-                window,
-                config,
-                fullscreen_only,
-            };
-            unsafe { port(addr_of_mut!(context).cast(), fullscreen_only, probe, apply) };
+        (Dispatcher::Port(dispatch), PendingDriver::Port(pending)) => {
+            // SAFETY: The fixture initializes this slot before dispatch and
+            // leaves it pinned through every synchronous nested operation.
+            unsafe {
+                let slot = addr_of_mut!((*window).config_slot);
+                let generation = (pending.next)(slot);
+                let mut context = NativeCall {
+                    window,
+                    config,
+                    phase,
+                    generation,
+                };
+                dispatch(
+                    addr_of_mut!(context).cast(),
+                    phase,
+                    slot,
+                    generation,
+                    probe,
+                    apply,
+                );
+            }
         }
+        _ => unreachable!("a fixture uses one driver for dispatch and queue ownership"),
     }
 }
 
@@ -300,7 +314,6 @@ unsafe extern "C" fn probe(context: *mut c_void, id: c_uint) -> c_int {
             4 => (requested.fullscreen != current.fullscreen).into(),
             5 => (requested.floating != 0 && (*window).override_redirect == 0).into(),
             6 => requested.positioned,
-            7 => 0,
             _ => panic!("unknown query {id}"),
         }
     }
@@ -313,12 +326,13 @@ unsafe extern "C" fn apply(context: *mut c_void, id: c_uint) {
         let NativeCall {
             window,
             config,
-            fullscreen_only,
+            phase,
+            generation,
         } = *context.cast::<NativeCall>();
         let pending = (*(*window).context.cast::<Context>()).driver.pending;
         match id {
             0 => {
-                if pending.queue(window, config, fullscreen_only as c_uint, false) {
+                if pending.queue(window, config, phase, generation, false) {
                     emit(window, config, QUEUE, ZERO_RECT);
                 }
             }
@@ -331,7 +345,7 @@ unsafe extern "C" fn apply(context: *mut c_void, id: c_uint) {
             }
             5 => emit(window, config, RESIZE, MOVE_RECT),
             6 => {
-                if pending.queue(window, config, 1, true) {
+                if pending.queue(window, config, 1, generation, true) {
                     emit(window, config, QUEUE, ZERO_RECT);
                 }
             }
@@ -359,7 +373,7 @@ unsafe extern "C" fn emit(
         match event {
             QUEUE => {
                 if let PendingDriver::Reference(..) = driver.pending {
-                    driver.pending.queue(window, config, 0, false);
+                    driver.pending.queue(window, config, 0, 0, false);
                 }
             }
             TILE => {}
@@ -384,7 +398,7 @@ unsafe extern "C" fn emit(
                     (*window).headless = 1;
                 }
                 (*trace).events.push(ENTER_NESTED);
-                run(driver.dispatch, window, nested, 0);
+                run(driver, window, nested, 0);
                 (*trace).events.push(EXIT_NESTED);
             }
         }
@@ -437,7 +451,7 @@ fn evaluate_through_recovery(
     unsafe {
         let window_ptr = addr_of_mut!(window);
         driver.pending.init(window_ptr);
-        run(driver.dispatch, addr_of_mut!(window), outer.0, 0);
+        run(driver, window_ptr, outer.0, 0);
         if let Some(fullscreen) = fullscreen_at_recovery {
             window.headless = 0;
             (*fields(current.0)).fullscreen = fullscreen;
@@ -446,12 +460,7 @@ fn evaluate_through_recovery(
             assert_eq!(taken.current, 1);
             assert!(!taken.config.is_null());
             let resumed = Object(taken.config);
-            run(
-                driver.dispatch,
-                addr_of_mut!(window),
-                resumed.0,
-                taken.phase as c_int,
-            );
+            run(driver, window_ptr, resumed.0, taken.phase);
         }
         trace.fullscreen = (*fields(current.0)).fullscreen;
         trace.placed = window.placed;
@@ -542,7 +551,7 @@ unsafe extern "C" fn finalize_first(data: *mut c_void, _dead: *mut c_void) {
         let published = pending.take(window);
         assert_eq!(published.config, (*probe).replacement);
         (*probe).events.push(3);
-        pending.queue(window, (*probe).next, 0, false);
+        pending.queue(window, (*probe).next, 0, 0, false);
         drop(Object(published.config));
     }
 }
@@ -577,7 +586,7 @@ fn queue_trace(driver: Driver) -> Vec<c_uint> {
     let queue = |object| {
         // SAFETY: slot always holds an owned GObject reference or null. All
         // supplied objects remain alive throughout the synchronous call.
-        unsafe { driver.pending.queue(window, object, 0, false) }
+        unsafe { driver.pending.queue(window, object, 0, 0, false) }
     };
     let take = || {
         // SAFETY: Same slot invariant. The caller adopts the result.
@@ -985,16 +994,6 @@ fn main() {
             &[TILE, ENTER_NESTED, FULLSCREEN, EXIT_NESTED][..],
             1,
         ),
-        (
-            MAXIMIZE_CHANGED,
-            0,
-            0,
-            1,
-            MAXIMIZE,
-            Effect::DispatchNested,
-            &[MAXIMIZE, ENTER_NESTED, FULLSCREEN, EXIT_NESTED, FULLSCREEN][..],
-            0,
-        ),
     ] {
         let trace = compare(Scenario {
             conditions: READY | FLOATING | conditions,
@@ -1006,6 +1005,32 @@ fn main() {
         });
         assert_eq!(trace.events, expected);
         assert_eq!(trace.fullscreen, final_fullscreen);
+    }
+
+    // A real nested dispatch advances the shared slot's generation. When
+    // maximize resumes, it must preserve the newer request's fullscreen
+    // state, while pinned Mutter still applies the older fullscreen change.
+    let superseded = Scenario {
+        conditions: READY | FLOATING | MAXIMIZE_CHANGED,
+        nested_fullscreen: 1,
+        trigger: MAXIMIZE,
+        effect: Effect::DispatchNested,
+        ..Scenario::default()
+    };
+    let original = evaluate(reference, superseded);
+    assert_eq!(
+        original.events,
+        [MAXIMIZE, ENTER_NESTED, FULLSCREEN, EXIT_NESTED, FULLSCREEN],
+    );
+    assert_eq!(original.fullscreen, 0);
+    if let Some(port) = port {
+        let current = evaluate(port, superseded);
+        assert_eq!(
+            current.events,
+            [MAXIMIZE, ENTER_NESTED, FULLSCREEN, EXIT_NESTED],
+        );
+        assert_eq!(current.fullscreen, 1);
+        assert_eq!(current.pending_request, 0);
     }
 
     // The pinned implementation continued to fullscreen after a synchronous

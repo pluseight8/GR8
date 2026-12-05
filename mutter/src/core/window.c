@@ -9604,7 +9604,6 @@ typedef enum
   GR8_CONFIG_FULLSCREEN_CHANGED = 4,
   GR8_CONFIG_FLOATING_GEOMETRY = 5,
   GR8_CONFIG_HAS_POSITION = 6,
-  GR8_CONFIG_SUPERSEDED = 7,
 } Gr8ConfigQuery;
 
 typedef enum
@@ -9619,10 +9618,12 @@ typedef enum
 } Gr8ConfigAction;
 
 __attribute__ ((visibility ("hidden")))
-void gr8_process_window_config (gpointer   context,
-                                guint      phase,
-                                gboolean (*probe) (gpointer context, guint query),
-                                void     (*apply) (gpointer context, guint action));
+void gr8_process_window_config (gpointer             context,
+                                guint                phase,
+                                const Gr8ConfigSlot *slot,
+                                guint64              generation,
+                                gboolean           (*probe) (gpointer context, guint query),
+                                void               (*apply) (gpointer context, guint action));
 
 static gboolean
 gr8_config_probe (gpointer context,
@@ -9636,8 +9637,6 @@ gr8_config_probe (gpointer context,
     {
     case GR8_CONFIG_UNMANAGING:
       return window->unmanaging;
-    case GR8_CONFIG_SUPERSEDED:
-      return gr8_config_is_superseded (dispatch);
     case GR8_CONFIG_DEFER:
       return gr8_config_should_defer (window);
     case GR8_CONFIG_TILE_CHANGED:
@@ -9708,7 +9707,8 @@ meta_window_dispatch_config (MetaWindow       *window,
   g_autoptr (MetaWindowConfig) held_config = g_object_ref (config);
   Gr8ConfigDispatch dispatch = { held_window, held_config, phase, serial };
 
-  gr8_process_window_config (&dispatch, phase, gr8_config_probe, gr8_config_apply);
+  gr8_process_window_config (&dispatch, phase, &priv->config_slot, serial,
+                             gr8_config_probe, gr8_config_apply);
 }
 
 void

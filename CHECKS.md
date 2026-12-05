@@ -237,6 +237,11 @@ The required `close-pending-headless` stacking case closes Wayland and
 XWayland windows while configure requests are deferred, restores an output,
 and verifies geometry and focus on newly mapped clients on both builds.
 
+The dispatch comparison advances the production slot generation during
+a nested fullscreen request from a maximize callback. The reference
+then sends a second fullscreen action from the outer request. GR8
+preserves the nested result and leaves no pending request.
+
 ```bash
 set -euo pipefail
 rustc --edition 2024 -D warnings checks/window-dispatch-parity.rs \
