@@ -23,6 +23,18 @@ api! {
     window_get_tile_match(Object) -> Object;
     window_tile(Object, c_uint);
     window_is_hidden(Object) -> c_int;
+    window_get_maximize_flags(Object) -> c_uint;
+    window_get_frame_rect(Object, *mut Rect);
+    window_get_work_area_current_monitor(Object, *mut Rect);
+}
+
+#[repr(C)]
+#[derive(Default, Debug)]
+struct Rect {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
 }
 
 static API: OnceLock<Api> = OnceLock::new();
@@ -33,6 +45,8 @@ fn api() -> &'static Api {
 
 #[derive(Clone, Copy, Debug)]
 enum Stage {
+    Show,
+    Left,
     Pair,
     Hide,
     Close,
@@ -60,18 +74,45 @@ unsafe extern "C" fn unmanaged(_: Object, _: Object) {
 unsafe extern "C" fn poll(_: Object) -> c_int {
     let mut p = PROBE.get().unwrap();
     let [left, right, other] = p.windows;
-    assert!(
-        Instant::now() < p.deadline,
-        "tiling partner timeout at {:?}",
-        p.stage
-    );
     // SAFETY: The single compositor thread drives this timeout. Objects
-    // have independent references; no Rust borrow crosses a signal.
+    // have independent references. The geometry getters fill four C ints
+    // synchronously. No Rust borrow crosses a signal.
     unsafe {
+        let mut a = Rect::default();
+        let mut b = Rect::default();
+        if matches!(p.stage, Stage::Show | Stage::Left | Stage::Pair) {
+            (api().window_get_frame_rect)(left, &mut a);
+            (api().window_get_frame_rect)(right, &mut b);
+        }
+        assert!(
+            Instant::now() < p.deadline,
+            "tiling partner timeout at {:?}, left={a:?}, right={b:?}",
+            p.stage
+        );
         match p.stage {
+            Stage::Show => {
+                if (api().window_is_hidden)(left) != 0 || (api().window_is_hidden)(right) != 0 {
+                    return 1;
+                }
+                (api().window_tile)(left, 1);
+                p.stage = Stage::Left;
+            }
+            Stage::Left => {
+                let mut area = Rect::default();
+                (api().window_get_work_area_current_monitor)(left, &mut area);
+                if (api().window_get_maximize_flags)(left) != 2
+                    || (a.x, a.y, a.width, a.height)
+                        != (area.x, area.y, area.width / 2, area.height)
+                {
+                    return 1;
+                }
+                (api().window_tile)(right, 2);
+                p.stage = Stage::Pair;
+            }
             Stage::Pair => {
                 if (api().window_get_tile_match)(left) != right
                     || (api().window_get_tile_match)(right) != left
+                    || (a.x + a.width, a.y, a.height) != (b.x, b.y, b.height)
                 {
                     return 1;
                 }
@@ -141,13 +182,11 @@ pub(super) unsafe fn run(display: Object, windows: [Object; 3]) {
         }
         connect(b, c"unmanaged", unmanaged as *const c_void);
         (api().window_change_workspace)(c, other);
-        (api().window_tile)(a, 1);
-        (api().window_tile)(b, 2);
         PROBE.set(Some(Probe {
             display,
             other,
             windows,
-            stage: Stage::Pair,
+            stage: Stage::Show,
             deadline: Instant::now() + Duration::from_secs(5),
         }));
         g_timeout_add(20, poll, ptr::null_mut());

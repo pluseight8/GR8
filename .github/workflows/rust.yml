@@ -115,7 +115,8 @@ jobs:
           for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest meson.build \
             stacking/close-pending-headless.metatest \
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
-            stacking/sloppy-focus-pointer-rest.metatest stacking/unminimize.metatest \
+            stacking/sloppy-focus-pointer-rest.metatest stacking/sloppy-focus-auto-raise.metatest \
+            stacking/unminimize.metatest \
             stacking/workspace-modal-family.metatest stacking/workspace-drag.metatest \
             gr8/mixed-scale-resize/interactive-resize.metatest gr8/mixed-scale-resize/monitors.xml \
             gr8/mixed-scale-resize/workspace-hotplug.metatest \
@@ -439,6 +440,8 @@ jobs:
           for tree in original mutter; do
             mkdir -p "build/focus-activation-live/$tree"
             for mode in wayland-replay x11-stale; do
+              rm -f "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY.lock" \
+                "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.*
               timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" <<'SESSION' || status=1
           set -euo pipefail
           workspace="$PWD"
@@ -463,15 +466,17 @@ jobs:
             sleep .1
           done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
           if [[ "$2" == wayland-replay ]]; then
-            gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
             WAYLAND_DEBUG=client "$workspace/build/focus-client/debug/examples/wayland-activation-replay" \
               > "$log-trace.log" 2> "$log-client.log"
           else
             DISPLAY=$(sed -nE 's/.*Using public X11 display (:[[:digit:]]+),.*/\1/p' "$log-compositor.log")
             XAUTHORITY=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type f -name '.mutter-Xwaylandauth.*')
-            test -S "/tmp/.X11-unix/X${DISPLAY#:}"
-            test -s "$XAUTHORITY"
+            if [[ -z "$DISPLAY" || ! -S "/tmp/.X11-unix/X${DISPLAY#:}" || ! -s "$XAUTHORITY" ]]; then
+              echo "XWayland display or authority is unavailable in $1/$2" >&2
+              exit 1
+            fi
             export DISPLAY XAUTHORITY
             GR8_XWAYLAND_STATE_TEST=stale-activation "$workspace/build/probe-xwayland-geometry" \
               > "$log-trace.log" 2> "$log-client.log"

@@ -2,7 +2,9 @@ resize_monitor default 800 600
 set_pref focus-mode sloppy
 set_pref focus-change-on-pointer-rest false
 set_pref auto-raise true
-set_pref auto-raise-delay 25
+# Allow the immediate stacking assertion to run before the real timer
+# expires even on a contended CI runner.
+set_pref auto-raise-delay 250
 
 move_cursor_to 150 50
 wait
@@ -44,7 +46,7 @@ move_cursor_to 50 50
 assert_stacking w/0 w/1
 assert_focused w/0
 
-sleep 50
+sleep 350
 
 assert_stacking w/1 w/0
 assert_focused w/0

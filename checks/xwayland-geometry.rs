@@ -1079,6 +1079,13 @@ fn check_geometry_reentry(connection: &Connection, mode: &str) {
 }
 
 fn check_focus_reentry(connection: &Connection) {
+    if std::env::var("GR8_FOCUS_TRACE").as_deref() == Ok("tile-partner") {
+        // The first X client can map before Mutter selects MapRequest.
+        // Startup adoption then skips the configure that enables tiling.
+        // Wait for WM_STATE on a disposable window before mapping the pair.
+        let warmup = Client::open(connection, SizeHints::default(), 200, 160);
+        warmup.wait_for("tile setup window managed", |_| true);
+    }
     let titles = [c"GR8 Focus A", c"GR8 Focus B", c"GR8 Focus C"];
     let mut windows = titles.map(|title| {
         let client = Client::open(connection, SizeHints::default(), 300, 240);

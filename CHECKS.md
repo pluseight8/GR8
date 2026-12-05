@@ -118,6 +118,13 @@ request. The shared test fixture now sets the GTK default size to
 event barrier after focusing its decorated window. All original
 geometry and stack assertions still run once against each build.
 
+The shared sloppy-focus auto-raise case uses a 250 ms delay and retains
+both its immediate and post-timeout stacking assertions. The 25 ms delay
+allowed a contended runner to advance the timer before the immediate
+assertion in pinned Mutter 51.1. The native activation scenarios clear
+each private session's socket and XWayland authority files before launch
+and wait for the compositor's D-Bus service on both backends.
+
 The workflow runs this case with `WAYLAND_DEBUG=client`, runs the other
 geometry tests for both builds even if a case fails, and uploads their
 JUnit logs for the failed attempt. Those logs include client protocol
@@ -214,6 +221,11 @@ operations over eight independent objects. A GR8-only check performs
 XWayland checks compare tile partner lookup after a close on an inactive
 workspace. The reference reports the old partner while the observer keeps it
 allocated, and GR8 reports no partner.
+
+The XWayland case first maps a disposable window to finish X11 window
+manager startup. The observer waits for the left tile's placement before
+requesting the right tile and verifies the common edge before hiding the
+workspace. The same setup runs against both builds.
 
 The standalone probe also passed with ASan and leak detection on the Rust
 owner, Rust probe and both C configuration adapters. UBSan additionally
