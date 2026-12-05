@@ -448,65 +448,41 @@ workspace_switch_sound (MetaWorkspace *from,
                         MetaWorkspace *to)
 {
   MetaSoundPlayer *player;
-  MetaWorkspaceLayout layout;
-  int n_workspaces;
-  int from_idx, to_idx;
-  int i;
-  int x, y;
+  MetaMotionDirection direction;
   const char *sound_name;
 
-  n_workspaces = meta_workspace_manager_get_n_workspaces (from->manager);
-  from_idx = meta_workspace_index(from);
-  to_idx = meta_workspace_index(to);
-
-  meta_workspace_manager_calc_workspace_layout (from->manager,
-                                                n_workspaces,
-                                                from_idx,
-                                                &layout);
-
-  for (i = 0; i < n_workspaces; i++)
-    {
-      if (layout.grid[i] == to_idx)
-        break;
-    }
-
-  if (i >= n_workspaces)
+  if (!meta_workspace_manager_get_switch_sound_direction (from->manager,
+                                                           meta_workspace_index (from),
+                                                           meta_workspace_index (to),
+                                                           &direction))
     {
       g_warning ("Failed to find destination workspace in layout");
-      goto finish;
+      return;
     }
 
-  y = i / layout.cols;
-  x = i % layout.cols;
-
-  /* We priorize horizontal over vertical movements here. The
-     rationale for this is that horizontal movements are probably more
-     interesting for sound effects because speakers are usually
-     positioned on a horizontal and not a vertical axis. i.e. your
-     spatial "Woosh!" effects will easily be able to encode horizontal
-     movement but not such much vertical movement. */
-
-  if (x < layout.current_col)
-    sound_name = "desktop-switch-left";
-  else if (x > layout.current_col)
-    sound_name = "desktop-switch-right";
-  else if (y < layout.current_row)
-    sound_name = "desktop-switch-up";
-  else if (y > layout.current_row)
-    sound_name = "desktop-switch-down";
-  else
+  switch (direction)
     {
+    case META_MOTION_LEFT:
+      sound_name = "desktop-switch-left";
+      break;
+    case META_MOTION_RIGHT:
+      sound_name = "desktop-switch-right";
+      break;
+    case META_MOTION_UP:
+      sound_name = "desktop-switch-up";
+      break;
+    case META_MOTION_DOWN:
+      sound_name = "desktop-switch-down";
+      break;
+    default:
       g_warn_if_reached ();
-      goto finish;
+      return;
     }
 
   player = meta_display_get_sound_player (from->display);
   meta_sound_player_play_from_theme (player,
                                      sound_name, _("Workspace switched"),
                                      NULL);
-
- finish:
-  meta_workspace_manager_free_workspace_layout (&layout);
 }
 
 static void
@@ -1272,63 +1248,17 @@ MetaWorkspace*
 meta_workspace_get_neighbor (MetaWorkspace      *workspace,
                              MetaMotionDirection direction)
 {
-  MetaWorkspaceLayout layout;
-  int i, current_space, num_workspaces;
-  gboolean ltr;
-
-  current_space = meta_workspace_index (workspace);
-  num_workspaces = meta_workspace_manager_get_n_workspaces (workspace->manager);
-  meta_workspace_manager_calc_workspace_layout (workspace->manager, num_workspaces,
-                                                current_space, &layout);
+  int current_space = meta_workspace_index (workspace);
+  int neighbor;
 
   meta_topic (META_DEBUG_WORKSPACES,
               "Getting neighbor of %d in direction %s",
               current_space, meta_motion_direction_to_string (direction));
 
-  ltr = (clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_LTR);
-
-  switch (direction)
-    {
-    case META_MOTION_LEFT:
-      layout.current_col -= ltr ? 1 : -1;
-      break;
-    case META_MOTION_RIGHT:
-      layout.current_col += ltr ? 1 : -1;
-      break;
-    case META_MOTION_UP:
-      layout.current_row -= 1;
-      break;
-    case META_MOTION_DOWN:
-      layout.current_row += 1;
-      break;
-    default:;
-    }
-
-  if (layout.current_col < 0)
-    layout.current_col = 0;
-  if (layout.current_col >= layout.cols)
-    layout.current_col = layout.cols - 1;
-  if (layout.current_row < 0)
-    layout.current_row = 0;
-  if (layout.current_row >= layout.rows)
-    layout.current_row = layout.rows - 1;
-
-  i = layout.grid[layout.current_row * layout.cols + layout.current_col];
-
-  if (i < 0)
-    i = current_space;
-
-  if (i >= num_workspaces)
-    meta_bug ("calc_workspace_layout left an invalid (too-high) workspace number %d in the grid",
-              i);
-
-  meta_topic (META_DEBUG_WORKSPACES,
-              "Neighbor workspace is %d at row %d col %d",
-              i, layout.current_row, layout.current_col);
-
-  meta_workspace_manager_free_workspace_layout (&layout);
-
-  return meta_workspace_manager_get_workspace_by_index (workspace->manager, i);
+  neighbor =
+    meta_workspace_manager_get_neighbor_index (workspace->manager, current_space, direction,
+                                                clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_LTR);
+  return meta_workspace_manager_get_workspace_by_index (workspace->manager, neighbor);
 }
 
 static gboolean

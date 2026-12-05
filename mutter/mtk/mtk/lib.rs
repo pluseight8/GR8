@@ -55,3 +55,7 @@ mod window_pipeline;
 #[cfg(test)]
 #[path = "../../src/core/window-state.rs"]
 mod window_state;
+
+#[cfg(test)]
+#[path = "../../src/core/workspace-layout.rs"]
+mod workspace_layout;

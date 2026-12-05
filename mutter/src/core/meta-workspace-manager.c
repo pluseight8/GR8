@@ -623,252 +623,112 @@ meta_workspace_manager_corner_to_string (MetaDisplayCorner corner)
 }
 #endif /* WITH_VERBOSE_MODE */
 
+typedef struct
+{
+  int rows;
+  int columns;
+  int workspaces;
+  guint corner;
+  gboolean vertical;
+} Gr8WorkspaceGrid;
+
+typedef struct
+{
+  int index;
+  int row;
+  int column;
+} Gr8WorkspaceNeighbor;
+
+typedef struct
+{
+  gboolean found;
+  int direction;
+} Gr8WorkspaceSoundDirection;
+
+G_STATIC_ASSERT (META_DISPLAY_TOPLEFT == 0);
+G_STATIC_ASSERT (META_DISPLAY_TOPRIGHT == 1);
+G_STATIC_ASSERT (META_DISPLAY_BOTTOMLEFT == 2);
+G_STATIC_ASSERT (META_DISPLAY_BOTTOMRIGHT == 3);
+G_STATIC_ASSERT (META_MOTION_UP == -1);
+G_STATIC_ASSERT (META_MOTION_DOWN == -2);
+G_STATIC_ASSERT (META_MOTION_LEFT == -3);
+G_STATIC_ASSERT (META_MOTION_RIGHT == -4);
+G_STATIC_ASSERT (META_MOTION_UP_LEFT == -5);
+G_STATIC_ASSERT (META_MOTION_UP_RIGHT == -6);
+G_STATIC_ASSERT (META_MOTION_DOWN_LEFT == -7);
+G_STATIC_ASSERT (META_MOTION_DOWN_RIGHT == -8);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWorkspaceLayout, cols) == sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWorkspaceLayout, grid) == 2 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWorkspaceLayout, grid_area) ==
+                 2 * sizeof (int) + sizeof (int *));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWorkspaceLayout, current_row) ==
+                 3 * sizeof (int) + sizeof (int *));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWorkspaceLayout, current_col) ==
+                 4 * sizeof (int) + sizeof (int *));
+
+__attribute__ ((visibility ("hidden")))
+MetaWorkspaceLayout gr8_workspace_layout_build (Gr8WorkspaceGrid grid,
+                                                int              current,
+                                                int *          (*allocate) (gsize));
+
+__attribute__ ((visibility ("hidden")))
+Gr8WorkspaceNeighbor gr8_workspace_layout_neighbor (Gr8WorkspaceGrid grid,
+                                                   int              current,
+                                                   int              direction,
+                                                   gboolean         ltr);
+
+__attribute__ ((visibility ("hidden")))
+int gr8_workspace_layout_switch_direction (Gr8WorkspaceGrid grid,
+                                           int              from,
+                                           int              to,
+                                           gboolean         rtl);
+
+__attribute__ ((visibility ("hidden")))
+Gr8WorkspaceSoundDirection gr8_workspace_layout_sound_direction (Gr8WorkspaceGrid grid,
+                                                                 int              from,
+                                                                 int              to);
+
+static Gr8WorkspaceGrid
+get_workspace_grid (MetaWorkspaceManager *workspace_manager,
+                    int                   num_workspaces)
+{
+  return (Gr8WorkspaceGrid) {
+    .rows = workspace_manager->rows_of_workspaces,
+    .columns = workspace_manager->columns_of_workspaces,
+    .workspaces = num_workspaces,
+    .corner = workspace_manager->starting_corner,
+    .vertical = workspace_manager->vertical_workspaces,
+  };
+}
+
+static int *
+allocate_workspace_grid (gsize area)
+{
+  return g_try_new (int, area);
+}
+
 void
 meta_workspace_manager_calc_workspace_layout (MetaWorkspaceManager *workspace_manager,
                                               int                   num_workspaces,
                                               int                   current_space,
                                               MetaWorkspaceLayout  *layout)
 {
-  int rows, cols;
-  int grid_area;
-  int *grid;
-  int i, r, c;
-  int current_row, current_col;
-
-  rows = workspace_manager->rows_of_workspaces;
-  cols = workspace_manager->columns_of_workspaces;
-  if (rows <= 0 && cols <= 0)
-    cols = num_workspaces;
-
-  if (rows <= 0)
-    rows = num_workspaces / cols + ((num_workspaces % cols) > 0 ? 1 : 0);
-  if (cols <= 0)
-    cols = num_workspaces / rows + ((num_workspaces % rows) > 0 ? 1 : 0);
-
-  /* paranoia */
-  if (rows < 1)
-    rows = 1;
-  if (cols < 1)
-    cols = 1;
-
-  g_assert (rows != 0 && cols != 0);
-
-  grid_area = rows * cols;
+  *layout = gr8_workspace_layout_build (get_workspace_grid (workspace_manager, num_workspaces),
+                                        current_space,
+                                        allocate_workspace_grid);
 
   meta_topic (META_DEBUG_WORKSPACES,
               "Getting layout rows = %d cols = %d current = %d "
               "num_spaces = %d vertical = %s corner = %s",
-              rows, cols, current_space, num_workspaces,
+              layout->rows, layout->cols, current_space, num_workspaces,
               workspace_manager->vertical_workspaces ? "(true)" : "(false)",
               meta_workspace_manager_corner_to_string (workspace_manager->starting_corner));
-
-  /* ok, we want to setup the distances in the workspace array to go
-   * in each direction. Remember, there are many ways that a workspace
-   * array can be setup.
-   * see http://www.freedesktop.org/standards/wm-spec/1.2/html/x109.html
-   * and look at the _NET_DESKTOP_LAYOUT section for details.
-   * For instance:
-   */
-  /* starting_corner = META_DISPLAY_TOPLEFT
-   *  vertical_workspaces = 0                 vertical_workspaces=1
-   *       1234                                    1357
-   *       5678                                    2468
-   *
-   * starting_corner = META_DISPLAY_TOPRIGHT
-   *  vertical_workspaces = 0                 vertical_workspaces=1
-   *       4321                                    7531
-   *       8765                                    8642
-   *
-   * starting_corner = META_DISPLAY_BOTTOMLEFT
-   *  vertical_workspaces = 0                 vertical_workspaces=1
-   *       5678                                    2468
-   *       1234                                    1357
-   *
-   * starting_corner = META_DISPLAY_BOTTOMRIGHT
-   *  vertical_workspaces = 0                 vertical_workspaces=1
-   *       8765                                    8642
-   *       4321                                    7531
-   *
-   */
-  /* keep in mind that we could have a ragged layout, e.g. the "8"
-   * in the above grids could be missing
-   */
-
-
-  grid = g_new (int, grid_area);
-
-  i = 0;
-
-  switch (workspace_manager->starting_corner)
-    {
-    case META_DISPLAY_TOPLEFT:
-      if (workspace_manager->vertical_workspaces)
-        {
-          c = 0;
-          while (c < cols)
-            {
-              r = 0;
-              while (r < rows)
-                {
-                  grid[r*cols+c] = i;
-                  ++i;
-                  ++r;
-                }
-              ++c;
-            }
-        }
-      else
-        {
-          r = 0;
-          while (r < rows)
-            {
-              c = 0;
-              while (c < cols)
-                {
-                  grid[r*cols+c] = i;
-                  ++i;
-                  ++c;
-                }
-              ++r;
-            }
-        }
-      break;
-    case META_DISPLAY_TOPRIGHT:
-      if (workspace_manager->vertical_workspaces)
-        {
-          c = cols - 1;
-          while (c >= 0)
-            {
-              r = 0;
-              while (r < rows)
-                {
-                  grid[r*cols+c] = i;
-                  ++i;
-                  ++r;
-                }
-              --c;
-            }
-        }
-      else
-        {
-          r = 0;
-          while (r < rows)
-            {
-              c = cols - 1;
-              while (c >= 0)
-                {
-                  grid[r*cols+c] = i;
-                  ++i;
-                  --c;
-                }
-              ++r;
-            }
-        }
-      break;
-    case META_DISPLAY_BOTTOMLEFT:
-      if (workspace_manager->vertical_workspaces)
-        {
-          c = 0;
-          while (c < cols)
-            {
-              r = rows - 1;
-              while (r >= 0)
-                {
-                  grid[r*cols+c] = i;
-                  ++i;
-                  --r;
-                }
-              ++c;
-            }
-        }
-      else
-        {
-          r = rows - 1;
-          while (r >= 0)
-            {
-              c = 0;
-              while (c < cols)
-                {
-                  grid[r*cols+c] = i;
-                  ++i;
-                  ++c;
-                }
-              --r;
-            }
-        }
-      break;
-    case META_DISPLAY_BOTTOMRIGHT:
-      if (workspace_manager->vertical_workspaces)
-        {
-          c = cols - 1;
-          while (c >= 0)
-            {
-              r = rows - 1;
-              while (r >= 0)
-                {
-                  grid[r*cols+c] = i;
-                  ++i;
-                  --r;
-                }
-              --c;
-            }
-        }
-      else
-        {
-          r = rows - 1;
-          while (r >= 0)
-            {
-              c = cols - 1;
-              while (c >= 0)
-                {
-                  grid[r*cols+c] = i;
-                  ++i;
-                  --c;
-                }
-              --r;
-            }
-        }
-      break;
-    }
-
-  if (i != grid_area)
-    meta_bug ("did not fill in the whole workspace grid in %s (%d filled)",
-              G_STRFUNC, i);
-
-  current_row = 0;
-  current_col = 0;
-  r = 0;
-  while (r < rows)
-    {
-      c = 0;
-      while (c < cols)
-        {
-          if (grid[r*cols+c] == current_space)
-            {
-              current_row = r;
-              current_col = c;
-            }
-          else if (grid[r*cols+c] >= num_workspaces)
-            {
-              /* flag nonexistent spaces with -1 */
-              grid[r*cols+c] = -1;
-            }
-          ++c;
-        }
-      ++r;
-    }
-
-  layout->rows = rows;
-  layout->cols = cols;
-  layout->grid = grid;
-  layout->grid_area = grid_area;
-  layout->current_row = current_row;
-  layout->current_col = current_col;
 
 #ifdef WITH_VERBOSE_MODE
   if (meta_is_topic_enabled (META_DEBUG_WORKSPACES))
     {
       g_autoptr (GString) str = NULL;
+      int r, c;
 
       str = g_string_new ("Workspace layout:");
       r = 0;
@@ -903,6 +763,59 @@ void
 meta_workspace_manager_free_workspace_layout (MetaWorkspaceLayout *layout)
 {
   g_free (layout->grid);
+}
+
+int
+meta_workspace_manager_get_neighbor_index (MetaWorkspaceManager *workspace_manager,
+                                           int                   current,
+                                           MetaMotionDirection   direction,
+                                           gboolean              ltr)
+{
+  int num_workspaces =
+    meta_workspace_manager_get_n_workspaces (workspace_manager);
+  Gr8WorkspaceNeighbor neighbor =
+    gr8_workspace_layout_neighbor (get_workspace_grid (workspace_manager, num_workspaces),
+                                   current, direction, ltr);
+
+  if (neighbor.index >= num_workspaces)
+    meta_bug ("calc_workspace_layout left an invalid (too-high) workspace number %d in the grid",
+              neighbor.index);
+
+  meta_topic (META_DEBUG_WORKSPACES,
+              "Neighbor workspace is %d at row %d col %d",
+              neighbor.index, neighbor.row, neighbor.column);
+
+  return neighbor.index;
+}
+
+MetaMotionDirection
+meta_workspace_manager_get_switch_direction (MetaWorkspaceManager *workspace_manager,
+                                             int                   from,
+                                             int                   to,
+                                             gboolean              rtl)
+{
+  int num_workspaces =
+    meta_workspace_manager_get_n_workspaces (workspace_manager);
+
+  return gr8_workspace_layout_switch_direction (get_workspace_grid (workspace_manager,
+                                                                    num_workspaces),
+                                                from, to, rtl);
+}
+
+gboolean
+meta_workspace_manager_get_switch_sound_direction (MetaWorkspaceManager *workspace_manager,
+                                                   int                   from,
+                                                   int                   to,
+                                                   MetaMotionDirection  *direction)
+{
+  int num_workspaces =
+    meta_workspace_manager_get_n_workspaces (workspace_manager);
+  Gr8WorkspaceSoundDirection result =
+    gr8_workspace_layout_sound_direction (get_workspace_grid (workspace_manager, num_workspaces),
+                                          from, to);
+
+  *direction = result.direction;
+  return result.found;
 }
 
 static void

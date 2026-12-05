@@ -259,6 +259,17 @@ resize, removes the second output and completes the same grab on the
 remaining output. CI supplies the same fixture and registration to both
 compositor builds.
 
+## Workspace layout
+
+The workspace probe extracts the original layout, neighbor and movement
+logic from pinned Mutter 51.1. It compares 4,096 deterministic cases
+using horizontal and vertical numbering, all four start corners,
+Clutter default, LTR and RTL text directions, and partially filled grids.
+It covers invalid or empty counts, out-of-range indices and checked
+allocation bounds in six directed GR8 cases. Rust looks up neighbors
+and switch directions without allocating a grid. The sound lookup
+retains the original row-major search limit within the available cells.
+
 ## Focus in the native comparative CI
 
 The native job runs the same 30 focus scenarios against the pinned Mutter

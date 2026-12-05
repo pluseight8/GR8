@@ -1128,6 +1128,7 @@ gr8_placement = custom_target('gr8-placement',
     'core/window-geometry.rs',
     'core/window-pipeline.rs',
     'core/window-state.rs',
+    'core/workspace-layout.rs',
   ),
   command: [rustc, '--crate-name=gr8_placement', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
 )

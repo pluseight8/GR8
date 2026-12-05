@@ -27,3 +27,5 @@ mod window_geometry;
 mod window_pipeline;
 #[path = "window-state.rs"]
 mod window_state;
+#[path = "workspace-layout.rs"]
+mod workspace_layout;

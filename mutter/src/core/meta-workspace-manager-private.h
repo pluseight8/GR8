@@ -74,6 +74,19 @@ void meta_workspace_manager_calc_workspace_layout (MetaWorkspaceManager *workspa
 
 void meta_workspace_manager_free_workspace_layout (MetaWorkspaceLayout *layout);
 
+int meta_workspace_manager_get_neighbor_index (MetaWorkspaceManager *workspace_manager,
+                                               int                   current,
+                                               MetaMotionDirection   direction,
+                                               gboolean              ltr);
+MetaMotionDirection meta_workspace_manager_get_switch_direction (MetaWorkspaceManager *workspace_manager,
+                                                                 int                   from,
+                                                                 int                   to,
+                                                                 gboolean              rtl);
+gboolean meta_workspace_manager_get_switch_sound_direction (MetaWorkspaceManager *workspace_manager,
+                                                             int                   from,
+                                                             int                   to,
+                                                             MetaMotionDirection  *direction);
+
 void meta_workspace_manager_minimize_all_on_active_workspace_except (MetaWorkspaceManager *workspace_manager,
                                                                      MetaWindow           *keep);
 
