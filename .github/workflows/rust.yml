@@ -62,6 +62,7 @@ jobs:
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/modal-focus-parity.rs \
+            checks/config-ownership-parity.rs checks/tile-partner-signals.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/placement-parity.rs checks/window-dispatch-parity.rs \
             checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
@@ -184,6 +185,20 @@ jobs:
             done
             diff -u "build/original.$probe" "build/mutter.$probe"
           done
+          for tree in original mutter; do
+            native="build/$tree"
+            args=(-C "link-arg=$native/src/libmutter-51.so.0.0.0.p/core_meta-window-config.c.o")
+            if [[ "$tree" == mutter ]]; then
+              args+=(--cfg gr8 -C "link-arg=$native/src/gr8-placement.o")
+            fi
+            rustc --edition 2024 -D warnings checks/config-ownership-parity.rs "${args[@]}" \
+              -L native="$native/mtk/mtk" -C link-arg=-lmutter-mtk-51 \
+              -C link-arg=-lgobject-2.0 -C link-arg=-lglib-2.0 -C link-arg=-lm \
+              -o "build/config-owner-$tree"
+            G_DEBUG=fatal-warnings LD_LIBRARY_PATH="$native/mtk/mtk" \
+              "build/config-owner-$tree" > "build/$tree.config-ownership"
+          done
+          diff -u build/original.config-ownership build/mutter.config-ownership
       - name: Compare upstream stacking and protocol tests
         id: native-scenarios
         env:
@@ -275,7 +290,8 @@ jobs:
             for backend in wayland xwayland; do
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
-                membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated; do
+                membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
+                tile-partner; do
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
                 timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
@@ -325,6 +341,11 @@ jobs:
             grep -q "meta_workspace_index: assertion" "$log-observer.log"
           else
             "$client" > "$log-wire.log" 2>&1
+          fi
+          if [[ "$2" == tile-partner ]]; then
+            stale=false
+            if [[ "$1" == original ]]; then stale=true; fi
+            grep -Fxq "tile partner after inactive close stale=$stale" "$log-observer.log"
           fi
           SESSION
               done
@@ -544,6 +565,7 @@ jobs:
           path: |
             build/*.exports
             build/*.gir
+            build/*.config-ownership
             build/*/meson-logs/geometry-*.junit.xml
             build/*/meson-logs/focus-*.junit.xml
             build/*/meson-logs/workspace-diagnostic-*.junit.xml

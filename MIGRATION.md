@@ -32,7 +32,7 @@ ownership or new non-Rust implementation code.
 | Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors, resolves live work-area monitors during topology changes, and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
-| Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
+| Window state | Rust owns MetaWindowConfig data, dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Consolidate remaining dispatch adapters and port the remaining restoration and focus effects |
 | Workspaces | Rust computes layout and neighbors and controls activation, window membership, family and sticky moves, and manager lifecycle | Validate physical input and hotplug. Reduce native object adapters during the state ownership migration |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
@@ -234,13 +234,28 @@ the X11 class and instance. The migrated calculations match the pinned
   between workspaces and verify focus recovery. The mixed-scale cases use
   a 100% landscape output and an offset, rotated 125% output.
 
-The transition functions consume temporary inputs and return decisions.
-Fullscreen, maximize and tile fields now live in one inline mode value per
-`MetaWindowConfig`. Rust updates that value in place. The existing GObject
-owns its storage and clones it as part of the original request snapshot
-API. The minimized flag is a single slot in `MetaWindow`. Rust changes
-that slot for normal actions and initial X11 state. There is no separate
-Rust window registry or mirrored live configuration.
+The final `MetaWindowConfig` GObject keeps one opaque Rust allocation.
+Rust owns its frame, mode, initial and position flags, tile monitor and
+fraction, weak tile partner and saved rectangle. It initializes, copies,
+compares and releases the state. C retains type registration, the boxed
+rectangle property, fullscreen property, notifications and public entry
+points. The saved rectangle stays at one address until finalization,
+including across updates and copy assignment. The minimized flag is still
+a single slot in `MetaWindow`.
+
+The allocation keeps the internal Rust layout out of GObject. Inline storage
+would avoid one allocation but bind the adapter to a size and alignment.
+On x86-64 the original private instance was 104 bytes. The new instance
+uses 32 bytes plus 72 bytes of Rust state before allocator overhead.
+A standalone clone and unref microbenchmark measured roughly 0.1 µs
+additional per copy. Full-session performance has not been measured.
+
+The original could return a closed tile partner when the active workspace
+was elsewhere. A weak slot per configuration preserves non-owning semantics
+and clears when the partner is disposed. The compatibility getter returns
+only live managed partners. The pinned `gnome-51` tip
+`a9b9d117e975d493e3a649ca0d55d6e8e5507c7b` has the same original config
+implementation. See the [ownership comparisons](CHECKS.md#window-configuration-ownership).
 
 The public config probe matched 512 flag and property sequences. The
 comparison build also checked minimizing and restoring a visible window
@@ -569,7 +584,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 5210 | 218827 | 2.33% |
+| Mutter core and backends | 5414 | 218823 | 2.41% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

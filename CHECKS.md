@@ -201,6 +201,26 @@ done
 cmp build/window-config-original.txt build/window-config-mutter.txt
 ```
 
+## Window configuration ownership
+
+The native job links [the ownership probe](checks/config-ownership-parity.rs)
+to each build's actual GObject adapter and the matching Mtk library. GR8
+also links the production Rust object. It compares all configuration
+operations, default values, property construction and notifications, copy
+independence and equivalence, and the borrowed saved rectangle address.
+The probe runs 10,000 refcount and dispose cycles and 4,096 deterministic
+operations over eight independent objects. A GR8-only check performs
+1,000 weak partner replacement and clone sequences. The live Wayland and
+XWayland checks compare tile partner lookup after a close on an inactive
+workspace. The reference reports the old partner while the observer keeps it
+allocated, and GR8 reports no partner.
+
+The standalone probe also passed with ASan and leak detection on the Rust
+owner, Rust probe and both C configuration adapters. UBSan additionally
+instrumented the C adapters. GLib, Mtk and the full compositor sessions
+used their ordinary builds. Miri was unavailable on the installed stable
+toolchain and was not run.
+
 ## Window configuration dispatch and edge comparison
 
 After building the fork, compare its linked Rust entry points with the

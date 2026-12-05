@@ -76,6 +76,8 @@ macro_rules! api {
     };
 }
 
+#[path = "tile-partner-signals.rs"]
+mod tile_partner_signals;
 #[path = "workspace-membership-signals.rs"]
 mod workspace_membership_signals;
 #[path = "workspace-switch-signals.rs"]
@@ -261,6 +263,10 @@ unsafe extern "C" fn run_probe(display: Object) -> c_int {
         }
         if windows.iter().any(|window| window.is_null()) {
             return 1;
+        }
+        if mode() == "tile-partner" {
+            tile_partner_signals::run(display, windows);
+            return 0;
         }
         if let Some(scenario) = mode().strip_prefix("workspace-") {
             workspace_switch_signals::run(display, windows, scenario);

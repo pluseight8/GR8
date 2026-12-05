@@ -15,10 +15,10 @@ pub(super) fn is_tiled_side_by_side(maximized: c_uint, tile: c_uint) -> bool {
     tile != 0 && maximized & BOTH == VERTICAL
 }
 
-/// Inline storage inside the existing GObject. New requests continue to
-/// clone MetaWindowConfig as before. Rust holds no second live configuration.
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
+#[path = "window-config.rs"]
+mod config;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct WindowMode {
     fullscreen: c_int,
     maximized: c_uint,
@@ -42,48 +42,6 @@ impl WindowMode {
         }
         status
     }
-}
-
-/// # Safety
-///
-/// The configuration is alive, and the mode points to aligned storage
-/// exclusively writable during the synchronous call.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_window_mode_set_fullscreen(mode: *mut WindowMode, fullscreen: c_int) {
-    // SAFETY: C owns the live MetaWindowConfig and grants exclusive access.
-    unsafe { (*mode).fullscreen = fullscreen };
-}
-
-/// # Safety
-///
-/// The mode points to an initialized value in the live configuration and
-/// grants exclusive access for this call.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_window_mode_update_axes(
-    mode: *mut WindowMode,
-    set: c_uint,
-    clear: c_uint,
-) {
-    // SAFETY: C has exclusive access to its inline mode during this call.
-    unsafe { &mut *mode }.update_axes(set, clear);
-}
-
-/// # Safety
-///
-/// The mode points to aligned storage exclusively writable during the call.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_window_mode_set_tile(mode: *mut WindowMode, tile: c_uint) {
-    // SAFETY: C owns the live MetaWindowConfig and grants exclusive access.
-    unsafe { (*mode).tile = tile };
-}
-
-/// # Safety
-///
-/// The mode points to initialized, aligned storage readable for the call.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_window_mode_status(mode: *const WindowMode) -> c_uint {
-    // SAFETY: The caller provides a readable copy source for this call.
-    unsafe { mode.read() }.status()
 }
 
 /// Change the window's existing slot, returning false for repeated requests.

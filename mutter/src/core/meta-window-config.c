@@ -22,18 +22,13 @@
 
 #include "core/window-private.h"
 
-typedef struct
-{
-  gboolean fullscreen;
-  guint maximized;
-  guint tile;
-} Gr8WindowMode;
+/* Rust owns the allocation and its lifetime through GObject finalize. */
+typedef struct _Gr8Config Gr8Config;
 
-G_STATIC_ASSERT (sizeof (Gr8WindowMode) == 12);
-G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8WindowMode, fullscreen) == 0);
-G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8WindowMode, maximized) == 4);
-G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8WindowMode, tile) == 8);
-G_STATIC_ASSERT (G_ALIGNOF (Gr8WindowMode) == 4);
+G_STATIC_ASSERT (sizeof (GWeakRef) == sizeof (gpointer));
+G_STATIC_ASSERT (G_ALIGNOF (GWeakRef) == G_ALIGNOF (gpointer));
+G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
+G_STATIC_ASSERT (META_MAXIMIZE_VERTICAL == 2);
 G_STATIC_ASSERT (META_TILE_NONE == 0);
 
 enum
@@ -43,21 +38,35 @@ enum
   GR8_WINDOW_MODE_TILED_SIDE_BY_SIDE = 4,
 };
 
-__attribute__ ((visibility ("hidden")))
-void gr8_window_mode_set_fullscreen (Gr8WindowMode *mode,
-                                     gboolean       fullscreen);
-
-__attribute__ ((visibility ("hidden")))
-void gr8_window_mode_update_axes (Gr8WindowMode *mode,
-                                  guint          set,
-                                  guint          clear);
-
-__attribute__ ((visibility ("hidden")))
-void gr8_window_mode_set_tile (Gr8WindowMode *mode,
-                                guint          tile);
-
-__attribute__ ((visibility ("hidden")))
-guint gr8_window_mode_status (const Gr8WindowMode *mode);
+#pragma GCC visibility push(hidden)
+Gr8Config * gr8_config_new (void);
+void gr8_config_free (Gr8Config *config);
+void gr8_config_copy (Gr8Config *config, const Gr8Config *source);
+gboolean gr8_config_equivalent (const Gr8Config *a, const Gr8Config *b);
+MetaWindow * gr8_config_ref_partner (const Gr8Config *config);
+void gr8_config_set_partner (Gr8Config *config, MetaWindow *partner);
+MtkRectangle gr8_config_rect (const Gr8Config *config);
+void gr8_config_set_rect (Gr8Config *config, MtkRectangle rect, gboolean position);
+void gr8_config_set_position (Gr8Config *config, int x, int y);
+void gr8_config_set_size (Gr8Config *config, int width, int height);
+const MtkRectangle * gr8_config_saved_rect (const Gr8Config *config);
+void gr8_config_save_rect (Gr8Config *config, MtkRectangle rect);
+gboolean gr8_config_initial (const Gr8Config *config);
+void gr8_config_set_initial (Gr8Config *config);
+gboolean gr8_config_positioned (const Gr8Config *config);
+void gr8_config_set_positioned (Gr8Config *config);
+gboolean gr8_config_fullscreen (const Gr8Config *config);
+void gr8_config_set_fullscreen (Gr8Config *config, gboolean fullscreen);
+guint gr8_config_axes (const Gr8Config *config);
+void gr8_config_update_axes (Gr8Config *config, guint set, guint clear);
+guint gr8_config_status (const Gr8Config *config);
+guint gr8_config_tile (const Gr8Config *config);
+void gr8_config_set_tile (Gr8Config *config, guint tile);
+int gr8_config_monitor (const Gr8Config *config);
+void gr8_config_set_monitor (Gr8Config *config, int monitor);
+double gr8_config_fraction (const Gr8Config *config);
+void gr8_config_set_fraction (Gr8Config *config, double fraction);
+#pragma GCC visibility pop
 
 /**
  * MetaWindowConfig:
@@ -69,20 +78,7 @@ struct _MetaWindowConfig
 {
   GObject parent;
 
-  /* Whether this is an initial window configuration, cannot be changed by the callee */
-  gboolean is_initial;
-
-  /* The window geometry */
-  MtkRectangle rect;
-  gboolean has_position;
-
-  Gr8WindowMode mode;
-  int tile_monitor_number;
-  double tile_hfraction;
-  MetaWindow *tile_match;
-
-  MtkRectangle saved_rect;
-  gboolean has_saved_rect;
+  Gr8Config *state;
 };
 
 G_DEFINE_FINAL_TYPE (MetaWindowConfig, meta_window_config, G_TYPE_OBJECT)
@@ -110,10 +106,14 @@ meta_window_config_get_property (GObject    *object,
   switch (prop_id)
     {
     case PROP_RECT:
-      g_value_set_boxed (value, &window_config->rect);
+      {
+        MtkRectangle rect = gr8_config_rect (window_config->state);
+
+        g_value_set_boxed (value, &rect);
+      }
       break;
     case PROP_IS_FULLSCREEN:
-      g_value_set_boolean (value, window_config->mode.fullscreen);
+      g_value_set_boolean (value, gr8_config_fullscreen (window_config->state));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -134,11 +134,11 @@ meta_window_config_set_property (GObject      *object,
     {
     case PROP_RECT:
       rect = g_value_get_boxed (value);
-      window_config->rect = *rect;
+      gr8_config_set_rect (window_config->state, *rect, FALSE);
       break;
     case PROP_IS_FULLSCREEN:
-      gr8_window_mode_set_fullscreen (&window_config->mode,
-                                       g_value_get_boolean (value));
+      gr8_config_set_fullscreen (window_config->state,
+                                 g_value_get_boolean (value));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -147,10 +147,20 @@ meta_window_config_set_property (GObject      *object,
 }
 
 static void
+meta_window_config_finalize (GObject *object)
+{
+  MetaWindowConfig *config = META_WINDOW_CONFIG (object);
+
+  gr8_config_free (config->state);
+  G_OBJECT_CLASS (meta_window_config_parent_class)->finalize (object);
+}
+
+static void
 meta_window_config_class_init (MetaWindowConfigClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
+  object_class->finalize = meta_window_config_finalize;
   object_class->get_property = meta_window_config_get_property;
   object_class->set_property = meta_window_config_set_property;
 
@@ -172,9 +182,7 @@ meta_window_config_class_init (MetaWindowConfigClass *klass)
 static void
 meta_window_config_init (MetaWindowConfig *window_config)
 {
-  window_config->rect = MTK_RECTANGLE_INIT (0, 0, 0, 0);
-  window_config->tile_monitor_number = -1;
-  window_config->tile_hfraction = -1.0;
+  window_config->state = gr8_config_new ();
 }
 
 gboolean
@@ -182,7 +190,7 @@ meta_window_config_get_is_initial (MetaWindowConfig *window_config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (window_config), FALSE);
 
-  return window_config->is_initial;
+  return gr8_config_initial (window_config->state);
 }
 
 void
@@ -191,8 +199,7 @@ meta_window_config_set_rect (MetaWindowConfig *window_config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (window_config));
 
-  window_config->rect = rect;
-  window_config->has_position = TRUE;
+  gr8_config_set_rect (window_config->state, rect, TRUE);
 }
 
 void
@@ -201,7 +208,7 @@ meta_window_config_update_rect (MetaWindowConfig *window_config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (window_config));
 
-  window_config->rect = rect;
+  gr8_config_set_rect (window_config->state, rect, FALSE);
 }
 
 void
@@ -209,7 +216,7 @@ meta_window_config_set_has_position (MetaWindowConfig *window_config)
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (window_config));
 
-  window_config->has_position = TRUE;
+  gr8_config_set_positioned (window_config->state);
 }
 
 MtkRectangle
@@ -218,7 +225,7 @@ meta_window_config_get_rect (MetaWindowConfig *window_config)
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (window_config),
                         MTK_RECTANGLE_INIT (0,0,0,0));
 
-  return window_config->rect;
+  return gr8_config_rect (window_config->state);
 }
 
 void
@@ -227,7 +234,7 @@ meta_window_config_set_is_fullscreen (MetaWindowConfig *window_config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (window_config));
 
-  gr8_window_mode_set_fullscreen (&window_config->mode, is_fullscreen);
+  gr8_config_set_fullscreen (window_config->state, is_fullscreen);
 }
 
 void
@@ -235,12 +242,15 @@ meta_window_config_get_position (MetaWindowConfig *window_config,
                                  int              *x,
                                  int              *y)
 {
+  MtkRectangle rect;
+
   g_return_if_fail (META_IS_WINDOW_CONFIG (window_config));
 
+  rect = gr8_config_rect (window_config->state);
   if (x)
-    *x = window_config->rect.x;
+    *x = rect.x;
   if (y)
-    *y = window_config->rect.y;
+    *y = rect.y;
 }
 
 void
@@ -250,9 +260,7 @@ meta_window_config_set_position (MetaWindowConfig *window_config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (window_config));
 
-  window_config->rect.x = x;
-  window_config->rect.y = y;
-  window_config->has_position = TRUE;
+  gr8_config_set_position (window_config->state, x, y);
 }
 
 void
@@ -260,12 +268,15 @@ meta_window_config_get_size (MetaWindowConfig *window_config,
                              int              *width,
                              int              *height)
 {
+  MtkRectangle rect;
+
   g_return_if_fail (window_config);
 
+  rect = gr8_config_rect (window_config->state);
   if (width)
-    *width = window_config->rect.width;
+    *width = rect.width;
   if (height)
-    *height = window_config->rect.height;
+    *height = rect.height;
 }
 
 void
@@ -275,8 +286,7 @@ meta_window_config_set_size (MetaWindowConfig *window_config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (window_config));
 
-  window_config->rect.width = width;
-  window_config->rect.height = height;
+  gr8_config_set_size (window_config->state, width, height);
 }
 
 gboolean
@@ -284,7 +294,7 @@ meta_window_config_get_is_fullscreen (MetaWindowConfig *window_config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (window_config), FALSE);
 
-  return window_config->mode.fullscreen;
+  return gr8_config_fullscreen (window_config->state);
 }
 
 gboolean
@@ -292,7 +302,7 @@ meta_window_config_is_maximized (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return (gr8_window_mode_status (&config->mode) & GR8_WINDOW_MODE_MAXIMIZED) != 0;
+  return (gr8_config_status (config->state) & GR8_WINDOW_MODE_MAXIMIZED) != 0;
 }
 
 gboolean
@@ -300,7 +310,7 @@ meta_window_config_is_any_maximized (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return !!config->mode.maximized;
+  return !!gr8_config_axes (config->state);
 }
 
 gboolean
@@ -308,7 +318,7 @@ meta_window_config_is_maximized_horizontally (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return !!(config->mode.maximized & META_MAXIMIZE_HORIZONTAL);
+  return !!(gr8_config_axes (config->state) & META_MAXIMIZE_HORIZONTAL);
 }
 
 gboolean
@@ -316,7 +326,7 @@ meta_window_config_is_maximized_vertically (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return !!(config->mode.maximized & META_MAXIMIZE_VERTICAL);
+  return !!(gr8_config_axes (config->state) & META_MAXIMIZE_VERTICAL);
 }
 
 MetaMaximizeFlags
@@ -324,7 +334,7 @@ meta_window_config_get_maximize_flags (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), META_MAXIMIZE_NONE);
 
-  return config->mode.maximized;
+  return gr8_config_axes (config->state);
 }
 
 void
@@ -333,7 +343,7 @@ meta_window_config_set_maximize_flags (MetaWindowConfig  *config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  gr8_window_mode_update_axes (&config->mode, flags, 0);
+  gr8_config_update_axes (config->state, flags, 0);
 }
 
 void
@@ -342,7 +352,7 @@ meta_window_config_unset_maximize_flags (MetaWindowConfig  *config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  gr8_window_mode_update_axes (&config->mode, 0, flags);
+  gr8_config_update_axes (config->state, 0, flags);
 }
 
 void
@@ -358,7 +368,7 @@ meta_window_config_set_maximized_directions (MetaWindowConfig *config,
     axes |= META_MAXIMIZE_HORIZONTAL;
   if (vertically)
     axes |= META_MAXIMIZE_VERTICAL;
-  gr8_window_mode_update_axes (&config->mode, axes, G_MAXUINT);
+  gr8_config_update_axes (config->state, axes, G_MAXUINT);
 }
 
 MetaTileMode
@@ -366,7 +376,7 @@ meta_window_config_get_tile_mode (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), META_TILE_NONE);
 
-  return config->mode.tile;
+  return gr8_config_tile (config->state);
 }
 
 int
@@ -374,7 +384,7 @@ meta_window_config_get_tile_monitor_number (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), -1);
 
-  return config->tile_monitor_number;
+  return gr8_config_monitor (config->state);
 }
 
 double
@@ -382,22 +392,28 @@ meta_window_config_get_tile_hfraction (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), -1.0);
 
-  return config->tile_hfraction;
+  return gr8_config_fraction (config->state);
 }
 
 MetaWindow *
 meta_window_config_get_tile_match (MetaWindowConfig *config)
 {
+  g_autoptr (MetaWindow) match = NULL;
+
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), NULL);
 
-  return config->tile_match;
+  /* Inactive workspaces may skip stack recomputation on close. On this
+   * thread meta_window_unmanage sets unmanaging before releasing the
+   * construction reference, so a managed match outlives this temporary. */
+  match = gr8_config_ref_partner (config->state);
+  return match && !match->unmanaging ? match : NULL;
 }
 
 void
 meta_window_config_set_tile_mode (MetaWindowConfig *config,
                                   MetaTileMode      tile_mode)
 {
-  gr8_window_mode_set_tile (&config->mode, tile_mode);
+  gr8_config_set_tile (config->state, tile_mode);
 }
 
 void
@@ -406,7 +422,7 @@ meta_window_config_set_tile_monitor_number (MetaWindowConfig *config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  config->tile_monitor_number = tile_monitor_number;
+  gr8_config_set_monitor (config->state, tile_monitor_number);
 }
 
 void
@@ -415,7 +431,7 @@ meta_window_config_set_tile_hfraction (MetaWindowConfig *config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  config->tile_hfraction = hfraction;
+  gr8_config_set_fraction (config->state, hfraction);
 }
 
 void
@@ -424,7 +440,7 @@ meta_window_config_set_tile_match (MetaWindowConfig *config,
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  config->tile_match = tile_match;
+  gr8_config_set_partner (config->state, tile_match);
 }
 
 gboolean
@@ -432,7 +448,7 @@ meta_window_config_is_floating (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return (gr8_window_mode_status (&config->mode) & GR8_WINDOW_MODE_FLOATING) != 0;
+  return (gr8_config_status (config->state) & GR8_WINDOW_MODE_FLOATING) != 0;
 }
 
 gboolean
@@ -440,7 +456,7 @@ meta_window_config_has_position (MetaWindowConfig *config)
 {
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
 
-  return config->has_position;
+  return gr8_config_positioned (config->state);
 }
 
 MetaWindowConfig *
@@ -469,7 +485,7 @@ meta_window_config_set_initial (MetaWindowConfig *config)
 {
   g_return_if_fail (META_IS_WINDOW_CONFIG (config));
 
-  config->is_initial = TRUE;
+  gr8_config_set_initial (config->state);
 }
 
 gboolean
@@ -479,17 +495,7 @@ meta_window_config_is_equivalent (MetaWindowConfig *config,
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (config), FALSE);
   g_return_val_if_fail (META_IS_WINDOW_CONFIG (other_config), FALSE);
 
-  return (mtk_rectangle_equal (&config->rect, &other_config->rect) &&
-          config->mode.fullscreen == other_config->mode.fullscreen &&
-          config->mode.maximized == other_config->mode.maximized &&
-          config->mode.tile == other_config->mode.tile &&
-          config->tile_monitor_number == other_config->tile_monitor_number &&
-          config->tile_hfraction == other_config->tile_hfraction &&
-          config->has_saved_rect == other_config->has_saved_rect &&
-          (!config->has_saved_rect ||
-           (config->has_saved_rect &&
-            mtk_rectangle_equal (&config->saved_rect,
-                                 &other_config->saved_rect))));
+  return gr8_config_equivalent (config->state, other_config->state);
 }
 
 gboolean
@@ -498,37 +504,28 @@ meta_window_config_is_tiled_side_by_side (MetaWindowConfig *config)
   if (!META_IS_WINDOW_CONFIG (config))
     return meta_window_config_is_maximized_vertically (config);
 
-  return (gr8_window_mode_status (&config->mode) & GR8_WINDOW_MODE_TILED_SIDE_BY_SIDE) != 0;
+  return (gr8_config_status (config->state) & GR8_WINDOW_MODE_TILED_SIDE_BY_SIDE) != 0;
 }
 
 void
 meta_window_config_set_saved_rect (MetaWindowConfig *config,
                                    MtkRectangle      rect)
 {
-  config->saved_rect = rect;
-  config->has_saved_rect = TRUE;
+  gr8_config_save_rect (config->state, rect);
 }
 
 const MtkRectangle *
 meta_window_config_get_saved_rect (MetaWindowConfig *config)
 {
-  if (config->has_saved_rect)
-    return &config->saved_rect;
-  else
-    return NULL;
+  return gr8_config_saved_rect (config->state);
 }
 
 void
 meta_window_config_set_from (MetaWindowConfig *config,
                              MetaWindowConfig *other)
 {
-  config->is_initial = other->is_initial;
-  config->rect = other->rect;
-  config->has_position = other->has_position;
-  config->mode = other->mode;
-  config->tile_monitor_number = other->tile_monitor_number;
-  config->tile_hfraction = other->tile_hfraction;
-  config->tile_match = other->tile_match;
-  config->saved_rect = other->saved_rect;
-  config->has_saved_rect = other->has_saved_rect;
+  /* A weak partner upgrade may run a toggle notification. */
+  g_autoptr (MetaWindowConfig) destination = g_object_ref (config);
+
+  gr8_config_copy (destination->state, other->state);
 }
