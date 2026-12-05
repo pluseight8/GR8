@@ -37,13 +37,14 @@ show x/1
 show x/2
 wait
 
+# Exercise Mutter's modal type policy on an actual XWayland window. The
+# GTK client otherwise advertises type NORMAL even with the modal hint.
+set_window_type x/2 modal-dialog
 window_to_workspace x/2 1
 wait
 assert_stacking_workspace 0
 assert_stacking_workspace 1 x/1 x/2 |
-# The GTK X11 client advertises type NORMAL. Test propagation from the
-# parent, which applies to both normal and modal transients.
-stick x/1
+stick x/2
 assert_sticky x/1 true
 assert_sticky x/2 true
 window_to_workspace x/1 2

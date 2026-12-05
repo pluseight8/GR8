@@ -291,10 +291,17 @@ reference. GR8 installs all touched lists before publication, and stale
 signals from a superseded move cannot undo the inner result.
 
 The native family and drag fixtures exercise moves with parent and
-transient windows and dragging across workspaces. Wayland also covers
-propagating sticky state from a modal child to its parent. The GTK X11
-fixture advertises normal window type, so the exact modal-type-specific
-sticky assertion is limited to Wayland.
+transient windows and dragging across workspaces. The family fixture
+checks propagation of sticky state from a modal child to its parent
+on both backends. On XWayland it sets Mutter's modal type through the
+test runner because the GTK test client advertises normal window type
+even with the modal hint.
+
+The isolated GNOME Shell session checks two Super transitions and
+three-finger virtual touchscreen swipes. The active-workspace observer
+reports `0 → 1 → 0` on the desktop and again in the overview with both
+compositors. All six captured screen pairs match pixel for pixel.
+Physical touchpad gestures use a separate event path.
 
 ## Focus in the native comparative CI
 
