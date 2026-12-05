@@ -97,8 +97,8 @@ impl Grid {
 
     fn row_major_cell(&self, index: u32) -> Cell {
         Cell {
-            row: (index / self.columns.get()) as c_int,
-            column: (index % self.columns.get()) as c_int,
+            row: (index / self.columns) as c_int,
+            column: (index % self.columns) as c_int,
         }
     }
 
@@ -109,8 +109,8 @@ impl Grid {
         let cell = if self.vertical {
             let index = index as u32;
             Cell {
-                row: (index % self.rows.get()) as c_int,
-                column: (index / self.rows.get()) as c_int,
+                row: (index % self.rows) as c_int,
+                column: (index / self.rows) as c_int,
             }
         } else {
             self.row_major_cell(index as u32)
