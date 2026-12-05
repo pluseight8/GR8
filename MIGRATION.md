@@ -138,6 +138,16 @@ existing Rust monitor intersection and constraint solver when the
 target intersects no live output. Restores that still intersect an
 output retain the original behavior.
 
+Constraint solving checks the active workspace identity, its activation
+generation, the existing workspace lifecycle and window membership
+generations, and a manager work-area generation. The latter advances when a valid work-area cache is
+invalidated, including for struts on another workspace that participates
+in a sticky window's area. A cache rebuild does not make an older
+snapshot current. The validator also stops further external callbacks
+after a change. The geometry pipeline still handles mandatory Wayland
+commit and X11 ConfigureRequest completion through its existing stale
+constraint path. See the [display probes](DISPLAY-CHECKS.md).
+
 - Constraint arithmetic matched 10,647 cases against extracted upstream
   functions. The intermediate comparison build checked both C and Rust
   while actual XWayland clients exercised size limits, resize increments
@@ -559,7 +569,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 5210 | 218796 | 2.33% |
+| Mutter core and backends | 5210 | 218827 | 2.33% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

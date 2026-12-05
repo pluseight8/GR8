@@ -90,6 +90,7 @@ struct Mutter {
     frame: unsafe extern "C" fn(Object, *mut Rect),
     buffer: unsafe extern "C" fn(Object, *mut Rect),
     workspace: unsafe extern "C" fn(Object) -> Object,
+    change_workspace: unsafe extern "C" fn(Object, Object),
     workspace_index: unsafe extern "C" fn(Object) -> c_int,
     config_rect: unsafe extern "C" fn(Object) -> Rect,
     config_fullscreen: unsafe extern "C" fn(Object) -> c_int,
@@ -105,6 +106,15 @@ struct Mutter {
     move_frame: unsafe extern "C" fn(Object, c_int, c_int, c_int),
     move_resize_frame: unsafe extern "C" fn(Object, c_int, c_int, c_int, c_int, c_int),
     monitor: unsafe extern "C" fn(Object) -> c_int,
+    workspace_manager: unsafe extern "C" fn(Object) -> Object,
+    active_workspace: unsafe extern "C" fn(Object) -> Object,
+    workspace_at: unsafe extern "C" fn(Object, c_int) -> Object,
+    append_workspace: unsafe extern "C" fn(Object, c_int, c_uint) -> Object,
+    remove_workspace: unsafe extern "C" fn(Object, Object, c_uint),
+    activate_workspace: unsafe extern "C" fn(Object, c_uint),
+    set_struts: unsafe extern "C" fn(Object, *mut StrutList),
+    work_area: unsafe extern "C" fn(Object, c_int, *mut Rect),
+    window_work_area: unsafe extern "C" fn(Object, *mut Rect),
 }
 
 static MUTTER: OnceLock<Mutter> = OnceLock::new();
@@ -150,6 +160,10 @@ fn load_mutter(title_filter: &'static [u8]) -> Result<Mutter, &'static CStr> {
         workspace: function!(
             c"meta_window_get_workspace",
             unsafe extern "C" fn(Object) -> Object
+        ),
+        change_workspace: function!(
+            c"meta_window_change_workspace",
+            unsafe extern "C" fn(Object, Object)
         ),
         workspace_index: function!(
             c"meta_workspace_index",
@@ -205,6 +219,42 @@ fn load_mutter(title_filter: &'static [u8]) -> Result<Mutter, &'static CStr> {
             c"meta_window_get_monitor",
             unsafe extern "C" fn(Object) -> c_int
         ),
+        workspace_manager: function!(
+            c"meta_display_get_workspace_manager",
+            unsafe extern "C" fn(Object) -> Object
+        ),
+        active_workspace: function!(
+            c"meta_workspace_manager_get_active_workspace",
+            unsafe extern "C" fn(Object) -> Object
+        ),
+        workspace_at: function!(
+            c"meta_workspace_manager_get_workspace_by_index",
+            unsafe extern "C" fn(Object, c_int) -> Object
+        ),
+        append_workspace: function!(
+            c"meta_workspace_manager_append_new_workspace",
+            unsafe extern "C" fn(Object, c_int, c_uint) -> Object
+        ),
+        remove_workspace: function!(
+            c"meta_workspace_manager_remove_workspace",
+            unsafe extern "C" fn(Object, Object, c_uint)
+        ),
+        activate_workspace: function!(
+            c"meta_workspace_activate",
+            unsafe extern "C" fn(Object, c_uint)
+        ),
+        set_struts: function!(
+            c"meta_workspace_set_builtin_struts",
+            unsafe extern "C" fn(Object, *mut StrutList)
+        ),
+        work_area: function!(
+            c"meta_workspace_get_work_area_for_monitor",
+            unsafe extern "C" fn(Object, c_int, *mut Rect)
+        ),
+        window_work_area: function!(
+            c"meta_window_get_work_area_current_monitor",
+            unsafe extern "C" fn(Object, *mut Rect)
+        ),
     })
 }
 
@@ -215,7 +265,12 @@ fn trace_title() -> Option<&'static [u8]> {
         && ["/run/user", "/dev/input", "/dev/dri"]
             .into_iter()
             .all(|path| !Path::new(path).exists())
-        && env::current_exe().is_ok_and(|exe| exe == Path::new("/usr/bin/gnome-shell"));
+        && env::current_exe().is_ok_and(|exe| {
+            exe == Path::new("/usr/bin/gnome-shell")
+                || (env::var_os("GR8_WINDOW_CONFIG_NATIVE").as_deref() == Some(OsStr::new("1"))
+                    && (exe == Path::new("/usr/bin/mutter")
+                        || exe.ends_with(Path::new("src/mutter"))))
+        });
     if disposable {
         match env::var("GR8_WINDOW_CONFIG_TRACE").as_deref() {
             Ok("1") => Some(b"GR8 Config Trace"),
@@ -443,6 +498,10 @@ enum GeometryMode {
     ExternalScaleRemove,
     ExternalScaleNewerUp,
     ExternalScaleNewerDown,
+    ExternalWorkspaceRoundTrip,
+    ExternalWorkspaceReplace,
+    ExternalWorkspaceMembership,
+    ExternalStrut,
 }
 
 impl GeometryMode {
@@ -462,6 +521,10 @@ impl GeometryMode {
                 "external-scale-remove" => Self::ExternalScaleRemove,
                 "external-scale-newer-up" => Self::ExternalScaleNewerUp,
                 "external-scale-newer-down" => Self::ExternalScaleNewerDown,
+                "external-workspace-round-trip" => Self::ExternalWorkspaceRoundTrip,
+                "external-workspace-replace" => Self::ExternalWorkspaceReplace,
+                "external-workspace-membership" => Self::ExternalWorkspaceMembership,
+                "external-strut" => Self::ExternalStrut,
                 _ => return None,
             },
         )
@@ -476,7 +539,11 @@ impl GeometryMode {
             | Self::ExternalScaleDown
             | Self::ExternalScaleRemove
             | Self::ExternalScaleNewerUp
-            | Self::ExternalScaleNewerDown => return None,
+            | Self::ExternalScaleNewerDown
+            | Self::ExternalWorkspaceRoundTrip
+            | Self::ExternalWorkspaceReplace
+            | Self::ExternalWorkspaceMembership
+            | Self::ExternalStrut => return None,
             Self::Monitor | Self::MonitorDestroy => c"main-monitor",
             _ => c"position-changed",
         })
@@ -490,6 +557,16 @@ impl GeometryMode {
             }
             _ => None,
         }
+    }
+
+    fn changes_workspace_layout(self) -> bool {
+        matches!(
+            self,
+            Self::ExternalWorkspaceRoundTrip
+                | Self::ExternalWorkspaceReplace
+                | Self::ExternalWorkspaceMembership
+                | Self::ExternalStrut
+        )
     }
 
     fn external_protocol(self) -> bool {
@@ -617,7 +694,11 @@ unsafe fn observe_geometry(window: Object, signal: &CStr) {
             | GeometryMode::ExternalScaleDown
             | GeometryMode::ExternalScaleRemove
             | GeometryMode::ExternalScaleNewerUp
-            | GeometryMode::ExternalScaleNewerDown => {}
+            | GeometryMode::ExternalScaleNewerDown
+            | GeometryMode::ExternalWorkspaceRoundTrip
+            | GeometryMode::ExternalWorkspaceReplace
+            | GeometryMode::ExternalWorkspaceMembership
+            | GeometryMode::ExternalStrut => {}
         }
         g_idle_add_full(200, finish_geometry, g_object_ref(window), g_object_unref);
     }
@@ -715,7 +796,17 @@ unsafe extern "C" fn begin_geometry(window: Object) -> c_int {
             | GeometryMode::ExternalScaleDown
             | GeometryMode::ExternalScaleRemove
             | GeometryMode::ExternalScaleNewerUp
-            | GeometryMode::ExternalScaleNewerDown => {
+            | GeometryMode::ExternalScaleNewerDown
+            | GeometryMode::ExternalWorkspaceRoundTrip
+            | GeometryMode::ExternalWorkspaceReplace
+            | GeometryMode::ExternalWorkspaceMembership
+            | GeometryMode::ExternalStrut => {
+                if mode == GeometryMode::ExternalWorkspaceMembership
+                    && let Err(error) = prepare_membership_work_area(api, window)
+                {
+                    complete_geometry(error);
+                    return 0;
+                }
                 start_external_constraint(api, window, mode.external_protocol());
             }
             GeometryMode::ResizeNested => (api.move_resize_frame)(window, 0, 240, 210, 500, 340),
@@ -888,6 +979,19 @@ struct ExternalInfo {
     gravity: c_uint,
 }
 
+// MetaStrut and GSList, as used by the workspace's builtin struts API.
+#[repr(C)]
+struct Strut {
+    rect: Rect,
+    side: c_uint,
+}
+
+#[repr(C)]
+struct StrutList {
+    data: *mut Strut,
+    next: *mut StrutList,
+}
+
 #[repr(C)]
 struct InterfaceInfo {
     init: Option<unsafe extern "C" fn(*mut ExternalInterface, Object)>,
@@ -1010,6 +1114,146 @@ unsafe extern "C" fn initialize_constraint(interface: *mut ExternalInterface, _:
     unsafe { (*interface).constrain = Some(reenter_constraint) };
 }
 
+const RESERVED_HEIGHT: c_int = 270;
+
+unsafe fn install_top_strut(
+    api: &Mutter,
+    workspace: Object,
+    monitor: c_int,
+) -> Result<(), &'static str> {
+    const TOP: c_uint = 1 << 2;
+    let mut area = Rect::default();
+    // SAFETY: The caller supplies live workspace and monitor identities. Both
+    // calls borrow the initialized local storage and do not retain its address.
+    unsafe {
+        (api.work_area)(workspace, monitor, &mut area);
+        let mut strut = Strut {
+            rect: Rect {
+                x: area.x,
+                y: 0,
+                width: area.width,
+                height: RESERVED_HEIGHT,
+            },
+            side: TOP,
+        };
+        let mut list = StrutList {
+            data: &mut strut,
+            next: ptr::null_mut(),
+        };
+        (api.set_struts)(workspace, &mut list);
+        // Force cache reconstruction before the interrupted solve resumes.
+        // A dirty-bit check would miss this change.
+        (api.work_area)(workspace, monitor, &mut area);
+    }
+    if area.y != RESERVED_HEIGHT {
+        return Err("the new top strut did not update the work area");
+    }
+    Ok(())
+}
+
+unsafe fn prepare_membership_work_area(api: &Mutter, window: Object) -> Result<(), &'static str> {
+    // SAFETY: The caller owns a strong reference to a managed window and the
+    // native manager keeps both workspace identities alive on this thread.
+    unsafe {
+        let display = (api.window_display)(window);
+        let manager = (api.workspace_manager)(display);
+        let active = (api.active_workspace)(manager);
+        if (api.workspace)(window) != active {
+            return Err("window must start on the active workspace");
+        }
+        let index = i32::from((api.workspace_index)(active) == 0);
+        let mut other = (api.workspace_at)(manager, index);
+        if other.is_null() {
+            other = (api.append_workspace)(manager, 0, (api.time)(display));
+        }
+        if other.is_null() || other == active {
+            return Err("membership probe has no alternate workspace");
+        }
+        // The layout is prepared before the outer configure. The callback
+        // changes only the tested window's membership, even with cached areas.
+        install_top_strut(api, other, (api.monitor)(window))
+    }
+}
+
+unsafe fn update_constraint_workspace(
+    api: &Mutter,
+    window: Object,
+    mode: GeometryMode,
+) -> Result<(), &'static str> {
+    // SAFETY: The constraint pins a live window on the compositor main
+    // thread. Retain the original workspace across synchronous activation.
+    unsafe {
+        let display = (api.window_display)(window);
+        let manager = (api.workspace_manager)(display);
+        let active = (api.active_workspace)(manager);
+        match mode {
+            GeometryMode::ExternalWorkspaceRoundTrip | GeometryMode::ExternalWorkspaceReplace => {
+                let timestamp = (api.time)(display);
+                let index = i32::from((api.workspace_index)(active) == 0);
+                let mut other = (api.workspace_at)(manager, index);
+                if other.is_null() {
+                    other = (api.append_workspace)(manager, 0, timestamp);
+                }
+                if other.is_null() || other == active {
+                    return Err("workspace round trip has no alternate workspace");
+                }
+                g_object_ref(active);
+                if mode == GeometryMode::ExternalWorkspaceReplace {
+                    let old_index = (api.workspace_index)(active);
+                    (api.remove_workspace)(manager, active, timestamp);
+                    let replacement = (api.active_workspace)(manager);
+                    // The held reference prevents pointer reuse. Query the
+                    // manager list to confirm the previous index is reused.
+                    let replaced =
+                        replacement != active && (api.workspace_at)(manager, old_index) != active;
+                    let recreated = (api.append_workspace)(manager, 0, timestamp);
+                    g_object_unref(active);
+                    if !replaced || recreated.is_null() || recreated == replacement {
+                        return Err("workspace replacement did not detach and recreate");
+                    }
+                    println!("geometry external workspace detached and recreated");
+                    return Ok(());
+                }
+                (api.activate_workspace)(other, timestamp);
+                let switched = (api.active_workspace)(manager) == other;
+                (api.activate_workspace)(active, timestamp);
+                let returned = (api.active_workspace)(manager) == active;
+                g_object_unref(active);
+                if !switched || !returned {
+                    return Err("workspace round trip did not use both workspaces");
+                }
+                println!("geometry external workspace round trip complete");
+            }
+            GeometryMode::ExternalWorkspaceMembership => {
+                let index = i32::from((api.workspace_index)(active) == 0);
+                let other = (api.workspace_at)(manager, index);
+                if other.is_null() || other == active {
+                    return Err("membership probe lost its prepared workspace");
+                }
+                let mut before = Rect::default();
+                let mut after = Rect::default();
+                (api.window_work_area)(window, &mut before);
+                (api.change_workspace)(window, other);
+                (api.window_work_area)(window, &mut after);
+                if (api.workspace)(window) != other
+                    || (api.active_workspace)(manager) != active
+                    || before.y == after.y
+                    || after.y != RESERVED_HEIGHT
+                {
+                    return Err("workspace membership did not select the prepared work area");
+                }
+                println!("geometry external window work area moved to y={}", after.y);
+            }
+            GeometryMode::ExternalStrut => {
+                install_top_strut(api, active, (api.monitor)(window))?;
+                println!("geometry external work area rebuilt at y={RESERVED_HEIGHT}");
+            }
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
+}
+
 unsafe extern "C" fn reenter_constraint(
     _: Object,
     window: Object,
@@ -1031,6 +1275,13 @@ unsafe extern "C" fn reenter_constraint(
     } else {
         (x, y) == (240, 210)
     };
+    if matches_request
+        && mode.changes_workspace_layout()
+        && EXTERNAL_STATE.load(Ordering::Relaxed) == 2
+    {
+        println!("geometry external stale callback resumed");
+        return 0;
+    }
     if !matches_request
         || EXTERNAL_STATE
             .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed)
@@ -1040,6 +1291,14 @@ unsafe extern "C" fn reenter_constraint(
     }
     let api = MUTTER.get().unwrap();
     println!("geometry external receives {x},{y}");
+    if mode.changes_workspace_layout() {
+        // SAFETY: The current constraint invocation owns the live window.
+        match unsafe { update_constraint_workspace(api, window, mode) } {
+            Ok(()) => EXTERNAL_STATE.store(2, Ordering::Relaxed),
+            Err(error) => complete_geometry(error),
+        }
+        return 0;
+    }
     if let Some((before, _)) = mode.scale_transition() {
         // SAFETY: The external constraint callback borrows the window.
         if let Err(error) = unsafe { check_backend_scale(api, window, before, "before callback") } {
@@ -1309,13 +1568,32 @@ unsafe fn start_external_constraint(api: &Mutter, window: Object, protocol: bool
             }
             return;
         }
+        let changes_layout =
+            GeometryMode::from_env().is_some_and(GeometryMode::changes_workspace_layout);
+        // Either callback may be visited first. The second fixture exposes
+        // stale dispatch irrespective of hash-table iteration order.
+        let second = if changes_layout {
+            let second = g_object_new(child_type, ptr::null());
+            add(window, second);
+            Some(second)
+        } else {
+            None
+        };
         (api.move_frame)(window, 0, 240, 210);
         log_geometry(api, window, "external after outer");
         remove(window, constraint);
         g_object_unref(constraint);
+        if let Some(second) = second {
+            remove(window, second);
+            g_object_unref(second);
+        }
         if EXTERNAL_STATE.load(Ordering::Relaxed) != 2 {
             complete_geometry("external constraint did not complete");
             return;
+        }
+        if changes_layout {
+            (api.move_frame)(window, 0, 240, 210);
+            log_geometry(api, window, "external after retry");
         }
     }
     complete_geometry("ok");

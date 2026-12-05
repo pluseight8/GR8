@@ -699,6 +699,7 @@ META_EXPORT_TEST
 MetaWaylandSurface * meta_window_get_wayland_surface (MetaWindow *window);
 
 void     meta_window_current_workspace_changed (MetaWindow *window);
+guint64  meta_window_get_workspace_membership_serial (MetaWindow *window);
 
 void meta_window_show_menu (MetaWindow         *window,
                             MetaWindowMenuType  menu,

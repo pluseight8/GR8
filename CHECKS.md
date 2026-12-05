@@ -494,3 +494,16 @@ The hotplug fixture unmaximizes the Wayland window before removing the
 last output. Mutter's runner also checks that every visible window
 intersects its reported output, so this catches restoration to floating
 geometry saved on the removed output.
+
+## Constraint freshness
+
+The [display probes](DISPLAY-CHECKS.md) cover nested moves and resizes,
+monitor removal and scale changes, workspace A to B to A, replacement of the
+active workspace, a window moving to a workspace with a different work area,
+and a strut change with an immediate work-area cache rebuild.
+The last four also run as required native Wayland checks. GR8 discards the
+interrupted outer calculation before dispatching another external constraint.
+A subsequent request must publish the expected position in the current region.
+Before the fix, the previous GR8 could publish the stale outer position after
+a workspace round trip or a strut change. The latter caused an invalidated
+region read in a separate Mutter 51.1 Shell run.

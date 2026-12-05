@@ -5480,8 +5480,8 @@ gboolean gr8_workspace_transfer (Gr8Membership      *context,
                                                     Gr8MembershipEffect,
                                                     MetaWorkspace *));
 
-static guint64
-membership_serial (MetaWindow *window)
+guint64
+meta_window_get_workspace_membership_serial (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
@@ -5562,7 +5562,8 @@ set_workspace_state (MetaWindow    *window,
   g_autoptr (GObject) manager_ref = g_object_ref (G_OBJECT (manager));
   g_autoptr (GArray) entries = NULL;
   Gr8Membership change = { window, workspace, on_all_workspaces,
-                           membership_serial (window), window->display->closing };
+                           meta_window_get_workspace_membership_serial (window),
+                           window->display->closing };
 
   g_assert (on_all_workspaces ? !workspace : window->unmanaging || workspace);
   if (window->override_redirect)
@@ -5625,7 +5626,7 @@ meta_workspace_populate_sticky (MetaWorkspace *workspace)
       if (window->unmanaging || !meta_window_located_on_workspace (window, workspace))
         continue;
       change = (Gr8Membership) { g_object_ref (window), workspace,
-                                 TRUE, membership_serial (window),
+                                 TRUE, meta_window_get_workspace_membership_serial (window),
                                  window->display->closing };
       g_array_append_val (snapshot, change);
     }
@@ -5759,8 +5760,8 @@ visit_family (Gr8Family       *family,
       (target && !g_list_find (root->display->workspace_manager->workspaces, target)))
     return 0;
   if (window == root && action != GR8_FAMILY_INSPECT)
-    family->serial = membership_serial (root);
-  if (family->serial != membership_serial (root))
+    family->serial = meta_window_get_workspace_membership_serial (root);
+  if (family->serial != meta_window_get_workspace_membership_serial (root))
     return 0;
 
   if (!window->unmanaging && !window->override_redirect &&
@@ -5796,7 +5797,8 @@ dispatch_family (MetaWindow      *root,
   g_autoptr (GObject) hold = target ? g_object_ref (G_OBJECT (target)) : NULL;
   g_autoptr (GObject) display_ref = g_object_ref (G_OBJECT (root->display));
   g_autoptr (GPtrArray) windows = g_ptr_array_new_with_free_func (g_object_unref);
-  Gr8Family family = { root, target, windows, 0, membership_serial (root) };
+  Gr8Family family = { root, target, windows, 0,
+                       meta_window_get_workspace_membership_serial (root) };
 
   g_return_val_if_fail (!root->override_redirect, FALSE);
   if (root->unmanaging)

@@ -161,7 +161,12 @@ typedef struct
   GList  *usable_monitor_region;
 
   MetaMoveResizeFlags  flags;
+  MetaWindow *window;
   MetaWorkspace *workspace;
+  guint64 switch_generation;
+  guint64 lifecycle_generation;
+  guint64 work_area_generation;
+  guint64 membership_serial;
   Gr8GeometryCurrent is_current;
   gconstpointer operation;
 } ConstraintInfo;
@@ -184,11 +189,28 @@ copy_region_rectangle (gconstpointer rect,
 }
 
 static gboolean
+constraint_snapshot_is_current (gconstpointer context)
+{
+  const ConstraintInfo *info = context;
+  MetaWorkspaceManager *manager;
+
+  if (!info->is_current (info->operation))
+    return FALSE;
+
+  manager = info->workspace->display->workspace_manager;
+  return manager &&
+         info->workspace == manager->active_workspace &&
+         info->switch_generation == meta_workspace_get_switch_generation (manager) &&
+         info->lifecycle_generation == manager->lifecycle_generation &&
+         info->work_area_generation == manager->work_area_generation &&
+         info->membership_serial == meta_window_get_workspace_membership_serial (info->window);
+}
+
+static gboolean
 constraint_is_current (MetaWindow     *window,
                        ConstraintInfo *info)
 {
-  return info->is_current (info->operation) &&
-         info->workspace == window->display->workspace_manager->active_workspace;
+  return constraint_snapshot_is_current (info);
 }
 
 static gboolean do_screen_and_monitor_relative_constraints (MetaWindow     *window,
@@ -340,6 +362,7 @@ meta_window_constrain (MetaWindow          *window,
   MetaContext *context = meta_display_get_context (display);
   MetaBackend *backend = meta_context_get_backend (context);
   g_auto (ConstraintInfo) info = {
+    .window = window,
     .is_current = is_current,
     .operation = operation,
   };
@@ -463,6 +486,7 @@ setup_constraint_info (MetaBackend         *backend,
 {
   MetaLogicalMonitor *logical_monitor;
   MetaWorkspace *cur_workspace;
+  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
   MtkRectangle span[4];
   const MtkRectangle *span_rects = NULL;
   gboolean fullscreen;
@@ -504,6 +528,16 @@ setup_constraint_info (MetaBackend         *backend,
   if (!logical_monitor)
     return FALSE;
 
+  cur_workspace = workspace_manager->active_workspace;
+  if (!cur_workspace)
+    return FALSE;
+
+  info->workspace = g_object_ref (cur_workspace);
+  info->switch_generation = meta_workspace_get_switch_generation (workspace_manager);
+  info->lifecycle_generation = workspace_manager->lifecycle_generation;
+  info->work_area_generation = workspace_manager->work_area_generation;
+  info->membership_serial = meta_window_get_workspace_membership_serial (window);
+
   meta_window_get_work_area_for_logical_monitor (window,
                                                  logical_monitor,
                                                  &info->work_area_monitor);
@@ -527,12 +561,7 @@ setup_constraint_info (MetaBackend         *backend,
                                      fullscreen, &info->entire_monitor))
     meta_window_adjust_fullscreen_monitor_rect (window, &info->entire_monitor);
 
-  cur_workspace = window->display->workspace_manager->active_workspace;
-  if (!cur_workspace)
-    return FALSE;
-
   /* A constraint callback can invalidate the workspace's cached regions. */
-  info->workspace = g_object_ref (cur_workspace);
   info->usable_screen_region =
     g_list_copy_deep (meta_workspace_get_onscreen_region (cur_workspace),
                       copy_region_rectangle, NULL);
@@ -872,7 +901,7 @@ constrain_external (MetaWindow         *window,
                                             info->resize_gravity,
                                             &current_rect,
                                             get_external_constraint_flags (info),
-                                            info->is_current, info->operation);
+                                            constraint_snapshot_is_current, info);
 
   if (check_only)
     return constraint_satisfied;

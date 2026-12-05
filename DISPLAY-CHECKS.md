@@ -175,6 +175,23 @@ grep -q '^geometry external after client request frame=520,330 510x362 ' \
 for mode in up down remove newer-up newer-down; do
   display_probe fork "$W/placement-fork" "geometry-external-scale-$mode"
 done
+
+for mode in external-workspace-round-trip external-workspace-replace \
+  external-workspace-membership external-strut; do
+  display_probe fork "$W/placement-fork" "geometry-$mode"
+  trace="$W/display-geometry-$mode-fork/layout.txt"
+  initial=$(sed -n 's/^geometry start frame=//p' "$trace")
+  outer=$(sed -n 's/^geometry external after outer frame=//p' "$trace")
+  test -n "$initial"
+  test "$outer" = "$initial"
+  if grep -Fxq 'geometry external stale callback resumed' "$trace"; then exit 1; fi
+  retry=240,210
+  if [[ "$mode" == external-strut ]]; then retry=240,270; fi
+  if [[ "$mode" == external-workspace-membership ]]; then
+    grep -Fxq 'geometry external window work area moved to y=270' "$trace"
+  fi
+  grep -q "^geometry external after retry frame=$retry " "$trace"
+done
 ```
 
 Each geometry case starts a separate session. The monitor case disables the
@@ -188,6 +205,14 @@ The callback moves the window before the outer constraint finishes. In the
 client-driven case the client commits a new buffer without a pending resize
 request from the compositor. GR8 applies the 510 × 362 buffer and publishes
 the nested move. The reference applies the buffer at the older position.
+
+The workspace checks run an external constraint during a switch away and
+back, during removal and replacement of the active workspace, while moving
+only the window to a different work area, and during installation of a top
+strut followed by an immediate work-area cache read.
+The interrupted move publishes no stale geometry or further constraint
+callbacks. The new move uses the rebuilt region. Native CI runs the same
+four Rust observer cases against standalone Mutter.
 
 The integer scale cases configure two physical-layout virtual outputs and
 switch the primary output from 100% to 200% and back from 200% to 100%

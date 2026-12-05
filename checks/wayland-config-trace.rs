@@ -509,7 +509,11 @@ fn run_geometry_probe(
         | "external-scale-down"
         | "external-scale-remove"
         | "external-scale-newer-up"
-        | "external-scale-newer-down" => false,
+        | "external-scale-newer-down"
+        | "external-workspace-round-trip"
+        | "external-workspace-replace"
+        | "external-workspace-membership"
+        | "external-strut" => false,
         _ => return Err(format!("unknown geometry probe mode {mode}").into()),
     };
     fs::write("/run/test/gr8-geometry-ready", [])?;

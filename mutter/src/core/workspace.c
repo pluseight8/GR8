@@ -987,6 +987,9 @@ meta_workspace_invalidate_work_area (MetaWorkspace *workspace)
               "Invalidating work area for workspace %d",
               meta_workspace_index (workspace));
 
+  /* Sticky windows combine work areas from every workspace. */
+  workspace->manager->work_area_generation++;
+
   window_drag =
     meta_compositor_get_current_window_drag (workspace->display->compositor);
 

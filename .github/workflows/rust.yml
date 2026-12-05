@@ -334,6 +334,69 @@ jobs:
           build/probe-workspace-switch || status=1
           build/probe-workspace-membership || status=1
           exit "$status"
+      - name: Validate constraint freshness across workspace changes
+        env:
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+          __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
+        run: |
+          rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/window-config-signals.rs -o build/window-config-signals.so
+          cargo build --locked --manifest-path settings/Cargo.toml --target-dir build/focus-client \
+            --example wayland-config-trace
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY XAUTHORITY
+          install -d -m 700 /run/test /home/test
+          export XDG_RUNTIME_DIR=/run/test WAYLAND_DISPLAY=wayland-0 HOME=/home/test
+          mkdir -p build/constraint-freshness
+          for mode in external-workspace-round-trip external-workspace-replace \
+            external-workspace-membership external-strut; do
+            rm -f /run/test/gr8-geometry-{ready,complete} /run/test/wayland-0 /run/test/wayland-0.lock
+            timeout 32 dbus-run-session -- bash -s -- "$mode" <<'SESSION'
+          set -euo pipefail
+          workspace="$PWD"
+          native_build="$workspace/build/mutter"
+          log="$workspace/build/constraint-freshness/$1"
+          export PATH="$workspace/mutter/tools:$PATH"
+          export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+          export GSETTINGS_SCHEMA_DIR="$native_build/data"
+          export GR8_WINDOW_GEOMETRY_TEST="$1"
+          (
+            cd "$native_build"
+            exec env GR8_WINDOW_CONFIG_NATIVE=1 GR8_WINDOW_CONFIG_TRACE=1 \
+              LD_PRELOAD="$workspace/build/window-config-signals.so" \
+              ./src/mutter --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" \
+              --wayland --headless --no-x11 --virtual-monitor 1440x900 --virtual-monitor 1600x1000
+          ) > "$log-compositor.log" 2>&1 &
+          compositor=$!
+          cleanup() {
+            kill "$compositor" 2>/dev/null || true
+            wait "$compositor" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in {1..80}; do
+            if [[ -S /run/test/wayland-0 ]]; then break; fi
+            kill -0 "$compositor"
+            sleep .1
+          done
+          test -S /run/test/wayland-0
+          "$workspace/build/focus-client/debug/examples/wayland-config-trace" > "$log-wire.log" 2>&1
+          SESSION
+            log="build/constraint-freshness/$mode-compositor.log"
+            initial=$(sed -n 's/^geometry start frame=//p' "$log")
+            outer=$(sed -n 's/^geometry external after outer frame=//p' "$log")
+            test -n "$initial"
+            test "$outer" = "$initial"
+            if grep -Fxq 'geometry external stale callback resumed' "$log"; then
+              exit 1
+            fi
+            retry=240,210
+            if [[ "$mode" == external-strut ]]; then retry=240,270; fi
+            if [[ "$mode" == external-workspace-membership ]]; then
+              grep -Fxq 'geometry external window work area moved to y=270' "$log"
+            fi
+            grep -q "^geometry external after retry frame=$retry " "$log"
+          done
       - name: Compare live Wayland and XWayland activation requests
         id: focus-activation-live
         if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
@@ -488,4 +551,5 @@ jobs:
             build/*/meson-logs/workspace-hotplug-*.junit.xml
             build/focus-reentry/*/*.log
             build/focus-activation-live/*/*.log
+            build/constraint-freshness/*.log
             build/workspace-lifecycle/*/*.log
