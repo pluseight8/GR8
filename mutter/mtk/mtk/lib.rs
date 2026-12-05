@@ -61,6 +61,10 @@ mod window_state;
 mod workspace_layout;
 
 #[cfg(test)]
+#[path = "../../src/core/workspace-lifecycle.rs"]
+mod workspace_lifecycle;
+
+#[cfg(test)]
 #[path = "../../src/core/workspace-membership.rs"]
 mod workspace_membership;
 

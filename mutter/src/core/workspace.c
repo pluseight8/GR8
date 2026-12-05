@@ -302,8 +302,9 @@ meta_workspace_remove (MetaWorkspace *workspace)
 
   meta_workspace_clear_logical_monitor_data (workspace);
 
-  g_list_free (workspace->mru_list);
-  g_list_free (workspace->list_containing_self);
+  g_clear_list (&workspace->windows, NULL);
+  g_clear_list (&workspace->mru_list, NULL);
+  g_clear_list (&workspace->list_containing_self, NULL);
 
   workspace_free_builtin_struts (workspace);
 
@@ -317,9 +318,10 @@ meta_workspace_remove (MetaWorkspace *workspace)
   if (!workspace->work_areas_invalid)
     {
       workspace_free_all_struts (workspace);
-      meta_rectangle_free_list_and_elements (workspace->screen_region);
-      meta_rectangle_free_list_and_elements (workspace->screen_edges);
-      meta_rectangle_free_list_and_elements (workspace->monitor_edges);
+      g_clear_pointer (&workspace->screen_region, meta_rectangle_free_list_and_elements);
+      g_clear_pointer (&workspace->screen_edges, meta_rectangle_free_list_and_elements);
+      g_clear_pointer (&workspace->monitor_edges, meta_rectangle_free_list_and_elements);
+      workspace->work_areas_invalid = TRUE;
     }
 
   g_object_unref (workspace);

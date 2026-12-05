@@ -65,6 +65,7 @@ jobs:
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/placement-parity.rs checks/window-dispatch-parity.rs \
             checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
+            checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
             checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs
           rustc +stable --edition 2024 -D warnings --crate-type cdylib checks/window-config-signals.rs \
@@ -166,7 +167,7 @@ jobs:
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement \
-            window-state window-dispatch window-geometry workspace-layout; do
+            window-state window-dispatch window-geometry workspace-layout workspace-lifecycle; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
           done
@@ -374,6 +375,56 @@ jobs:
               "build/focus-activation-live/mutter/$mode-trace.log" || status=1
           done
           exit "$status"
+      - name: Compare workspace manager lifecycle on native Mutter
+        if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
+        env:
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+          __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
+        run: |
+          rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/workspace-lifecycle-signals.rs -o build/workspace-lifecycle-signals.so
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY XAUTHORITY
+          install -d -m 700 /run/test /home/test
+          export XDG_RUNTIME_DIR=/run/test WAYLAND_DISPLAY=wayland-0 HOME=/home/test
+          status=0
+          for tree in original mutter; do
+            mkdir -p "build/workspace-lifecycle/$tree"
+            for mode in normal-lifecycle resize-notification remove-next reorder-end; do
+              rm -f /run/test/wayland-0 /run/test/wayland-0.lock
+              log="build/workspace-lifecycle/$tree/$mode.log"
+              result=0
+              timeout 25 dbus-run-session -- bash -s -- "$tree" "$mode" >"$log" 2>&1 <<'SESSION' || result=$?
+          set -euo pipefail
+          workspace="$PWD"
+          cd "$workspace/build/$1"
+          export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+          export GSETTINGS_SCHEMA_DIR="$PWD/data" GR8_WORKSPACE_LIFECYCLE_TEST="$2"
+          exec env LD_PRELOAD="$workspace/build/workspace-lifecycle-signals.so" ./src/mutter \
+            --mutter-plugin "$PWD/src/compositor/plugins/libdefault.so" \
+            --wayland --headless --no-x11 --virtual-monitor 800x600
+          SESSION
+              if [[ "$tree" == original && ( "$mode" == remove-next || "$mode" == reorder-end ) ]]; then
+                case "$result" in 0|133|134|139) ;; *) status=1 ;; esac
+                grep -Fxq "workspace callback removes third identity" "$log" || status=1
+              else
+                test "$result" -eq 0 || status=1
+              fi
+            done
+            grep -q '^workspace ordinary lifecycle ' "build/workspace-lifecycle/$tree/normal-lifecycle.log" || status=1
+          done
+          diff -u <(grep '^workspace ordinary lifecycle ' build/workspace-lifecycle/original/normal-lifecycle.log) \
+            <(grep '^workspace ordinary lifecycle ' build/workspace-lifecycle/mutter/normal-lifecycle.log) || status=1
+          grep -Fxq "workspace reentrant count additions [3, 4, 5] final 1" \
+            build/workspace-lifecycle/original/resize-notification.log || status=1
+          grep -Fxq "workspace reentrant count additions [3] final 1" \
+            build/workspace-lifecycle/mutter/resize-notification.log || status=1
+          grep -Fxq "workspace remove-next completed with 1 live identities" \
+            build/workspace-lifecycle/mutter/remove-next.log || status=1
+          grep -Fxq "workspace reorder-end completed with 2 live identities" \
+            build/workspace-lifecycle/mutter/reorder-end.log || status=1
+          exit "$status"
       - name: Preserve failing native test diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -386,3 +437,4 @@ jobs:
             build/*/meson-logs/focus-*.junit.xml
             build/focus-reentry/*/*.log
             build/focus-activation-live/*/*.log
+            build/workspace-lifecycle/*/*.log

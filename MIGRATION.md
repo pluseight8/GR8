@@ -33,7 +33,7 @@ ownership or new non-Rust implementation code.
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
-| Workspaces | Rust computes the workspace grid, neighbors and directions. It sequences activation and owns window membership, family moves and sticky decisions | Port manager lifecycle with stable identity and callback checks |
+| Workspaces | Rust computes layout and neighbors and controls activation, window membership, family and sticky moves, and manager lifecycle | Validate physical input and hotplug. Reduce native object adapters during the state ownership migration |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
 | Settings | Original Rust window editor only | Test persistence and accessibility across apps. Map and port Control Center panels and settings services |
@@ -81,6 +81,14 @@ lists before publishing membership signals. A window-specific generation
 stops superseded effects while keeping the affected count notifications.
 The existing MetaWindow and MetaWorkspace objects retain storage. Working
 snapshots pin only the objects needed for the synchronous callbacks.
+
+Rust sequences workspace append, removal, reorder and count changes.
+The manager owns the list and the active identity. The transitional
+adapter snapshots affected objects by strong reference, rechecks whether
+they still belong to the manager, and derives notification indices from
+the current list. An independent lifecycle generation drops stale count
+targets after nested structural changes. The Shell WorkspaceTracker
+continues to coordinate dynamic workspaces.
 
 Rust replaces the sequencing in `meta_window_focus` and
 `meta_display_set_input_focus`, including unset and the former
@@ -528,7 +536,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 4856 | 218537 | 2.17% |
+| Mutter core and backends | 5178 | 218758 | 2.31% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -29,6 +29,8 @@ mod window_pipeline;
 mod window_state;
 #[path = "workspace-layout.rs"]
 mod workspace_layout;
+#[path = "workspace-lifecycle.rs"]
+mod workspace_lifecycle;
 #[path = "workspace-membership.rs"]
 mod workspace_membership;
 #[path = "workspace-switch.rs"]

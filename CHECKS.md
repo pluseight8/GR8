@@ -303,6 +303,17 @@ reports `0 → 1 → 0` on the desktop and again in the overview with both
 compositors. All six captured screen pairs match pixel for pixel.
 Physical touchpad gestures use a separate event path.
 
+The lifecycle differential runs 128 generated sequences of 40 append,
+remove, reorder and count operations. It checks live workspace identity,
+list order, active membership and window membership after every action.
+Three directed cases cover nested removal and count changes. The native
+manager probe compares the ordinary notification trace on both builds
+and checks removal of an adjacent workspace from inside an active-index
+callback. When an addition handler shrinks the list, the reference emits
+the later addition indices for workspaces it already removed. GR8 emits
+the addition for the surviving notification identity and keeps one
+workspace active.
+
 ## Focus in the native comparative CI
 
 The native job runs the same 30 focus scenarios against the pinned Mutter

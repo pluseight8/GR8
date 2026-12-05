@@ -42,6 +42,7 @@ struct _MetaWorkspaceManager
 
   guint64 activation_generation;
   Gr8WorkspaceActivationScope *activation_scope;
+  guint64 lifecycle_generation;
 
   int rows_of_workspaces;
   int columns_of_workspaces;
