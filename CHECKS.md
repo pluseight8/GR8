@@ -281,6 +281,21 @@ of the manager signal, active property notifications and completion.
 | Remove B | A later use of B fails the workspace index assertion | A stays active with coherent visibility and focus |
 | Close the intended focus window | The remaining window on B receives focus | Same result with a live fallback target |
 
+The membership probe checks the window membership property, the workspace
+window count and the MRU list inside `window-removed`, `window-added` and
+`workspace-changed` callbacks. It repeats after each of 128 deterministic
+move and sticky operations on Wayland and XWayland. The original exposes
+intermediate inconsistencies. A nested move from `window-removed` and
+destruction from that callback also leave invalid final membership on the
+reference. GR8 installs all touched lists before publication, and stale
+signals from a superseded move cannot undo the inner result.
+
+The native family and drag fixtures exercise moves with parent and
+transient windows and dragging across workspaces. Wayland also covers
+propagating sticky state from a modal child to its parent. The GTK X11
+fixture advertises normal window type, so the exact modal-type-specific
+sticky assertion is limited to Wayland.
+
 ## Focus in the native comparative CI
 
 The native job runs the same 30 focus scenarios against the pinned Mutter

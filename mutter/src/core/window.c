@@ -174,9 +174,9 @@ static void meta_window_dispatch_config (MetaWindow       *window,
 
 static void meta_window_propagate_focus_appearance (MetaWindow *window,
                                                     gboolean    focused);
-static void set_workspace_state (MetaWindow    *window,
-                                 gboolean       on_all_workspaces,
-                                 MetaWorkspace *workspace);
+static gboolean set_workspace_state (MetaWindow    *window,
+                                     gboolean       on_all_workspaces,
+                                     MetaWorkspace *workspace);
 
 static MetaWindow * meta_window_find_tile_match (MetaWindow   *window,
                                                  MetaTileMode  mode);
@@ -213,6 +213,7 @@ typedef struct _MetaWindowPrivate
   guint64 geometry_commit_serial;
   guint64 layout_serial;
   guint64 monitor_transition_serial;
+  guint64 membership_serial;
 
   gboolean is_ready;
 } MetaWindowPrivate;
@@ -5437,274 +5438,380 @@ meta_window_focus (MetaWindow *window,
  *    the window.
  */
 
+typedef struct
+{
+  MetaWorkspace *workspace;
+  gboolean present;
+} Gr8MembershipEntry;
+
+typedef struct
+{
+  MetaWindow *window;
+  MetaWorkspace *target;
+  gboolean all;
+  guint64 serial;
+  int closing;
+} Gr8Membership;
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_workspace_transfer (Gr8Membership      *context,
+                                 Gr8MembershipEntry *entries,
+                                 guint               len,
+                                 MetaWorkspace      *target,
+                                 gboolean            all,
+                                 gboolean (*apply) (Gr8Membership *,
+                                                    Gr8MembershipEffect,
+                                                    MetaWorkspace *));
+
+static guint64
+membership_serial (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return priv->membership_serial;
+}
+
+static gboolean
+apply_membership (Gr8Membership       *change,
+                  Gr8MembershipEffect  effect,
+                  MetaWorkspace       *workspace)
+{
+  MetaWindow *window = change->window;
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  MetaWorkspaceManager *manager = window->display->workspace_manager;
+
+  if (!manager || window->display->closing != change->closing)
+    return FALSE;
+  if (priv->membership_serial != change->serial &&
+      effect != GR8_MEMBERSHIP_COUNT)
+    return FALSE;
+
+  switch (effect)
+    {
+    case GR8_MEMBERSHIP_INSTALL:
+      change->serial = ++priv->membership_serial;
+      window->in_workspace_change = TRUE;
+      window->on_all_workspaces = change->all;
+      window->workspace = change->target;
+      break;
+    case GR8_MEMBERSHIP_APPEARANCE:
+      window->in_workspace_change = FALSE;
+      if (!window->constructing)
+        meta_window_update_appears_focused (window);
+      break;
+    case GR8_MEMBERSHIP_QUEUE:
+      if (!window->override_redirect)
+        meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
+      meta_window_queue (window, META_QUEUE_CALC_SHOWING);
+      break;
+    case GR8_MEMBERSHIP_BACKEND:
+      meta_window_current_workspace_changed (window);
+      break;
+    case GR8_MEMBERSHIP_STICKY_PROPERTY:
+      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_ON_ALL_WORKSPACES]);
+      break;
+    case GR8_MEMBERSHIP_CHANGED:
+      g_signal_emit (window, window_signals[WORKSPACE_CHANGED], 0);
+      break;
+    default:
+      /* List edits cannot reenter. Once notifications begin, the held
+       * workspace may have been removed from the manager. */
+      if (effect <= GR8_MEMBERSHIP_PREPEND ||
+          g_list_find (manager->workspaces, workspace))
+        meta_workspace_membership_effect (workspace, window, effect);
+      break;
+    }
+  return priv->membership_serial == change->serial &&
+         window->display->closing == change->closing &&
+         window->display->workspace_manager == manager;
+}
+
 static void
+clear_membership_entry (gpointer data)
+{
+  Gr8MembershipEntry *entry = data;
+
+  g_object_unref (entry->workspace);
+}
+
+static gboolean
 set_workspace_state (MetaWindow    *window,
                      gboolean       on_all_workspaces,
                      MetaWorkspace *workspace)
 {
-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
+  g_autoptr (MetaWindow) hold = g_object_ref (window);
+  g_autoptr (GObject) display_ref = g_object_ref (G_OBJECT (window->display));
+  MetaWorkspaceManager *manager = window->display->workspace_manager;
+  g_autoptr (GObject) manager_ref = g_object_ref (G_OBJECT (manager));
+  g_autoptr (GArray) entries = NULL;
+  Gr8Membership change = { window, workspace, on_all_workspaces,
+                           membership_serial (window), window->display->closing };
 
-  /* If we're on all workspaces, then our new workspace must be NULL,
-   * otherwise it must be set, unless we're unmanaging. */
-  if (on_all_workspaces)
-    g_assert_null (workspace);
-  else
-    g_assert_true (window->unmanaging || workspace != NULL);
-
-  /* If this is an override-redirect window, ensure that the only
-   * times we're setting the workspace state is either during construction
-   * to mark as on_all_workspaces, or when unmanaging to remove all the
-   * workspaces. */
+  g_assert (on_all_workspaces ? !workspace : window->unmanaging || workspace);
   if (window->override_redirect)
-    g_return_if_fail ((window->constructing && on_all_workspaces)
-                      || window->unmanaging);
+    g_return_val_if_fail ((window->constructing && on_all_workspaces)
+                          || window->unmanaging, FALSE);
 
   if (on_all_workspaces == window->on_all_workspaces &&
-      workspace == window->workspace &&
-      !window->constructing)
-    return;
+      workspace == window->workspace && !window->constructing)
+    return TRUE;
+  if (workspace && !g_list_find (manager->workspaces, workspace))
+    return FALSE;
 
-  window->in_workspace_change = TRUE;
-
-  if (window->workspace)
-    meta_workspace_remove_window (window->workspace, window);
-  else if (window->on_all_workspaces)
+  entries = g_array_new (FALSE, FALSE, sizeof (Gr8MembershipEntry));
+  g_array_set_clear_func (entries, clear_membership_entry);
+  for (GList *l = manager->workspaces; l; l = l->next)
     {
-      GList *l;
-      for (l = workspace_manager->workspaces; l != NULL; l = l->next)
-        {
-          MetaWorkspace *ws = l->data;
-          meta_workspace_remove_window (ws, window);
-        }
+      MetaWorkspace *ws = l->data;
+      Gr8MembershipEntry entry;
+
+      if (!on_all_workspaces && !window->on_all_workspaces &&
+          ws != workspace && ws != window->workspace)
+        continue;
+      entry.workspace = g_object_ref (ws);
+      entry.present = g_list_find (ws->windows, window) != NULL;
+      g_array_append_val (entries, entry);
     }
-
-  window->on_all_workspaces = on_all_workspaces;
-  window->workspace = workspace;
-
-  if (window->workspace)
-    meta_workspace_add_window (window->workspace, window);
-  else if (window->on_all_workspaces)
-    {
-      GList *l;
-      for (l = workspace_manager->workspaces; l != NULL; l = l->next)
-        {
-          MetaWorkspace *ws = l->data;
-          meta_workspace_add_window (ws, window);
-        }
-    }
-
-  window->in_workspace_change = FALSE;
-
-  if (!window->constructing)
-    meta_window_update_appears_focused (window);
-
-  /* queue a move_resize since changing workspaces may change
-   * the relevant struts
-   */
-  if (!window->override_redirect)
-    meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
-  meta_window_queue (window, META_QUEUE_CALC_SHOWING);
-  meta_window_current_workspace_changed (window);
-  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_ON_ALL_WORKSPACES]);
-  g_signal_emit (window, window_signals[WORKSPACE_CHANGED], 0);
+  return gr8_workspace_transfer (&change, (Gr8MembershipEntry *) entries->data,
+                                 entries->len, workspace, on_all_workspaces,
+                                 apply_membership);
 }
 
+__attribute__ ((visibility ("hidden")))
+void gr8_workspace_populate (GArray *snapshot,
+                             guint   len,
+                             gboolean (*apply) (GArray *, Gr8MembershipEffect, guint));
+
 static gboolean
-should_be_on_all_workspaces_for_monitor (MetaWindow *window)
+apply_initial_membership (GArray              *snapshot,
+                          Gr8MembershipEffect  effect,
+                          guint                index)
 {
-  return meta_prefs_get_workspaces_only_on_primary () &&
-         !window->unmanaging &&
-         window->monitor &&
-         !meta_window_is_on_primary_monitor (window);
+  Gr8Membership *change = &g_array_index (snapshot, Gr8Membership, index);
+
+  return apply_membership (change, effect, change->target);
+}
+
+/* Populate a newly created workspace without changing the sticky windows. */
+void
+meta_workspace_populate_sticky (MetaWorkspace *workspace)
+{
+  g_autoptr (GArray) snapshot = g_array_new (FALSE, FALSE, sizeof (Gr8Membership));
+  g_autoptr (GSList) windows = NULL;
+
+  windows = meta_display_list_windows (workspace->display, META_LIST_SORTED);
+  for (GSList *l = windows; l; l = l->next)
+    {
+      MetaWindow *window = l->data;
+      Gr8Membership change;
+
+      if (window->unmanaging || !meta_window_located_on_workspace (window, workspace))
+        continue;
+      change = (Gr8Membership) { g_object_ref (window), workspace,
+                                 TRUE, membership_serial (window),
+                                 window->display->closing };
+      g_array_append_val (snapshot, change);
+    }
+  gr8_workspace_populate (snapshot, snapshot->len, apply_initial_membership);
+  for (guint i = 0; i < snapshot->len; i++)
+    g_object_unref (g_array_index (snapshot, Gr8Membership, i).window);
+}
+
+typedef enum
+{
+  GR8_STICKY_SINGLE,
+  GR8_STICKY_ALL,
+  GR8_STICKY_MONITOR,
+} Gr8Sticky;
+
+__attribute__ ((visibility ("hidden")))
+Gr8Sticky gr8_workspace_sticky (gboolean always,
+                                gboolean requested,
+                                gboolean override_redirect,
+                                gboolean primary_only,
+                                gboolean secondary,
+                                gboolean unmanaging);
+
+static Gr8Sticky
+window_sticky_policy (MetaWindow *window)
+{
+  return gr8_workspace_sticky (window->always_sticky,
+                               window->on_all_workspaces_requested,
+                               window->override_redirect,
+                               meta_prefs_get_workspaces_only_on_primary (),
+                               window->monitor && !meta_window_is_on_primary_monitor (window),
+                               window->unmanaging);
 }
 
 static gboolean
 should_be_on_all_workspaces (MetaWindow *window)
 {
-  if (window->always_sticky)
-    return TRUE;
+  return window_sticky_policy (window) != GR8_STICKY_SINGLE;
+}
 
-  if (window->on_all_workspaces_requested)
-    return TRUE;
+static gboolean
+update_window_sticky (MetaWindow *window)
+{
+  MetaWorkspaceManager *manager = window->display->workspace_manager;
+  Gr8Sticky policy = window_sticky_policy (window);
+  gboolean all = policy != GR8_STICKY_SINGLE;
 
-  if (window->override_redirect)
+  if (window->on_all_workspaces == all)
     return TRUE;
-
-  return should_be_on_all_workspaces_for_monitor (window);
+  if (!set_workspace_state (window, all, all ? NULL : manager->active_workspace))
+    return FALSE;
+  if (policy == GR8_STICKY_MONITOR)
+    meta_window_make_most_recent (window, manager->active_workspace);
+  return TRUE;
 }
 
 void
 meta_window_on_all_workspaces_changed (MetaWindow *window)
 {
-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-  gboolean on_all_workspaces = should_be_on_all_workspaces (window);
-  gboolean became_sticky_for_monitor;
-
-  became_sticky_for_monitor =
-    !window->on_all_workspaces &&
-    should_be_on_all_workspaces_for_monitor (window);
-
-  if (window->on_all_workspaces == on_all_workspaces)
-    return;
-
-  MetaWorkspace *workspace;
-
-  if (on_all_workspaces)
-    {
-      workspace = NULL;
-    }
-  else
-    {
-      /* We're coming out of the sticky state. Put the window on
-       * the currently active workspace. */
-      workspace = workspace_manager->active_workspace;
-    }
-
-  set_workspace_state (window, on_all_workspaces, workspace);
-
-  if (became_sticky_for_monitor)
-    {
-      meta_window_make_most_recent (window,
-                                    workspace_manager->active_workspace);
-    }
+  update_window_sticky (window);
 }
 
-static void
-meta_window_change_workspace_without_transients (MetaWindow    *window,
-                                                 MetaWorkspace *workspace)
+typedef enum
 {
-  if (window->unmanaging)
-    return;
+  GR8_FAMILY_MOVE,
+  GR8_FAMILY_STICK,
+  GR8_FAMILY_UNSTICK,
+  GR8_FAMILY_INSPECT,
+  GR8_FAMILY_UNSTICK_FAMILY,
+} Gr8FamilyAction;
 
-  /* Try to unstick the window if it's stuck. This doesn't
-   * have any guarantee that we'll actually unstick the
-   * window, since it could be stuck for other reasons. */
+enum
+{
+  GR8_FAMILY_LIVE = 1 << 0,
+  GR8_FAMILY_RELATED = 1 << 1,
+  GR8_FAMILY_MODAL = 1 << 2,
+  GR8_FAMILY_REQUESTED = 1 << 3,
+  GR8_FAMILY_STICKY = 1 << 4,
+  GR8_FAMILY_AT_TARGET = 1 << 5,
+};
+
+typedef struct
+{
+  MetaWindow *root;
+  MetaWorkspace *target;
+  GPtrArray *windows;
+  guint ancestors;
+  guint64 serial;
+} Gr8Family;
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_workspace_family (Gr8Family       *context,
+                               Gr8FamilyAction  action,
+                               guint            ancestors,
+                               guint            len,
+                               guint (*visit) (Gr8Family *, Gr8FamilyAction, guint));
+
+static gboolean dispatch_family (MetaWindow      *root,
+                                 MetaWorkspace   *target,
+                                 Gr8FamilyAction  action);
+
+static guint
+visit_family (Gr8Family       *family,
+              Gr8FamilyAction  action,
+              guint            index)
+{
+  MetaWindow *root = family->root;
+  MetaWindow *window = g_ptr_array_index (family->windows, index);
+  MetaWorkspace *target = family->target;
+  gboolean current = TRUE;
+  guint state = GR8_FAMILY_LIVE;
+
+  switch (action)
+    {
+    case GR8_FAMILY_INSPECT:
+      break;
+    case GR8_FAMILY_MOVE:
+      current = set_workspace_state (window, FALSE, target);
+      break;
+    case GR8_FAMILY_STICK:
+    case GR8_FAMILY_UNSTICK:
+      window->on_all_workspaces_requested = action == GR8_FAMILY_STICK;
+      current = update_window_sticky (window);
+      break;
+    case GR8_FAMILY_UNSTICK_FAMILY:
+      current = dispatch_family (window, NULL, GR8_FAMILY_UNSTICK);
+      break;
+    }
+  if (!current || root->unmanaging || root->display->closing ||
+      !root->display->workspace_manager ||
+      (target && !g_list_find (root->display->workspace_manager->workspaces, target)))
+    return 0;
+  if (window == root && action != GR8_FAMILY_INSPECT)
+    family->serial = membership_serial (root);
+  if (family->serial != membership_serial (root))
+    return 0;
+
+  if (!window->unmanaging && !window->override_redirect &&
+      (window == root ||
+       (index < family->ancestors
+          ? meta_window_is_ancestor_of_transient (root, window)
+          : meta_window_is_ancestor_of_transient (window, root))))
+    state |= GR8_FAMILY_RELATED;
+  if (window->type == META_WINDOW_MODAL_DIALOG)
+    state |= GR8_FAMILY_MODAL;
   if (window->on_all_workspaces_requested)
-    meta_window_unstick (window);
-
-  /* We failed to unstick the window. */
+    state |= GR8_FAMILY_REQUESTED;
   if (window->on_all_workspaces)
-    return;
-
-  if (window->workspace == workspace)
-    return;
-
-  set_workspace_state (window, FALSE, workspace);
+    state |= GR8_FAMILY_STICKY;
+  if (window->workspace == target)
+    state |= GR8_FAMILY_AT_TARGET;
+  return state;
 }
 
 static gboolean
-change_workspace_foreach (MetaWindow *window,
-                          void       *data)
+hold_family_member (MetaWindow *window,
+                    gpointer    data)
 {
-  meta_window_change_workspace_without_transients (window, data);
+  g_ptr_array_add (data, g_object_ref (window));
   return TRUE;
+}
+
+static gboolean
+dispatch_family (MetaWindow      *root,
+                 MetaWorkspace   *target,
+                 Gr8FamilyAction  action)
+{
+  g_autoptr (GObject) hold = target ? g_object_ref (G_OBJECT (target)) : NULL;
+  g_autoptr (GObject) display_ref = g_object_ref (G_OBJECT (root->display));
+  g_autoptr (GPtrArray) windows = g_ptr_array_new_with_free_func (g_object_unref);
+  Gr8Family family = { root, target, windows, 0, membership_serial (root) };
+
+  g_return_val_if_fail (!root->override_redirect, FALSE);
+  if (root->unmanaging)
+    return FALSE;
+
+  hold_family_member (root, windows);
+  meta_window_foreach_transient (root, hold_family_member, windows);
+  family.ancestors = windows->len;
+  meta_window_foreach_ancestor (root, hold_family_member, windows);
+  return gr8_workspace_family (&family, action, family.ancestors, windows->len,
+                               visit_family);
 }
 
 void
 meta_window_change_workspace (MetaWindow    *window,
                               MetaWorkspace *workspace)
 {
-  g_return_if_fail (!window->override_redirect);
+  g_return_if_fail (workspace != NULL);
 
-  meta_window_change_workspace_without_transients (window, workspace);
-
-  meta_window_foreach_transient (window, change_workspace_foreach,
-                                 workspace);
-  meta_window_foreach_ancestor (window, change_workspace_foreach,
-                                workspace);
-}
-
-static void
-window_stick_impl (MetaWindow  *window)
-{
-  meta_topic (META_DEBUG_WINDOW_STATE,
-              "Sticking window %s current on_all_workspaces = %d",
-              window->desc, window->on_all_workspaces);
-
-  if (window->on_all_workspaces_requested)
-    return;
-
-  /* We don't change window->workspaces, because we revert
-   * to that original workspace list if on_all_workspaces is
-   * toggled back off.
-   */
-  window->on_all_workspaces_requested = TRUE;
-  meta_window_on_all_workspaces_changed (window);
-}
-
-static void
-window_unstick_impl (MetaWindow  *window)
-{
-  if (!window->on_all_workspaces_requested)
-    return;
-
-  /* Revert to window->workspaces */
-
-  window->on_all_workspaces_requested = FALSE;
-  meta_window_on_all_workspaces_changed (window);
-}
-
-static gboolean
-stick_foreach_func (MetaWindow *window,
-                    void       *data)
-{
-  gboolean stick;
-
-  stick = *(gboolean*)data;
-  if (stick)
-    window_stick_impl (window);
-  else
-    window_unstick_impl (window);
-  return TRUE;
-}
-
-static void
-foreach_modal_ancestor (MetaWindow  *window,
-                        void       (*func) (MetaWindow *window))
-{
-  MetaWindow *parent;
-
-  if (window->type != META_WINDOW_MODAL_DIALOG)
-    return;
-
-  parent = window->transient_for;
-  while (parent)
-    {
-      func (parent);
-
-      if (parent->type != META_WINDOW_MODAL_DIALOG)
-        break;
-
-      parent = parent->transient_for;
-    }
+  dispatch_family (window, workspace, GR8_FAMILY_MOVE);
 }
 
 void
-meta_window_stick (MetaWindow  *window)
+meta_window_stick (MetaWindow *window)
 {
-  gboolean stick = TRUE;
-
-  g_return_if_fail (!window->override_redirect);
-
-  window_stick_impl (window);
-  meta_window_foreach_transient (window,
-                                 stick_foreach_func,
-                                 &stick);
-  foreach_modal_ancestor (window, window_stick_impl);
+  dispatch_family (window, NULL, GR8_FAMILY_STICK);
 }
 
 void
-meta_window_unstick (MetaWindow  *window)
+meta_window_unstick (MetaWindow *window)
 {
-  gboolean stick = FALSE;
-
-  g_return_if_fail (!window->override_redirect);
-
-  window_unstick_impl (window);
-  meta_window_foreach_transient (window,
-                                 stick_foreach_func,
-                                 &stick);
-  foreach_modal_ancestor (window, window_unstick_impl);
+  dispatch_family (window, NULL, GR8_FAMILY_UNSTICK);
 }
 
 void

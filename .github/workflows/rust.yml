@@ -65,6 +65,7 @@ jobs:
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/placement-parity.rs checks/window-dispatch-parity.rs \
             checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
+            checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
             checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs
           rustc +stable --edition 2024 -D warnings --crate-type cdylib checks/window-config-signals.rs \
             -o "$RUNNER_TEMP/window-config-signals.so"
@@ -112,6 +113,7 @@ jobs:
           for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest meson.build \
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
             stacking/sloppy-focus-pointer-rest.metatest stacking/unminimize.metatest \
+            stacking/workspace-modal-family.metatest stacking/workspace-drag.metatest \
             gr8/mixed-scale-resize/interactive-resize.metatest gr8/mixed-scale-resize/monitors.xml; do
             mkdir -p "build/reference/src/tests/$(dirname "$fixture")"
             cp "mutter/src/tests/$fixture" "build/reference/src/tests/$fixture"
@@ -217,12 +219,12 @@ jobs:
               closed-transient-no-input-parent closed-transient-no-input-parent-delayed-focus-default-cancelled \
               closed-transient-no-input-parents closed-transient-no-input-parents-queued-default-focus-destroyed \
               closed-transient-only-take-focus-parents minimized modals popup-focus sticky sticky-modals \
-              sticky-transients workspace-basic workspace-test || status=1
+              sticky-transients workspace-basic workspace-test workspace-modal-family workspace-drag || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase focus-activation wayland-xdg-activation || status=1
           done
           exit "$status"
-      - name: Compare native focus reentry on Wayland and XWayland
+      - name: Compare focus and workspace transitions on both backends
         id: focus-reentry
         if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
         env:
@@ -234,6 +236,7 @@ jobs:
           rustc --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs -o build/focus-signals.so
           rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
           rustc --edition 2024 -D warnings checks/workspace-switch-parity.rs -o build/probe-workspace-switch
+          rustc --edition 2024 -D warnings checks/workspace-membership-parity.rs -o build/probe-workspace-membership
           cargo build --locked --manifest-path settings/Cargo.toml --target-dir build/focus-client \
             --example wayland-config-trace
           unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY XAUTHORITY
@@ -245,7 +248,8 @@ jobs:
             mkdir -p "build/focus-reentry/$tree"
             for backend in wayland xwayland; do
               for mode in normal signal cross-signal blur destroy \
-                workspace-normal workspace-nested workspace-remove workspace-destroy; do
+                workspace-normal workspace-nested workspace-remove workspace-destroy \
+                membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated; do
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
                 timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
@@ -302,6 +306,7 @@ jobs:
           done
           build/probe-focus-reentry || status=1
           build/probe-workspace-switch || status=1
+          build/probe-workspace-membership || status=1
           exit "$status"
       - name: Compare live Wayland and XWayland activation requests
         id: focus-activation-live

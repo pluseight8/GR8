@@ -33,7 +33,7 @@ ownership or new non-Rust implementation code.
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
-| Workspaces | Rust computes the workspace grid, neighbors and directions. It sequences activation, visibility, compositor submission and focus | Port manager lifecycle and window membership with callback checks |
+| Workspaces | Rust computes the workspace grid, neighbors and directions. It sequences activation and owns window membership, family moves and sticky decisions | Port manager lifecycle with stable identity and callback checks |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
 | Settings | Original Rust window editor only | Test persistence and accessibility across apps. Map and port Control Center panels and settings services |
@@ -75,6 +75,12 @@ old active property observable. Animation submission and focus for a
 nested compositor callback wait for the in-flight submission to return.
 The [comparative probe](CHECKS.md#workspace-layout-and-switching) checks
 notifications, visibility, MRU and the actual protocol focus.
+
+Rust installs workspace membership through the original window and MRU
+lists before publishing membership signals. A window-specific generation
+stops superseded effects while keeping the affected count notifications.
+The existing MetaWindow and MetaWorkspace objects retain storage. Working
+snapshots pin only the objects needed for the synchronous callbacks.
 
 Rust replaces the sequencing in `meta_window_focus` and
 `meta_display_set_input_focus`, including unset and the former
@@ -522,7 +528,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 4599 | 218400 | 2.06% |
+| Mutter core and backends | 4856 | 218537 | 2.17% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

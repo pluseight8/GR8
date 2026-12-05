@@ -1,0 +1,55 @@
+# Moving a modal dialog carries its parent. Moving the parent again
+# unsticks both and leaves neither on the intermediate workspace.
+num_workspaces 3
+activate_workspace 0
+
+new_client w wayland
+create w/1
+create w/2
+set_parent w/2 1
+set_modal w/2
+show w/1
+show w/2
+wait
+
+window_to_workspace w/2 1
+wait
+assert_stacking_workspace 0
+assert_stacking_workspace 1 w/1 w/2
+stick w/2
+assert_sticky w/1 true
+assert_sticky w/2 true
+window_to_workspace w/1 2
+wait
+assert_sticky w/1 false
+assert_sticky w/2 false
+assert_stacking_workspace 0
+assert_stacking_workspace 1
+assert_stacking_workspace 2 w/1 w/2
+quit_client w
+
+new_client x x11
+create x/1
+create x/2
+set_parent x/2 1
+set_modal x/2
+show x/1
+show x/2
+wait
+
+window_to_workspace x/2 1
+wait
+assert_stacking_workspace 0
+assert_stacking_workspace 1 x/1 x/2 |
+# The GTK X11 client advertises type NORMAL. Test propagation from the
+# parent, which applies to both normal and modal transients.
+stick x/1
+assert_sticky x/1 true
+assert_sticky x/2 true
+window_to_workspace x/1 2
+wait
+assert_sticky x/1 false
+assert_sticky x/2 false
+assert_stacking_workspace 0
+assert_stacking_workspace 1
+assert_stacking_workspace 2 x/1 x/2 |

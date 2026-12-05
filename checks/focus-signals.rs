@@ -76,6 +76,8 @@ macro_rules! api {
     };
 }
 
+#[path = "workspace-membership-signals.rs"]
+mod workspace_membership_signals;
 #[path = "workspace-switch-signals.rs"]
 mod workspace_switch_signals;
 
@@ -262,6 +264,10 @@ unsafe extern "C" fn run_probe(display: Object) -> c_int {
         }
         if let Some(scenario) = mode().strip_prefix("workspace-") {
             workspace_switch_signals::run(display, windows, scenario);
+            return 0;
+        }
+        if let Some(scenario) = mode().strip_prefix("membership-") {
+            workspace_membership_signals::run(display, windows, scenario);
             return 0;
         }
         for window in windows {

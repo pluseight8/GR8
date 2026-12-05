@@ -1354,6 +1354,8 @@ stacking_tests = [
   'client-resize-focus-change',
   'map-on-hotplug',
   'workspace-basic',
+  'workspace-drag',
+  'workspace-modal-family',
   'workspace-test',
   'workspace-maximized',
   'always-on-top',

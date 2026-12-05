@@ -61,5 +61,9 @@ mod window_state;
 mod workspace_layout;
 
 #[cfg(test)]
+#[path = "../../src/core/workspace-membership.rs"]
+mod workspace_membership;
+
+#[cfg(test)]
 #[path = "../../src/core/workspace-switch.rs"]
 mod workspace_switch;

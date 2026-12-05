@@ -207,9 +207,12 @@ meta_workspace_new (MetaWorkspaceManager *workspace_manager)
 {
   MetaDisplay *display = workspace_manager->display;
   MetaWorkspace *workspace;
-  GSList *windows, *l;
+  g_autoptr (GObject) display_ref = g_object_ref (G_OBJECT (display));
+  g_autoptr (GObject) manager_ref = g_object_ref (G_OBJECT (workspace_manager));
+  g_autoptr (GObject) hold = NULL;
 
   workspace = g_object_new (META_TYPE_WORKSPACE, NULL);
+  hold = g_object_ref (G_OBJECT (workspace));
 
   workspace->display = display;
   workspace->manager = workspace_manager;
@@ -235,14 +238,9 @@ meta_workspace_new (MetaWorkspaceManager *workspace_manager)
 
   workspace->showing_desktop = FALSE;
 
-  /* make sure sticky windows are in our mru_list */
-  windows = meta_display_list_windows (display, META_LIST_SORTED);
-  for (l = windows; l; l = l->next)
-    if (meta_window_located_on_workspace (l->data, workspace))
-      meta_workspace_add_window (workspace, l->data);
-  g_slist_free (windows);
+  meta_workspace_populate_sticky (workspace);
 
-  return workspace;
+  return g_list_find (workspace_manager->workspaces, workspace) ? workspace : NULL;
 }
 
 /**
@@ -335,103 +333,97 @@ static void
 update_workspace_default_focus (MetaWorkspace *workspace,
                                 MetaWindow    *not_this_one)
 {
-  g_autoptr (GSList) windows = NULL;
-  GSList *l;
+  MetaWorkspaceManager *manager = workspace->manager;
+  MetaWorkspace *active = manager->active_workspace;
+  guint64 generation = meta_workspace_get_switch_generation (manager);
+  int closing = workspace->display->closing;
+  GSList *windows = meta_display_list_windows (workspace->display, META_LIST_DEFAULT);
 
-  windows = meta_display_list_windows (workspace->display, META_LIST_DEFAULT);
-  for (l = windows; l; l = l->next)
+  for (GSList *l = windows; l; l = l->next)
+    g_object_ref (l->data);
+
+  for (GSList *l = windows; l; l = l->next)
     {
-      MetaWindow *window = META_WINDOW (l->data);
+      MetaWindow *window = l->data;
 
-      if (meta_window_located_on_workspace (window, workspace) &&
-          window != not_this_one)
+      if (workspace->display->closing != closing ||
+          workspace->display->workspace_manager != manager ||
+          manager->active_workspace != active ||
+          meta_workspace_get_switch_generation (manager) != generation ||
+          !g_list_find (manager->workspaces, workspace))
+        break;
+      if (!window->unmanaging && window != not_this_one &&
+          meta_window_located_on_workspace (window, workspace))
         meta_window_update_appears_focused (window);
     }
+  g_slist_free_full (windows, g_object_unref);
 }
 
+/* Native storage and signals. Rust sequences the edits and notifications. */
 void
-meta_workspace_add_window (MetaWorkspace *workspace,
-                           MetaWindow    *window)
+meta_workspace_membership_effect (MetaWorkspace       *workspace,
+                                  MetaWindow          *window,
+                                  Gr8MembershipEffect  effect)
 {
-  MetaWorkspaceManager *workspace_manager;
-
-  g_return_if_fail (g_list_find (workspace->mru_list, window) == NULL);
-
-  COGL_TRACE_BEGIN_SCOPED (MetaWorkspaceAddWindow,
-                           "Meta::Workspace::add_window()");
-
-  workspace_manager = workspace->display->workspace_manager;
-
-  workspace->mru_list = g_list_prepend (workspace->mru_list, window);
-
-  workspace->windows = g_list_prepend (workspace->windows, window);
-
-  if (window->struts)
+  switch (effect)
     {
-      meta_topic (META_DEBUG_WORKAREA,
-                  "Invalidating work area of workspace %d since we're adding window %s to it",
-                  meta_workspace_index (workspace), window->desc);
-      meta_workspace_invalidate_work_area (workspace);
+    case GR8_MEMBERSHIP_UNLINK:
+      workspace->windows = g_list_remove_all (workspace->windows, window);
+      workspace->mru_list = g_list_remove_all (workspace->mru_list, window);
+      break;
+    case GR8_MEMBERSHIP_PREPEND:
+      workspace->windows = g_list_prepend (workspace->windows, window);
+      workspace->mru_list = g_list_prepend (workspace->mru_list, window);
+      break;
+    case GR8_MEMBERSHIP_INVALIDATE:
+      if (window->struts)
+        meta_workspace_invalidate_work_area (workspace);
+      break;
+    case GR8_MEMBERSHIP_UPDATE_FOCUS:
+      if (workspace != workspace->manager->active_workspace)
+        update_workspace_default_focus (workspace, window);
+      break;
+    case GR8_MEMBERSHIP_REMOVED:
+      g_signal_emit (workspace, signals[WINDOW_REMOVED], 0, window);
+      break;
+    case GR8_MEMBERSHIP_ADDED:
+      g_signal_emit (workspace, signals[WINDOW_ADDED], 0, window);
+      break;
+    case GR8_MEMBERSHIP_COUNT:
+      g_object_notify_by_pspec (G_OBJECT (workspace), obj_props[PROP_N_WINDOWS]);
+      break;
+    default:
+      g_assert_not_reached ();
     }
-
-  if (workspace != workspace_manager->active_workspace)
-    update_workspace_default_focus (workspace, window);
-
-  g_signal_emit (workspace, signals[WINDOW_ADDED], 0, window);
-  g_object_notify_by_pspec (G_OBJECT (workspace), obj_props[PROP_N_WINDOWS]);
-}
-
-void
-meta_workspace_remove_window (MetaWorkspace *workspace,
-                              MetaWindow    *window)
-{
-  MetaWorkspaceManager *workspace_manager = workspace->display->workspace_manager;
-
-  COGL_TRACE_BEGIN_SCOPED (MetaWorkspaceRemoveWindow,
-                           "Meta::Workspace::remove_window()");
-
-  workspace->windows = g_list_remove (workspace->windows, window);
-
-  workspace->mru_list = g_list_remove (workspace->mru_list, window);
-  g_assert (g_list_find (workspace->mru_list, window) == NULL);
-
-  if (window->struts)
-    {
-      meta_topic (META_DEBUG_WORKAREA,
-                  "Invalidating work area of workspace %d since we're removing window %s from it",
-                  meta_workspace_index (workspace), window->desc);
-      meta_workspace_invalidate_work_area (workspace);
-    }
-
-  if (workspace != workspace_manager->active_workspace)
-    update_workspace_default_focus (workspace, window);
-
-  g_signal_emit (workspace, signals[WINDOW_REMOVED], 0, window);
-  g_object_notify_by_pspec (G_OBJECT (workspace), obj_props[PROP_N_WINDOWS]);
 }
 
 void
 meta_workspace_relocate_windows (MetaWorkspace *workspace,
                                  MetaWorkspace *new_home)
 {
-  GList *copy, *l;
+  MetaWorkspaceManager *manager = workspace->manager;
+  g_autoptr (GObject) source = g_object_ref (G_OBJECT (workspace));
+  g_autoptr (GObject) destination = g_object_ref (G_OBJECT (new_home));
+  GList *copy;
 
   g_return_if_fail (workspace != new_home);
 
-  /* can't modify list we're iterating over */
   copy = g_list_copy (workspace->windows);
+  for (GList *l = copy; l; l = l->next)
+    g_object_ref (l->data);
 
-  for (l = copy; l != NULL; l = l->next)
+  for (GList *l = copy; l; l = l->next)
     {
       MetaWindow *window = l->data;
 
-      if (!window->on_all_workspaces)
+      if (!g_list_find (manager->workspaces, workspace) ||
+          !g_list_find (manager->workspaces, new_home))
+        break;
+      if (!window->unmanaging && window->workspace == workspace)
         meta_window_change_workspace (window, new_home);
     }
 
-  g_list_free (copy);
-
-  assert_workspace_empty (workspace);
+  g_list_free_full (copy, g_object_unref);
 }
 
 void

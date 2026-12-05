@@ -76,10 +76,29 @@ struct _MetaWorkspaceClass
 
 MetaWorkspace* meta_workspace_new           (MetaWorkspaceManager *workspace_manager);
 void           meta_workspace_remove        (MetaWorkspace *workspace);
-void           meta_workspace_add_window    (MetaWorkspace *workspace,
-                                             MetaWindow    *window);
-void           meta_workspace_remove_window (MetaWorkspace *workspace,
-                                             MetaWindow    *window);
+void           meta_workspace_populate_sticky (MetaWorkspace *workspace);
+
+typedef enum
+{
+  GR8_MEMBERSHIP_INSTALL,
+  GR8_MEMBERSHIP_UNLINK,
+  GR8_MEMBERSHIP_PREPEND,
+  GR8_MEMBERSHIP_INVALIDATE,
+  GR8_MEMBERSHIP_UPDATE_FOCUS,
+  GR8_MEMBERSHIP_REMOVED,
+  GR8_MEMBERSHIP_ADDED,
+  GR8_MEMBERSHIP_COUNT,
+  GR8_MEMBERSHIP_APPEARANCE,
+  GR8_MEMBERSHIP_QUEUE,
+  GR8_MEMBERSHIP_BACKEND,
+  GR8_MEMBERSHIP_STICKY_PROPERTY,
+  GR8_MEMBERSHIP_CHANGED,
+} Gr8MembershipEffect;
+
+void meta_workspace_membership_effect (MetaWorkspace       *workspace,
+                                       MetaWindow          *window,
+                                       Gr8MembershipEffect  effect);
+
 void           meta_workspace_relocate_windows (MetaWorkspace *workspace,
                                                 MetaWorkspace *new_home);
 
