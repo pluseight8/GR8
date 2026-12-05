@@ -29,6 +29,8 @@
 #include "meta/types.h"
 #include "meta/meta-workspace-manager.h"
 
+typedef struct _Gr8WorkspaceActivationScope Gr8WorkspaceActivationScope;
+
 struct _MetaWorkspaceManager
 {
   GObject parent;
@@ -37,6 +39,9 @@ struct _MetaWorkspaceManager
   MetaWorkspace *active_workspace;
 
   GList *workspaces;
+
+  guint64 activation_generation;
+  Gr8WorkspaceActivationScope *activation_scope;
 
   int rows_of_workspaces;
   int columns_of_workspaces;

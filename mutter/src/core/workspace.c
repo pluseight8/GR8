@@ -505,6 +505,333 @@ workspace_a11y_notification (MetaWorkspace *workspace)
                          NULL);
 }
 
+typedef struct _Gr8WorkspaceActivation Gr8WorkspaceActivation;
+
+struct _Gr8WorkspaceActivationScope
+{
+  /* The workspace last submitted to the compositor in this call stack.
+   * Early GObject signals can advance active_workspace before the scene. */
+  MetaWorkspace *presented;
+  Gr8WorkspaceActivation *deferred;
+  gboolean submitting_animation;
+};
+
+typedef enum
+{
+  GR8_WORKSPACE_SNAPSHOT,
+  GR8_WORKSPACE_FOCUS_SAME,
+  GR8_WORKSPACE_PREPARE,
+  GR8_WORKSPACE_SET_ACTIVE,
+  GR8_WORKSPACE_NOTIFY_MANAGER,
+  GR8_WORKSPACE_NOTIFY_NEW,
+  GR8_WORKSPACE_ACCESSIBILITY,
+  GR8_WORKSPACE_NOTIFY_PREVIOUS,
+  GR8_WORKSPACE_SHOW_DESKTOP,
+  GR8_WORKSPACE_MOVE_DRAGGED_WINDOW,
+  GR8_WORKSPACE_QUEUE_VISIBILITY,
+  GR8_WORKSPACE_ANIMATE,
+  GR8_WORKSPACE_CHOOSE_FOCUS,
+  GR8_WORKSPACE_ACTIVATE_WINDOW,
+  GR8_WORKSPACE_REFRESH_FOCUS_APPEARANCE,
+  GR8_WORKSPACE_RAISE_DRAGGED_WINDOW,
+  GR8_WORKSPACE_FOCUS_DEFAULT,
+  GR8_WORKSPACE_COMPLETE,
+  GR8_WORKSPACE_RECOVER,
+} Gr8WorkspaceEffect;
+
+enum
+{
+  GR8_WORKSPACE_CURRENT = 1 << 0,
+  GR8_WORKSPACE_SAME = 1 << 1,
+  GR8_WORKSPACE_HAS_PREVIOUS = 1 << 2,
+  GR8_WORKSPACE_EXPLICIT_FOCUS = 1 << 3,
+  GR8_WORKSPACE_DRAGGED_WINDOW = 1 << 4,
+  GR8_WORKSPACE_NEWER_LOCAL_FOCUS = 1 << 5,
+  GR8_WORKSPACE_DEFERRED = 1 << 6,
+};
+
+struct _Gr8WorkspaceActivation
+{
+  MetaWorkspaceManager *manager;
+  Gr8WorkspaceActivationScope *scope;
+  MetaWorkspace *target;
+  MetaWorkspace *previous;
+  MetaWorkspace *animation_from;
+  MetaWindow *focus;
+  MetaWindowDrag *drag;
+  guint32 timestamp;
+  guint64 generation;
+  guint64 focus_generation;
+  MetaMotionDirection direction;
+  gboolean installed;
+  gboolean previous_notified;
+  int closing;
+};
+
+__attribute__ ((visibility ("hidden")))
+void gr8_activate_workspace (gpointer context,
+                             guint (*effect) (gpointer, Gr8WorkspaceEffect));
+
+__attribute__ ((visibility ("hidden")))
+void gr8_resume_workspace_switch (gpointer context,
+                                  guint (*effect) (gpointer, Gr8WorkspaceEffect));
+
+static void
+clear_workspace_activation (Gr8WorkspaceActivation *activation)
+{
+  g_clear_object (&activation->drag);
+  g_clear_object (&activation->focus);
+  g_clear_object (&activation->animation_from);
+  g_clear_object (&activation->previous);
+  g_clear_object (&activation->target);
+}
+
+static void
+free_deferred_activation (Gr8WorkspaceActivation *activation)
+{
+  clear_workspace_activation (activation);
+  g_free (activation);
+}
+
+static void
+defer_workspace_animation (Gr8WorkspaceActivation *activation)
+{
+  Gr8WorkspaceActivation *deferred = g_new (Gr8WorkspaceActivation, 1);
+
+  *deferred = *activation;
+  deferred->target = g_object_ref (activation->target);
+  if (deferred->previous)
+    g_object_ref (deferred->previous);
+  if (deferred->focus)
+    g_object_ref (deferred->focus);
+  if (deferred->drag)
+    g_object_ref (deferred->drag);
+
+  g_clear_pointer (&activation->scope->deferred, free_deferred_activation);
+  activation->scope->deferred = deferred;
+}
+
+guint64
+meta_workspace_get_switch_generation (MetaWorkspaceManager *manager)
+{
+  return manager->activation_generation;
+}
+
+static gboolean
+activation_has_workspace (Gr8WorkspaceActivation *activation,
+                          MetaWorkspace          *workspace)
+{
+  return workspace && g_list_find (activation->manager->workspaces, workspace);
+}
+
+static MetaWindow *
+activation_get_dragged_window (Gr8WorkspaceActivation *activation)
+{
+  MetaCompositor *compositor = activation->manager->display->compositor;
+  MetaWindowDrag *drag = activation->drag;
+  MetaWindow *window;
+
+  if (!compositor || !drag ||
+      meta_compositor_get_current_window_drag (compositor) != drag ||
+      meta_window_drag_is_ending (drag) ||
+      !meta_grab_op_is_moving (meta_window_drag_get_grab_op (drag)))
+    return NULL;
+
+  window = meta_window_drag_get_window (drag);
+  return window && !window->unmanaging ? window : NULL;
+}
+
+static void
+activation_queue_visibility (Gr8WorkspaceActivation *activation)
+{
+  MetaWorkspace *presented = activation->scope->presented;
+  MetaWorkspace *previous = activation->previous;
+
+  if (activation_has_workspace (activation, previous))
+    meta_workspace_queue_calc_showing (previous);
+  if (presented != previous && presented != activation->target &&
+      activation_has_workspace (activation, presented))
+    meta_workspace_queue_calc_showing (presented);
+  if (activation_has_workspace (activation, activation->target))
+    meta_workspace_queue_calc_showing (activation->target);
+}
+
+static gboolean
+activation_is_current (Gr8WorkspaceActivation *activation)
+{
+  MetaWorkspaceManager *manager = activation->manager;
+
+  return activation->generation == manager->activation_generation &&
+         activation->closing == manager->display->closing &&
+         activation_has_workspace (activation, activation->target) &&
+         (!activation->installed || manager->active_workspace == activation->target);
+}
+
+static guint
+apply_workspace_activation (gpointer           data,
+                            Gr8WorkspaceEffect effect)
+{
+  Gr8WorkspaceActivation *activation = data;
+  MetaWorkspaceManager *manager = activation->manager;
+  MetaDisplay *display = manager->display;
+  MetaWorkspace *target = activation->target;
+  MetaWorkspace *previous = activation->previous;
+  guint status = 0;
+
+  switch (effect)
+    {
+    case GR8_WORKSPACE_SNAPSHOT:
+      if (previous == target)
+        status |= GR8_WORKSPACE_SAME;
+      if (previous)
+        status |= GR8_WORKSPACE_HAS_PREVIOUS;
+      break;
+    case GR8_WORKSPACE_FOCUS_SAME:
+      if (activation->focus && !activation->focus->unmanaging)
+        meta_window_activate (activation->focus, activation->timestamp);
+      break;
+    case GR8_WORKSPACE_PREPARE:
+      {
+        MetaWindowDrag *drag = display->compositor
+          ? meta_compositor_get_current_window_drag (display->compositor) : NULL;
+
+        if (drag)
+          {
+            activation->drag = g_object_ref (drag);
+            meta_window_drag_update_edges (drag);
+          }
+        if (activation_is_current (activation) &&
+            activation_has_workspace (activation, previous))
+          workspace_switch_sound (previous, target);
+        break;
+      }
+    case GR8_WORKSPACE_SET_ACTIVE:
+      activation->generation = ++manager->activation_generation;
+      activation->installed = TRUE;
+      manager->active_workspace = target;
+      if (!previous && !activation->scope->presented)
+        activation->scope->presented = g_object_ref (target);
+      break;
+    case GR8_WORKSPACE_NOTIFY_MANAGER:
+      g_signal_emit_by_name (manager, "active-workspace-changed");
+      break;
+    case GR8_WORKSPACE_NOTIFY_NEW:
+      g_object_notify_by_pspec (G_OBJECT (target), obj_props[PROP_ACTIVE]);
+      break;
+    case GR8_WORKSPACE_ACCESSIBILITY:
+      workspace_a11y_notification (target);
+      break;
+    case GR8_WORKSPACE_NOTIFY_PREVIOUS:
+      activation->previous_notified = TRUE;
+      if (activation_has_workspace (activation, previous))
+        g_object_notify_by_pspec (G_OBJECT (previous), obj_props[PROP_ACTIVE]);
+      break;
+    case GR8_WORKSPACE_SHOW_DESKTOP:
+      if (activation->scope->presented &&
+          activation->scope->presented->showing_desktop != target->showing_desktop)
+        g_signal_emit_by_name (manager, "showing-desktop-changed");
+      break;
+    case GR8_WORKSPACE_MOVE_DRAGGED_WINDOW:
+      {
+        MetaWindow *window = activation_get_dragged_window (activation);
+        if (window && !meta_window_located_on_workspace (window, target))
+          {
+            g_autoptr (MetaWindow) held_window = g_object_ref (window);
+            meta_window_change_workspace (held_window, target);
+          }
+        break;
+      }
+    case GR8_WORKSPACE_QUEUE_VISIBILITY:
+      activation_queue_visibility (activation);
+      break;
+    case GR8_WORKSPACE_ANIMATE:
+      {
+        MetaWorkspace *presented = activation->scope->presented;
+
+        if (activation->scope->submitting_animation)
+          {
+            defer_workspace_animation (activation);
+            status |= GR8_WORKSPACE_DEFERRED;
+            break;
+          }
+
+        if (presented != target && display->compositor &&
+            activation_has_workspace (activation, presented))
+          {
+            activation->animation_from = g_object_ref (presented);
+            activation->direction = meta_workspace_manager_get_switch_direction (
+              manager, g_list_index (manager->workspaces, presented),
+              g_list_index (manager->workspaces, target),
+              clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_RTL);
+
+            /* A compositor/plugin callback can request a new switch. Pair
+             * each accepted animation with its actual on-screen source. */
+            g_set_object (&activation->scope->presented, target);
+            activation->scope->submitting_animation = TRUE;
+            meta_compositor_switch_workspace (display->compositor,
+                                              activation->animation_from,
+                                              target, activation->direction);
+            activation->scope->submitting_animation = FALSE;
+          }
+        else
+          {
+            g_set_object (&activation->scope->presented, target);
+          }
+        break;
+      }
+    case GR8_WORKSPACE_CHOOSE_FOCUS:
+      if (activation->focus && !activation->focus->unmanaging)
+        status |= GR8_WORKSPACE_EXPLICIT_FOCUS;
+      if (activation_get_dragged_window (activation))
+        status |= GR8_WORKSPACE_DRAGGED_WINDOW;
+      if (activation->focus_generation != meta_display_get_focus_operation (display) &&
+          display->focus_window && !display->focus_window->unmanaging &&
+          meta_window_located_on_workspace (display->focus_window, target))
+        status |= GR8_WORKSPACE_NEWER_LOCAL_FOCUS;
+      break;
+    case GR8_WORKSPACE_ACTIVATE_WINDOW:
+      meta_window_activate (activation->focus, activation->timestamp);
+      break;
+    case GR8_WORKSPACE_REFRESH_FOCUS_APPEARANCE:
+      update_workspace_default_focus (target, activation->focus);
+      break;
+    case GR8_WORKSPACE_RAISE_DRAGGED_WINDOW:
+      {
+        MetaWindow *window = activation_get_dragged_window (activation);
+        if (window)
+          {
+            g_autoptr (MetaWindow) held_window = g_object_ref (window);
+            meta_window_raise (held_window);
+          }
+        break;
+      }
+    case GR8_WORKSPACE_FOCUS_DEFAULT:
+      meta_workspace_focus_default_window (target, NULL, activation->timestamp);
+      break;
+    case GR8_WORKSPACE_COMPLETE:
+      if (activation_has_workspace (activation, activation->animation_from))
+        meta_workspace_manager_workspace_switched (
+          manager, g_list_index (manager->workspaces, activation->animation_from),
+          g_list_index (manager->workspaces, target), activation->direction);
+      break;
+    case GR8_WORKSPACE_RECOVER:
+      if (activation->closing == display->closing && activation->installed)
+        {
+          /* A superseded operation can already have made the old workspace
+           * inactive. Reconcile showing and that property using live owners. */
+          activation_queue_visibility (activation);
+          if (!activation->previous_notified && previous != manager->active_workspace &&
+              activation_has_workspace (activation, previous))
+            g_object_notify_by_pspec (G_OBJECT (previous), obj_props[PROP_ACTIVE]);
+        }
+      break;
+    }
+
+  if (activation_is_current (activation))
+    status |= GR8_WORKSPACE_CURRENT;
+  return status;
+}
+
 /**
  * meta_workspace_activate_with_focus:
  * @workspace: a #MetaWorkspace
@@ -529,160 +856,56 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
                                     MetaWindow    *focus_this,
                                     guint32        timestamp)
 {
-  MetaWorkspace  *old;
-  MetaWindow     *move_window;
-  MetaCompositor *comp;
-  MetaWorkspaceLayout layout1, layout2;
-  gint num_workspaces, current_space, new_space;
-  MetaMotionDirection direction;
-  MetaWindowDrag *window_drag;
+  g_autoptr (MetaWorkspaceManager) manager = NULL;
+  g_autoptr (GObject) hold_display = NULL;
+  Gr8WorkspaceActivationScope scope = { 0 };
+  Gr8WorkspaceActivation activation;
+  gboolean owns_scope;
 
   g_return_if_fail (META_IS_WORKSPACE (workspace));
-  g_return_if_fail (meta_workspace_index (workspace) != -1);
 
-  meta_topic (META_DEBUG_WORKSPACES,
-              "Activating workspace %d",
-              meta_workspace_index (workspace));
+  manager = g_object_ref (workspace->manager);
+  g_return_if_fail (g_list_find (manager->workspaces, workspace));
 
-  if (workspace->manager->active_workspace == workspace)
+  hold_display = g_object_ref (G_OBJECT (manager->display));
+  owns_scope = !manager->activation_scope;
+  if (owns_scope)
     {
-      if (focus_this)
-        meta_window_activate (focus_this, timestamp);
-      return;
+      g_set_object (&scope.presented, manager->active_workspace);
+      manager->activation_scope = &scope;
     }
 
-  window_drag =
-    meta_compositor_get_current_window_drag (workspace->display->compositor);
+  activation = (Gr8WorkspaceActivation) {
+    .manager = manager,
+    .scope = manager->activation_scope,
+    .target = g_object_ref (workspace),
+    .focus = focus_this ? g_object_ref (focus_this) : NULL,
+    .timestamp = timestamp,
+    .generation = manager->activation_generation,
+    .focus_generation = meta_display_get_focus_operation (manager->display),
+    .closing = manager->display->closing,
+  };
+  g_set_object (&activation.previous, manager->active_workspace);
+  meta_topic (META_DEBUG_WORKSPACES, "Activating workspace %d",
+              g_list_index (manager->workspaces, workspace));
 
-  /* Free any cached pointers to the workspaces's edges from
-   * a current resize or move operation */
-  if (window_drag)
-    meta_window_drag_update_edges (window_drag);
+  gr8_activate_workspace (&activation, apply_workspace_activation);
 
-  if (workspace->manager->active_workspace)
-    workspace_switch_sound (workspace->manager->active_workspace, workspace);
-
-  /* Note that old can be NULL; e.g. when starting up */
-  old = workspace->manager->active_workspace;
-
-  workspace->manager->active_workspace = workspace;
-
-  g_signal_emit_by_name (workspace->manager, "active-workspace-changed");
-
-  g_object_notify_by_pspec (G_OBJECT (workspace), obj_props[PROP_ACTIVE]);
-
-  workspace_a11y_notification (workspace);
-
-  if (old == NULL)
-    return;
-
-  g_object_notify_by_pspec (G_OBJECT (old), obj_props[PROP_ACTIVE]);
-
-  /* If the "show desktop" mode is active for either the old workspace
-   * or the new one *but not both*, then update the
-   * _net_showing_desktop hint
-   */
-  if (old->showing_desktop != workspace->showing_desktop)
-    g_signal_emit_by_name (workspace->manager, "showing-desktop-changed");
-
-  move_window = NULL;
-  if (window_drag &&
-      meta_grab_op_is_moving (meta_window_drag_get_grab_op (window_drag)))
-    move_window = meta_window_drag_get_window (window_drag);
-
-  if (move_window != NULL)
+  if (owns_scope)
     {
-      /* We put the window on the new workspace, flip spaces,
-       * then remove from old workspace, so the window
-       * never gets unmapped and we maintain the button grab
-       * on it.
-       *
-       * \bug  This comment appears to be the reverse of what happens
-       */
-      if (!meta_window_located_on_workspace (move_window, workspace))
-        meta_window_change_workspace (move_window, workspace);
+      while (scope.deferred)
+        {
+          Gr8WorkspaceActivation *deferred = g_steal_pointer (&scope.deferred);
+
+          if (activation_is_current (deferred))
+            gr8_resume_workspace_switch (deferred, apply_workspace_activation);
+          free_deferred_activation (deferred);
+        }
+      manager->activation_scope = NULL;
     }
 
-  meta_workspace_queue_calc_showing (old);
-  meta_workspace_queue_calc_showing (workspace);
-
-   /*
-    * Notify the compositor that the active workspace is changing.
-    */
-   comp = meta_display_get_compositor (workspace->display);
-   direction = 0;
-
-   current_space = meta_workspace_index (old);
-   new_space     = meta_workspace_index (workspace);
-   num_workspaces = meta_workspace_manager_get_n_workspaces (workspace->manager);
-   meta_workspace_manager_calc_workspace_layout (workspace->manager, num_workspaces,
-                                                 current_space, &layout1);
-
-   meta_workspace_manager_calc_workspace_layout (workspace->manager, num_workspaces,
-                                                 new_space, &layout2);
-
-   if (clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_RTL)
-     {
-       if (layout1.current_col > layout2.current_col)
-         direction = META_MOTION_RIGHT;
-       else if (layout1.current_col < layout2.current_col)
-         direction = META_MOTION_LEFT;
-     }
-   else
-    {
-       if (layout1.current_col < layout2.current_col)
-         direction = META_MOTION_RIGHT;
-       else if (layout1.current_col > layout2.current_col)
-         direction = META_MOTION_LEFT;
-    }
-
-   if (layout1.current_row < layout2.current_row)
-     {
-       if (!direction)
-         direction = META_MOTION_DOWN;
-       else if (direction == META_MOTION_RIGHT)
-         direction = META_MOTION_DOWN_RIGHT;
-       else
-         direction = META_MOTION_DOWN_LEFT;
-     }
-
-   if (layout1.current_row > layout2.current_row)
-     {
-       if (!direction)
-         direction = META_MOTION_UP;
-       else if (direction == META_MOTION_RIGHT)
-         direction = META_MOTION_UP_RIGHT;
-       else
-         direction = META_MOTION_UP_LEFT;
-     }
-
-   meta_workspace_manager_free_workspace_layout (&layout1);
-   meta_workspace_manager_free_workspace_layout (&layout2);
-
-   meta_compositor_switch_workspace (comp, old, workspace, direction);
-
-  /* This needs to be done after telling the compositor we are switching
-   * workspaces since focusing a window will cause it to be immediately
-   * shown and that would confuse the compositor if it didn't know we
-   * were in a workspace switch.
-   */
-  if (focus_this)
-    {
-      meta_window_activate (focus_this, timestamp);
-      update_workspace_default_focus (workspace, focus_this);
-    }
-  else if (move_window)
-    {
-      meta_window_raise (move_window);
-    }
-  else
-    {
-      meta_topic (META_DEBUG_FOCUS, "Focusing default window on new workspace");
-      meta_workspace_focus_default_window (workspace, NULL, timestamp);
-    }
-
-   meta_workspace_manager_workspace_switched (workspace->manager, current_space,
-                                              new_space, direction);
+  clear_workspace_activation (&activation);
+  g_clear_object (&scope.presented);
 }
 
 void

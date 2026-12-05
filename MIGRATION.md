@@ -33,7 +33,7 @@ ownership or new non-Rust implementation code.
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
-| Workspaces | Rust computes the workspace grid, neighbors and switch and sound directions | Port activation, manager lifecycle and window membership with callback checks |
+| Workspaces | Rust computes the workspace grid, neighbors and directions. It sequences activation, visibility, compositor submission and focus | Port manager lifecycle and window membership with callback checks |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
 | Settings | Original Rust window editor only | Test persistence and accessibility across apps. Map and port Control Center panels and settings services |
@@ -64,6 +64,17 @@ The same constraint, monitor selection and focus routines were checked in
 the maintained `gnome-51` branch at `5d5d68da8a6146d6c7d419567ef7cfa2baf4e210`.
 That branch also contains changes to display power timing and guards for
 windows being unmanaged. Those changes are separate from this port.
+
+The workspace manager and workspace sources are unchanged between pinned
+51.1 and the same maintained branch. Rust now controls workspace activation
+with a manager operation generation distinct from focus and geometry.
+The manager owns the active object and its ordered list. A stack-scoped
+adapter retains the last workspace submitted to the compositor during
+reentrant calls. A superseded operation reconciles visibility and keeps the
+old active property observable. Animation submission and focus for a
+nested compositor callback wait for the in-flight submission to return.
+The [comparative probe](CHECKS.md#workspace-layout-and-switching) checks
+notifications, visibility, MRU and the actual protocol focus.
 
 Rust replaces the sequencing in `meta_window_focus` and
 `meta_display_set_input_focus`, including unset and the former
@@ -511,7 +522,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 4483 | 218182 | 2.01% |
+| Mutter core and backends | 4599 | 218400 | 2.06% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

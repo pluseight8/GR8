@@ -76,6 +76,9 @@ macro_rules! api {
     };
 }
 
+#[path = "workspace-switch-signals.rs"]
+mod workspace_switch_signals;
+
 api! {
     context_get_backend(Object) -> Object;
     context_get_display(Object) -> Object;
@@ -256,6 +259,10 @@ unsafe extern "C" fn run_probe(display: Object) -> c_int {
         }
         if windows.iter().any(|window| window.is_null()) {
             return 1;
+        }
+        if let Some(scenario) = mode().strip_prefix("workspace-") {
+            workspace_switch_signals::run(display, windows, scenario);
+            return 0;
         }
         for window in windows {
             g_object_ref(window);

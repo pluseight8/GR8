@@ -33,6 +33,8 @@
 #include "core/window-private.h"
 #include "meta/workspace.h"
 
+guint64 meta_workspace_get_switch_generation (MetaWorkspaceManager *manager);
+
 struct _MetaWorkspace
 {
   GObject parent_instance;

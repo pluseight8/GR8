@@ -259,7 +259,7 @@ resize, removes the second output and completes the same grab on the
 remaining output. CI supplies the same fixture and registration to both
 compositor builds.
 
-## Workspace layout
+## Workspace layout and switching
 
 The workspace probe extracts the original layout, neighbor and movement
 logic from pinned Mutter 51.1. It compares 4,096 deterministic cases
@@ -269,6 +269,17 @@ It covers invalid or empty counts, out-of-range indices and checked
 allocation bounds in six directed GR8 cases. Rust looks up neighbors
 and switch directions without allocating a grid. The sound lookup
 retains the original row-major search limit within the available cells.
+
+The native workspace observer switches three real client windows across
+three workspaces. Wayland reads seat focus, and XWayland checks X input
+focus and `_NET_ACTIVE_WINDOW`. The usual transition preserves the order
+of the manager signal, active property notifications and completion.
+
+| Callback during activation of B from A | Original 51.1 | GR8 |
+| --- | --- | --- |
+| Activate C | The outer request regains B | C remains active and focused. The compositor receives A → C |
+| Remove B | A later use of B fails the workspace index assertion | A stays active with coherent visibility and focus |
+| Close the intended focus window | The remaining window on B receives focus | Same result with a live fallback target |
 
 ## Focus in the native comparative CI
 

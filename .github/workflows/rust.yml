@@ -34,7 +34,7 @@ jobs:
                 src/core/display-private.h src/core/display.c \
                 src/core/meta-window-config.c src/core/meta-workspace-manager-private.h src/core/meta-workspace-manager.c \
                 src/core/place.c \
-                src/core/window-private.h src/core/window.c src/core/workspace.c \
+                src/core/window-private.h src/core/window.c src/core/workspace-private.h src/core/workspace.c \
                 src/tests/test-client.c src/tests/test-runner.c \
                 src/wayland/meta-wayland-xdg-shell.c src/wayland/meta-window-wayland.c \
                 src/x11/meta-x11-frame.c src/x11/window-x11.c) -
@@ -64,7 +64,8 @@ jobs:
             checks/modal-focus-parity.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/placement-parity.rs checks/window-dispatch-parity.rs \
-            checks/window-geometry-parity.rs checks/workspace-layout-parity.rs checks/xwayland-geometry.rs
+            checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
+            checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs
           rustc +stable --edition 2024 -D warnings --crate-type cdylib checks/window-config-signals.rs \
             -o "$RUNNER_TEMP/window-config-signals.so"
           rustc +stable --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs \
@@ -232,6 +233,7 @@ jobs:
         run: |
           rustc --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs -o build/focus-signals.so
           rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
+          rustc --edition 2024 -D warnings checks/workspace-switch-parity.rs -o build/probe-workspace-switch
           cargo build --locked --manifest-path settings/Cargo.toml --target-dir build/focus-client \
             --example wayland-config-trace
           unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY XAUTHORITY
@@ -242,7 +244,8 @@ jobs:
           for tree in original mutter; do
             mkdir -p "build/focus-reentry/$tree"
             for backend in wayland xwayland; do
-              for mode in normal signal cross-signal blur destroy; do
+              for mode in normal signal cross-signal blur destroy \
+                workspace-normal workspace-nested workspace-remove workspace-destroy; do
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
                 timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
@@ -252,10 +255,13 @@ jobs:
           export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
           export GSETTINGS_SCHEMA_DIR="$native_build/data" GR8_FOCUS_TRACE="$2"
           log="$workspace/build/focus-reentry/$1/$3-$2"
+          reproduce_removal=false
+          if [[ "$1" == original && "$2" == workspace-remove ]]; then reproduce_removal=true; fi
           options=(--wayland --headless --virtual-monitor 800x600)
           if [[ "$3" == wayland ]]; then options+=(--no-x11); fi
           (
             cd "$native_build"
+            if "$reproduce_removal"; then export G_DEBUG=fatal-criticals; fi
             exec env LD_PRELOAD="$workspace/build/focus-signals.so" ./src/mutter \
               --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" "${options[@]}"
           ) > "$log-observer.log" 2>&1 &
@@ -272,20 +278,30 @@ jobs:
           done
           test -S /run/test/wayland-0
           if [[ "$3" == wayland ]]; then
-            build/focus-client/debug/examples/wayland-config-trace > "$log-wire.log" 2>&1
+            client=build/focus-client/debug/examples/wayland-config-trace
           else
             DISPLAY=$(sed -nE 's/.*Using public X11 display (:[[:digit:]]+),.*/\1/p' "$log-observer.log")
             XAUTHORITY=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type f -name '.mutter-Xwaylandauth.*')
             test -S "/tmp/.X11-unix/X${DISPLAY#:}"
             test -s "$XAUTHORITY"
             export DISPLAY XAUTHORITY
-            build/probe-xwayland-geometry > "$log-wire.log" 2>&1
+            client=build/probe-xwayland-geometry
+          fi
+          if "$reproduce_removal"; then
+            if "$client" > "$log-wire.log" 2>&1; then
+              echo "Expected original workspace removal assertion" >&2
+              exit 1
+            fi
+            grep -q "meta_workspace_index: assertion" "$log-observer.log"
+          else
+            "$client" > "$log-wire.log" 2>&1
           fi
           SESSION
               done
             done
           done
           build/probe-focus-reentry || status=1
+          build/probe-workspace-switch || status=1
           exit "$status"
       - name: Compare live Wayland and XWayland activation requests
         id: focus-activation-live

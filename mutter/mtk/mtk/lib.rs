@@ -59,3 +59,7 @@ mod window_state;
 #[cfg(test)]
 #[path = "../../src/core/workspace-layout.rs"]
 mod workspace_layout;
+
+#[cfg(test)]
+#[path = "../../src/core/workspace-switch.rs"]
+mod workspace_switch;

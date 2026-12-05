@@ -29,3 +29,5 @@ mod window_pipeline;
 mod window_state;
 #[path = "workspace-layout.rs"]
 mod workspace_layout;
+#[path = "workspace-switch.rs"]
+mod workspace_switch;
