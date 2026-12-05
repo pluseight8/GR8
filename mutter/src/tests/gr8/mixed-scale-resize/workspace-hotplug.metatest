@@ -1,0 +1,102 @@
+add_monitor secondary 1920 1080
+assert_primary_monitor default
+num_workspaces 2
+activate_workspace 0
+
+new_client w wayland
+create w/1 csd
+resize w/1 200 200
+show w/1
+wait_reconfigure w/1
+move_to_monitor w/1 secondary
+maximize w/1
+wait_reconfigure w/1
+assert_window_main_monitor w/1 secondary
+assert_position w/1 800 0
+assert_size w/1 960 540
+
+new_client x x11
+create x/1 csd
+resize x/1 200 200
+show x/1
+wait_reconfigure x/1
+move_to_monitor x/1 secondary
+wait_reconfigure x/1
+maximize x/1
+wait_size x/1 960 540
+wait_reconfigure x/1
+assert_window_main_monitor x/1 secondary
+assert_position x/1 800 0
+# The frame size is in compositor coordinates even though GTK X11's
+# own size uses client coordinates.
+
+activate_workspace 1
+wait
+assert_stacking_showing
+
+# Remove the 200% output while the two maximized windows are on the
+# inactive workspace, then explicitly restore first Wayland and then X11 focus.
+remove_monitor secondary
+wait_reconfigure w/1
+wait_reconfigure x/1
+assert_stacking_showing
+assert_window_main_monitor w/1 default
+assert_window_main_monitor x/1 default
+
+activate_workspace_with_focus 0 w/1
+wait_size w/1 800 600
+wait_size x/1 800 600
+wait_reconfigure w/1
+wait_reconfigure x/1
+assert_position w/1 0 0
+assert_position x/1 0 0
+assert_size w/1 800 600
+assert_size x/1 800 600
+assert_focused w/1
+activate_workspace 1
+wait
+assert_stacking_showing
+activate_workspace_with_focus 0 x/1
+wait
+assert_focused x/1
+
+# Remove the final output while a Wayland window is fullscreen and the
+# maximized XWayland window is minimized. A new monitor must reconfigure
+# both windows without changing their states.
+unmaximize w/1
+wait_reconfigure w/1
+fullscreen w/1
+wait_reconfigure w/1
+assert_size w/1 800 600
+minimize x/1
+wait
+wait_for_effects x/1
+assert_minimized x/1
+
+remove_monitor default
+wait_reconfigure w/1
+wait_reconfigure x/1
+assert_minimized x/1
+
+add_monitor replacement 1024 768
+wait
+wait_reconfigure w/1
+wait_reconfigure x/1
+assert_primary_monitor replacement
+assert_window_main_monitor w/1 replacement
+assert_window_main_monitor x/1 replacement
+assert_position w/1 0 0
+assert_size w/1 1024 768
+assert_minimized x/1
+
+unfullscreen w/1
+wait_reconfigure w/1
+assert_size w/1 200 200
+unminimize x/1
+wait
+activate x/1
+wait_size x/1 1024 768
+wait_reconfigure x/1
+assert_position x/1 0 0
+assert_size x/1 1024 768
+assert_focused x/1

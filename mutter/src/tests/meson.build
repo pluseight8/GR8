@@ -1444,6 +1444,19 @@ test('interactive-resize-mixed-scale', test_runner,
   timeout: default_test_timeout,
 )
 
+foreach workspace_monitor_test: ['workspace-hotplug', 'workspace-monitor-scale']
+  test(workspace_monitor_test, test_runner,
+    suite: ['core', 'mutter/stacking'],
+    env: test_env_variables + sanitizer_variables + {
+      'MUTTER_DEBUG_DISABLE_ANIMATIONS': '1',
+      'XDG_CONFIG_DIRS': meson.current_source_dir() / mixed_scale_resize_dir,
+    },
+    args: [files(mixed_scale_resize_dir / workspace_monitor_test + '.metatest')],
+    is_parallel: false,
+    timeout: default_test_timeout,
+  )
+endforeach
+
 if have_kvm_tests or have_tty_tests
   privileged_tests = []
   foreach test_case: privileged_test_cases

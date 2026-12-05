@@ -2933,6 +2933,25 @@ prepare_restore_geometry (const Gr8RestoreGeometry *input,
   return (plan & GR8_RESTORE_HAS_SIZE) != 0;
 }
 
+static void
+restore_window_geometry (MetaWindow          *window,
+                         MetaMoveResizeFlags  flags,
+                         MetaPlaceFlag        place_flags,
+                         MtkRectangle         target,
+                         gboolean             has_target_size)
+{
+  MetaMonitorManager *manager =
+    meta_backend_get_monitor_manager (backend_from_window (window));
+
+  /* A saved floating position can outlive the output it was on. Use the
+   * constraint solver when no live output intersects the restore target. */
+  if (has_target_size &&
+      !meta_monitor_manager_get_highest_scale_monitor_from_rect (manager, &target))
+    flags |= META_MOVE_RESIZE_CONSTRAIN;
+
+  meta_window_move_resize_internal (window, flags, place_flags, target, NULL);
+}
+
 __attribute__ ((visibility ("hidden")))
 void gr8_tile_window_area (const MtkRectangle *work_area,
                            double              fraction,
@@ -3646,9 +3665,8 @@ unmaximize_window (Gr8ConfigDispatch *dispatch)
       if (window->unmanaging || gr8_config_is_superseded (dispatch))
         return;
 
-      meta_window_move_resize_internal (window, flags, place_flags,
-                                        target_rect,
-                                        NULL);
+      restore_window_geometry (window, flags, place_flags, target_rect,
+                               has_target_size);
 
       if (window->unmanaging || gr8_config_is_superseded (dispatch))
         return;
@@ -3827,9 +3845,8 @@ unfullscreen_window (Gr8ConfigDispatch *dispatch)
       if (window->unmanaging || gr8_config_is_superseded (dispatch))
         return;
 
-      meta_window_move_resize_internal (window, flags, place_flags,
-                                        target_rect,
-                                        NULL);
+      restore_window_geometry (window, flags, place_flags, target_rect,
+                               has_target_size);
     }
 }
 
@@ -6633,6 +6650,30 @@ meta_window_get_work_area_for_logical_monitor (MetaWindow         *window,
               area->x, area->y, area->width, area->height);
 }
 
+__attribute__ ((visibility ("hidden")))
+MetaLogicalMonitor *gr8_choose_work_area_monitor (const GList        *monitors,
+                                                  MetaLogicalMonitor *current,
+                                                  MetaLogicalMonitor *target);
+
+static MetaLogicalMonitor *
+get_work_area_monitor (MetaWindow *window)
+{
+  MetaMonitorManager *manager =
+    meta_backend_get_monitor_manager (backend_from_window (window));
+  MetaLogicalMonitor *monitor;
+
+  /* The backend can calculate configure bounds before move/resize publishes
+   * the new window monitor. The old object is kept for leave/enter effects,
+   * but its index now belongs to a different display configuration. */
+  monitor = gr8_choose_work_area_monitor (
+    meta_monitor_manager_get_logical_monitors (manager),
+    window->monitor, window->target_monitor);
+  if (!monitor && !window->unmanaging)
+    monitor = meta_window_find_monitor_from_id (window);
+
+  return monitor;
+}
+
 /**
  * meta_window_get_work_area_current_monitor:
  * @window: a #MetaWindow
@@ -6644,7 +6685,12 @@ void
 meta_window_get_work_area_current_monitor (MetaWindow   *window,
                                            MtkRectangle *area)
 {
-  meta_window_get_work_area_for_logical_monitor (window, window->monitor, area);
+  MetaLogicalMonitor *monitor = get_work_area_monitor (window);
+
+  if (monitor)
+    meta_window_get_work_area_for_logical_monitor (window, monitor, area);
+  else
+    *area = (MtkRectangle) { 0 };
 }
 
 /**
@@ -8632,7 +8678,7 @@ meta_window_calculate_bounds (MetaWindow *window,
 {
   MetaLogicalMonitor *main_monitor;
 
-  main_monitor = meta_window_get_main_logical_monitor (window);
+  main_monitor = get_work_area_monitor (window);
   if (main_monitor)
     {
       MtkRectangle work_area;

@@ -3,6 +3,7 @@
 // Port of the rectangle-based logical monitor selection in Mutter 51.1.
 
 use crate::geometry::Rectangle;
+use core::ffi::c_void;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -90,6 +91,39 @@ fn intersection_extents(a: Rectangle, b: Rectangle) -> Option<(i64, i64)> {
     (width > 0 && height > 0).then_some((width, height))
 }
 
+// GLib's public GList layout. The monitor manager owns the list and its data.
+#[repr(C)]
+struct MonitorList {
+    monitor: *mut c_void,
+    next: *const Self,
+    _prev: *const Self,
+}
+
+/// # Safety
+///
+/// The list must be null or a valid GList of live logical monitors. The
+/// compositor thread keeps it immutable for this call. Current and target
+/// are used only for pointer comparison and may refer to retired monitors.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_choose_work_area_monitor(
+    mut list: *const MonitorList,
+    current: *mut c_void,
+    target: *mut c_void,
+) -> *mut c_void {
+    let mut live_target = core::ptr::null_mut();
+    // SAFETY: Each node belongs to the borrowed list. No callback can change it.
+    while let Some(node) = unsafe { list.as_ref() } {
+        if node.monitor == current {
+            return current;
+        }
+        if node.monitor == target {
+            live_target = target;
+        }
+        list = node.next;
+    }
+    live_target
+}
+
 /// # Safety
 ///
 /// The rectangle is readable and aligned. When count is nonzero, monitors
@@ -130,6 +164,47 @@ mod tests {
             y,
             width,
             height,
+        }
+    }
+
+    #[test]
+    fn work_area_uses_live_identity_during_monitor_replacement() {
+        let absent = core::ptr::null_mut();
+        let mut retired = 0u8;
+        let mut replacement = 0u8;
+        let mut retained = 0u8;
+        let retired = (&mut retired as *mut u8).cast();
+        let replacement = (&mut replacement as *mut u8).cast();
+        let retained = (&mut retained as *mut u8).cast();
+        let tail = MonitorList {
+            monitor: retained,
+            next: core::ptr::null(),
+            _prev: core::ptr::null(),
+        };
+        let head = MonitorList {
+            monitor: replacement,
+            next: &tail,
+            _prev: core::ptr::null(),
+        };
+
+        // SAFETY: The nodes and all identities remain live for these calls.
+        unsafe {
+            assert_eq!(
+                gr8_choose_work_area_monitor(&head, retained, replacement),
+                retained
+            );
+            assert_eq!(
+                gr8_choose_work_area_monitor(&head, retired, replacement),
+                replacement
+            );
+            assert_eq!(
+                gr8_choose_work_area_monitor(&head, retired, retired),
+                absent
+            );
+            assert_eq!(
+                gr8_choose_work_area_monitor(core::ptr::null(), retained, replacement),
+                absent
+            );
         }
     }
 

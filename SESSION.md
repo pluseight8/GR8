@@ -151,6 +151,10 @@ Check the active workspace indicator at the top left as well. The virtual input 
 
 GDM, PolicyKit, login services, networking, audio and the camera are unavailable in the sandbox. Warnings about these services and client disconnects during shutdown are expected. This probe uses Wayland and Mesa software rendering. Use the separate [XWayland window checks](XWAYLAND-CHECKS.md) and [mixed-scale display checks](DISPLAY-CHECKS.md) for those configurations. A complete login, physical displays, GPU performance and touchpad gestures require additional tests.
 
+The [mixed-scale workspace hotplug fixtures](CHECKS.md#workspace-hotplug-with-mixed-scale-outputs)
+run against the native Mutter test compositor on a private display. Their
+results cover virtual-output changes while window state is active.
+
 ## Compare window placement
 
 Use the `isolate` function from **Prepare the sandbox** and the same staged

@@ -1345,9 +1345,13 @@ meta_workspace_get_work_area_for_logical_monitor (MetaWorkspace      *workspace,
                                                   MetaLogicalMonitor *logical_monitor,
                                                   MtkRectangle       *area)
 {
-  meta_workspace_get_work_area_for_monitor (workspace,
-                                            logical_monitor->number,
-                                            area);
+  MetaWorkspaceLogicalMonitorData *data;
+
+  meta_workspace_ensure_work_areas_validated (workspace);
+  data = meta_workspace_get_logical_monitor_data (workspace, logical_monitor);
+  g_return_if_fail (data != NULL);
+
+  *area = data->logical_monitor_work_area;
 }
 
 /**
@@ -1369,19 +1373,15 @@ meta_workspace_get_work_area_for_monitor (MetaWorkspace *workspace,
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
   MetaLogicalMonitor *logical_monitor;
-  MetaWorkspaceLogicalMonitorData *data;
 
   logical_monitor =
     meta_monitor_manager_get_logical_monitor_from_number (monitor_manager,
                                                           which_monitor);
   g_return_if_fail (logical_monitor != NULL);
 
-  meta_workspace_ensure_work_areas_validated (workspace);
-  data = meta_workspace_get_logical_monitor_data (workspace, logical_monitor);
-
-  g_return_if_fail (data != NULL);
-
-  *area = data->logical_monitor_work_area;
+  meta_workspace_get_work_area_for_logical_monitor (workspace,
+                                                    logical_monitor,
+                                                    area);
 }
 
 /**

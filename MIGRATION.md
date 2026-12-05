@@ -29,7 +29,7 @@ ownership or new non-Rust implementation code.
 | Mtk rectangle geometry | Eighteen exported operations ported, GLib ownership and boxed type remain in C | Validate mixed-scale placement on hardware |
 | Window placement | Rust sequences monitor choice, geometry hints, transient centering, first fit, cascade, denied-focus fallback and automaximize | Exercise pointer-driven placement with physical output changes |
 | Window constraints | Rust prepares geometry, chooses constraint monitors, handles initial placement and anchored popup lifecycles, and computes constraint applicability and onscreen requirements | Port the remaining providers for live workspace regions, size hints and protocol effects as their object owners move |
-| Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
+| Monitor selection | Rust selects by center, overlap, maximum scale and directional neighbors, resolves live work-area monitors during topology changes, and sequences window monitor transitions | Port native monitor-selection hooks. Verify physical hotplug and scale |
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
 | Window state | Rust dispatches requests, sequences maximize, tile and fullscreen effects, owns pending-slot operations and computes edge and restore geometry | Port the remaining restoration effects and focus handoff with signal coverage |
@@ -116,6 +116,27 @@ geometry on the reference and GR8. The required unminimize check uses
 the test plugin's zero-duration animations. The separate animated
 diagnostic covers the original timing path and can still fail with an
 inherited XSync frame warning.
+
+When a logical output is removed, Mutter keeps the window's former
+monitor until move/resize publishes the monitor transition. Wayland may
+build a configure between the geometry update and that publication.
+Pinned 51.1 used the retired monitor's index to query the new workspace
+layout and aborted when that index was no longer present. GR8 resolves
+the committed and target monitor in the current layout by object identity,
+then falls back to the existing preferred-monitor ID and primary monitor
+lookup. The workspace area lookup uses the resolved object directly.
+With zero outputs the current-monitor area is empty and Wayland advertises
+no bounds. The original order of monitor publication and protocol effects
+is preserved. The monitor manager and the workspace keep their existing
+object ownership. The maintained `gnome-51` tip
+`a9b9d117e975d493e3a649ca0d55d6e8e5507c7b` still has the same bounds and
+workspace lookup. See the [native hotplug checks](CHECKS.md#workspace-hotplug-with-mixed-scale-outputs).
+
+The same removal exposed a saved unmaximize position entirely on the
+removed output. Both maximize and fullscreen restoration now use the
+existing Rust monitor intersection and constraint solver when the
+target intersects no live output. Restores that still intersect an
+output retain the original behavior.
 
 - Constraint arithmetic matched 10,647 cases against extracted upstream
   functions. The intermediate comparison build checked both C and Rust
@@ -538,7 +559,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 5178 | 218758 | 2.31% |
+| Mutter core and backends | 5210 | 218796 | 2.33% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

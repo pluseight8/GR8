@@ -460,3 +460,37 @@ done
 outputs, followed by geometry after a display returns. `map-after-headless`
 covers first mapping and placement after an output returns. Both include
 Wayland and XWayland clients.
+
+## Workspace hotplug with mixed-scale outputs
+
+The native job runs `workspace-hotplug` and `workspace-monitor-scale` with
+private 100% and 200% virtual outputs and both Wayland and XWayland clients.
+The first fixture removes a 200% output containing maximized windows on an
+inactive workspace. It checks the new monitor, window geometry, visibility
+and focus for both clients. It then removes the last output and adds a
+replacement, checking fullscreen restore and unminimize. The second fixture
+removes the output of a focused fullscreen window and changes the surviving
+output from 200% to 100%. It checks fullscreen, minimized and maximized
+windows across the change. The test plugin uses zero-duration animations.
+
+Run these commands in the same disposable environment as the stacking
+checks, with both fixtures and their monitor configuration overlaid on the
+pinned reference as in the native workflow.
+
+```bash
+meson test --no-rebuild -C build/mutter --print-errorlogs \
+  workspace-hotplug workspace-monitor-scale
+meson test --no-rebuild -C build/original --print-errorlogs workspace-monitor-scale
+meson test --no-rebuild -C build/original --print-errorlogs \
+  --logbase workspace-hotplug-original workspace-hotplug
+```
+
+The last command is a separate reproduction. Pinned Mutter 51.1 aborts
+while resolving the retired monitor's index in the new output list. The
+workflow checks the corresponding assertion in the reference log. The
+shared scale-change scenario and both GR8 scenarios must pass.
+
+The hotplug fixture unmaximizes the Wayland window before removing the
+last output. Mutter's runner also checks that every visible window
+intersects its reported output, so this catches restoration to floating
+geometry saved on the removed output.

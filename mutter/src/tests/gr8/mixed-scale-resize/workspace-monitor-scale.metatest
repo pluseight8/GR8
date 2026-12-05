@@ -1,0 +1,58 @@
+add_monitor secondary 1920 1080
+assert_primary_monitor default
+
+new_client x x11
+create x/1 csd
+resize x/1 200 200
+show x/1
+wait_reconfigure x/1
+move_to_monitor x/1 secondary
+wait_reconfigure x/1
+maximize x/1
+wait_size x/1 960 540
+wait_reconfigure x/1
+assert_window_main_monitor x/1 secondary
+
+new_client w wayland
+create w/1 csd
+resize w/1 200 200
+show w/1
+wait_reconfigure w/1
+move_to_monitor w/1 secondary
+minimize w/1
+wait
+wait_for_effects w/1
+assert_minimized w/1
+
+create w/2 csd
+resize w/2 200 200
+show w/2
+wait_reconfigure w/2
+move_to_monitor w/2 default
+fullscreen w/2
+wait_reconfigure w/2
+assert_window_main_monitor w/2 default
+assert_size w/2 800 600
+wait_focused w/2
+
+# Remove the output of the focused Wayland window. The surviving output
+# changes from 200% to 100% in the single-output monitor configuration.
+remove_monitor default
+wait_reconfigure w/2
+assert_primary_monitor secondary
+assert_window_main_monitor w/2 secondary
+assert_position w/2 0 0
+assert_size w/2 1920 1080
+assert_focused w/2
+assert_window_main_monitor w/1 secondary
+assert_minimized w/1
+assert_window_main_monitor x/1 secondary
+wait_size x/1 1920 1080
+
+unfullscreen w/2
+wait_reconfigure w/2
+assert_size w/2 200 200
+activate x/1
+wait_focused x/1
+wait_reconfigure x/1
+assert_position x/1 0 0

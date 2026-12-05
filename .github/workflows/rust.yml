@@ -115,7 +115,9 @@ jobs:
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
             stacking/sloppy-focus-pointer-rest.metatest stacking/unminimize.metatest \
             stacking/workspace-modal-family.metatest stacking/workspace-drag.metatest \
-            gr8/mixed-scale-resize/interactive-resize.metatest gr8/mixed-scale-resize/monitors.xml; do
+            gr8/mixed-scale-resize/interactive-resize.metatest gr8/mixed-scale-resize/monitors.xml \
+            gr8/mixed-scale-resize/workspace-hotplug.metatest \
+            gr8/mixed-scale-resize/workspace-monitor-scale.metatest; do
             mkdir -p "build/reference/src/tests/$(dirname "$fixture")"
             cp "mutter/src/tests/$fixture" "build/reference/src/tests/$fixture"
           done
@@ -227,6 +229,27 @@ jobs:
               --logbase focus-activation wayland-xdg-activation || status=1
           done
           exit "$status"
+      - name: Validate workspace hotplug and mixed-scale output changes
+        env:
+          GLYCIN_DISABLE_SANDBOX: i-know-the-risks
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+          META_DBUS_RUNNER_DISABLE_LOGIND_PASSTHROUGH: 1
+        run: |
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
+          install -d -m 1777 /tmp/.X11-unix
+          meson test --no-rebuild -C build/mutter --print-errorlogs \
+            --logbase workspace-hotplug-fixed workspace-hotplug workspace-monitor-scale
+          meson test --no-rebuild -C build/original --print-errorlogs \
+            --logbase workspace-hotplug-scale workspace-monitor-scale
+          if meson test --no-rebuild -C build/original --print-errorlogs \
+            --logbase workspace-hotplug-original workspace-hotplug; then
+            echo 'Expected the pinned reference to reject its retired monitor index' >&2
+            exit 1
+          fi
+          grep -Fq 'meta_monitor_manager_get_logical_monitor_from_number: assertion' \
+            build/original/meson-logs/workspace-hotplug-original.txt
       - name: Compare focus and workspace transitions on both backends
         id: focus-reentry
         if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
@@ -462,6 +485,7 @@ jobs:
             build/*/meson-logs/focus-*.junit.xml
             build/*/meson-logs/workspace-diagnostic-*.junit.xml
             build/*/meson-logs/workspace-unminimize-*.junit.xml
+            build/*/meson-logs/workspace-hotplug-*.junit.xml
             build/focus-reentry/*/*.log
             build/focus-activation-live/*/*.log
             build/workspace-lifecycle/*/*.log
