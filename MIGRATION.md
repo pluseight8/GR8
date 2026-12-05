@@ -86,6 +86,10 @@ unavailable. The normal transition preserves notification and Wayland
 keyboard order. XWayland retains asynchronous ICCCM handoff and delayed
 fallback for globally active input clients.
 
+The shared native suite also checks pointer-rest focus and X11
+unminimize after the compositor signals the required input and animation
+boundaries. Both fixtures are required on the reference and GR8.
+
 - Constraint arithmetic matched 10,647 cases against extracted upstream
   functions. The intermediate comparison build checked both C and Rust
   while actual XWayland clients exercised size limits, resize increments

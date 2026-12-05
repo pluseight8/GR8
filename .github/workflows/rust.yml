@@ -110,6 +110,7 @@ jobs:
           # Run the same GTK and virtual-output fixtures against both compositors.
           for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest meson.build \
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
+            stacking/sloppy-focus-pointer-rest.metatest stacking/unminimize.metatest \
             gr8/mixed-scale-resize/interactive-resize.metatest gr8/mixed-scale-resize/monitors.xml; do
             mkdir -p "build/reference/src/tests/$(dirname "$fixture")"
             cp "mutter/src/tests/$fixture" "build/reference/src/tests/$fixture"
@@ -193,7 +194,7 @@ jobs:
           for tree in original mutter; do
             meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase geometry-scenarios \
-              unmaximize-headless maximize-unmaximize-race \
+              unmaximize-headless unminimize maximize-unmaximize-race \
               fullscreen-after-tiled fullscreen-maximize fullscreen-unmaximize \
               move-maximized-to-monitor unmaximize-placement workspace-maximized \
               workspace-unmanaging-window workspace-only-on-primary-focus \
@@ -207,7 +208,8 @@ jobs:
               --logbase focus-scenarios \
               pointer-constraints client-resize-focus-change map-on-hotplug \
               focus-follows-mouse focus-restore click-to-focus-and-raise \
-              sloppy-focus sloppy-focus-auto-raise sloppy-focus-switch-with-keyboard overview-focus \
+              sloppy-focus sloppy-focus-auto-raise sloppy-focus-pointer-rest \
+              sloppy-focus-switch-with-keyboard overview-focus \
               focus-default-window-globally-active-input focus-default-window-desktop-last-wayland \
               focus-default-window-desktop-last-x11 closed-transient closed-transient-no-default-focus \
               closed-transient-no-input-no-take-focus-parent closed-transient-no-input-no-take-focus-parents \

@@ -28,6 +28,7 @@
 #include "backends/meta-monitor-config-utils.h"
 #include "backends/meta-virtual-monitor.h"
 #include "clutter/clutter.h"
+#include "clutter/clutter-stage-private.h"
 #include "compositor/compositor-private.h"
 #include "compositor/meta-window-actor-private.h"
 #include "compositor/meta-window-drag.h"
@@ -3036,9 +3037,25 @@ test_case_do (TestCase    *test,
       float y = (float) atof (argv[2]);
 
       if (argc != 3 && argc != 4)
-        BAD_COMMAND ("usage: %s <x> <y> [<interpolation duration (s/ms)>]", argv[0]);
+        BAD_COMMAND ("usage: %s <x> <y> [input-only|<interpolation duration (s/ms)>]", argv[0]);
 
-      if (argc == 4)
+      if (argc == 4 && g_str_equal (argv[3], "input-only"))
+        {
+          MetaBackend *backend = meta_context_get_backend (test->context);
+          ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
+
+          clutter_virtual_input_device_notify_absolute_motion (test->pointer,
+                                                               CLUTTER_CURRENT_TIME,
+                                                               x, y);
+          meta_flush_input (test->context);
+
+          /* Process the native input without waiting for a redraw or
+           * draining the main loop afterwards. */
+          while (clutter_events_pending ())
+            g_main_context_iteration (NULL, FALSE);
+          _clutter_stage_process_queued_events (stage);
+        }
+      else if (argc == 4)
         {
           char *duration_str = argv[3];
           int duration_ms;

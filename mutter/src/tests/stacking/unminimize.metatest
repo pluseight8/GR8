@@ -87,6 +87,8 @@ assert_stacking_showing x/2
 
 minimize x/2
 wait
+# Finish the minimize effect before reconfiguring the hidden window.
+wait_for_effects x/2
 assert_stacking_showing
 
 unmaximize x/2

@@ -41,22 +41,24 @@ assert_size w/2 100 100
 wait
 
 move_cursor_to 50 50
-sleep 50
+wait_focused w/0
 
 assert_stacking w/0 w/1 w/2
 assert_focused w/0
 
-move_cursor_to 150 50
+move_cursor_to 150 50 input-only
+assert_pointer_focus w/1
 
 assert_stacking w/0 w/1 w/2
 assert_focused w/0
 
-move_cursor_to 250 50
+move_cursor_to 250 50 input-only
+assert_pointer_focus w/2
 
 assert_stacking w/0 w/1 w/2
 assert_focused w/0
 
-sleep 50
+wait_focused w/2
 
 assert_stacking w/0 w/1 w/2
 assert_focused w/2

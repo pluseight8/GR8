@@ -280,12 +280,15 @@ The six Wayland activation cases cover mapping order, missing
 serials and button/key press and release serials. The mouse and
 restore fixtures assert both compositor focus and Wayland seat focus.
 
-Two other inherited scenarios failed intermittently in the baseline on
-both builds. Separate samples reproduced the X11 frame-counter warning
-in `unminimize` (2/5 original, 1/5 GR8) and the immediate focus
-assertion in `sloppy-focus-pointer-rest` (2/5 on each). They are
-outside the required job. The comparison preserves JUnit output for
-failed required scenarios and gathers results from both builds.
+The required job also runs `unminimize` and `sloppy-focus-pointer-rest`.
+The original unminimize fixture sometimes reconfigured an X11 window
+while its minimize actor was still animating. The corrected fixture
+waits for that native effect to finish before unmaximize. The original
+pointer fixture sometimes drained the real pointer-rest timer while
+waiting for a redraw. The runner can now dispatch only the pointer
+motion, assert actual pointer focus and check the unchanged keyboard
+focus before waiting for the real focus event. The comparison preserves
+JUnit output from both builds, with one execution per required scenario.
 
 The focus activation probe compares the Rust policy to C extracted from
 51.1. It checks 16,616 X server time pairs, 19,128 display timestamps and
