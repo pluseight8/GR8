@@ -311,8 +311,14 @@ manager probe compares the ordinary notification trace on both builds
 and checks removal of an adjacent workspace from inside an active-index
 callback. When an addition handler shrinks the list, the reference emits
 the later addition indices for workspaces it already removed. GR8 emits
-the addition for the surviving notification identity and keeps one
-workspace active.
+the addition that triggered the shrink, suppresses the later indices and
+keeps one workspace active.
+
+The scoped native comparison also exercises mixed-scale geometry and
+output removal. A separate combined 100%/200% test uncovered an inherited
+failure on both comparators when removing the 200% output with maximized
+windows on an inactive workspace. Wayland's bounds calculation looked
+up the former logical monitor number after the monitor disappeared.
 
 ## Focus in the native comparative CI
 
@@ -324,15 +330,19 @@ The six Wayland activation cases cover mapping order, missing
 serials and button/key press and release serials. The mouse and
 restore fixtures assert both compositor focus and Wayland seat focus.
 
-The required job also runs `unminimize` and `sloppy-focus-pointer-rest`.
-The original unminimize fixture sometimes reconfigured an X11 window
-while its minimize actor was still animating. The corrected fixture
-waits for that native effect to finish before unmaximize. The original
+The required job also runs `sloppy-focus-pointer-rest`. The original
 pointer fixture sometimes drained the real pointer-rest timer while
 waiting for a redraw. The runner can now dispatch only the pointer
 motion, assert actual pointer focus and check the unchanged keyboard
-focus before waiting for the real focus event. The comparison preserves
-JUnit output from both builds, with one execution per required scenario.
+focus before waiting for the real focus event.
+
+Both builds run the same `unminimize` assertions in the required job
+with test-plugin animations disabled. They also run the animated case
+once as a separate diagnostic. The fixture waits for the minimize effect
+before reconfiguring the hidden X11 window. A hosted reference run
+failed while waiting for that effect, with an assigned XSync frame
+counter and no recorded draw time. Failed runs preserve the JUnit results
+from both builds.
 
 The focus activation probe compares the Rust policy to C extracted from
 51.1. It checks 16,616 X server time pairs, 19,128 display timestamps and

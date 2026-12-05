@@ -111,9 +111,11 @@ unavailable. The normal transition preserves notification and Wayland
 keyboard order. XWayland retains asynchronous ICCCM handoff and delayed
 fallback for globally active input clients.
 
-The shared native suite also checks pointer-rest focus and X11
-unminimize after the compositor signals the required input and animation
-boundaries. Both fixtures are required on the reference and GR8.
+The shared native suite requires pointer-rest focus and X11 unminimize
+geometry on the reference and GR8. The required unminimize check uses
+the test plugin's zero-duration animations. The separate animated
+diagnostic covers the original timing path and can still fail with an
+inherited XSync frame warning.
 
 - Constraint arithmetic matched 10,647 cases against extracted upstream
   functions. The intermediate comparison build checked both C and Rust

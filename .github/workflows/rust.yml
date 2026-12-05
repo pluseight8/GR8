@@ -198,7 +198,7 @@ jobs:
           for tree in original mutter; do
             meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase geometry-scenarios \
-              unmaximize-headless unminimize maximize-unmaximize-race \
+              unmaximize-headless maximize-unmaximize-race \
               fullscreen-after-tiled fullscreen-maximize fullscreen-unmaximize \
               move-maximized-to-monitor unmaximize-placement workspace-maximized \
               workspace-unmanaging-window workspace-only-on-primary-focus \
@@ -221,6 +221,8 @@ jobs:
               closed-transient-no-input-parents closed-transient-no-input-parents-queued-default-focus-destroyed \
               closed-transient-only-take-focus-parents minimized modals popup-focus sticky sticky-modals \
               sticky-transients workspace-basic workspace-test workspace-modal-family workspace-drag || status=1
+            MUTTER_DEBUG_DISABLE_ANIMATIONS=1 meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              --logbase workspace-unminimize-state unminimize || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase focus-activation wayland-xdg-activation || status=1
           done
@@ -406,7 +408,11 @@ jobs:
             --wayland --headless --no-x11 --virtual-monitor 800x600
           SESSION
               if [[ "$tree" == original && ( "$mode" == remove-next || "$mode" == reorder-end ) ]]; then
-                case "$result" in 0|133|134|139) ;; *) status=1 ;; esac
+                if [[ "$mode" == reorder-end ]]; then
+                  test "$result" -eq 139 || status=1
+                else
+                  case "$result" in 0|133|134|139) ;; *) status=1 ;; esac
+                fi
                 grep -Fxq "workspace callback removes third identity" "$log" || status=1
               else
                 test "$result" -eq 0 || status=1
@@ -425,8 +431,27 @@ jobs:
           grep -Fxq "workspace reorder-end completed with 2 live identities" \
             build/workspace-lifecycle/mutter/reorder-end.log || status=1
           exit "$status"
+      - name: Record inherited X11 unminimize diagnostics
+        id: unminimize-diagnostic
+        if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
+        continue-on-error: true
+        env:
+          GLYCIN_DISABLE_SANDBOX: i-know-the-risks
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+          META_DBUS_RUNNER_DISABLE_LOGIND_PASSTHROUGH: 1
+        run: |
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
+          install -d -m 1777 /tmp/.X11-unix
+          status=0
+          for tree in original mutter; do
+            meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              --logbase workspace-diagnostic-unminimize unminimize || status=1
+          done
+          exit "$status"
       - name: Preserve failing native test diagnostics
-        if: failure()
+        if: ${{ failure() || steps.unminimize-diagnostic.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutter-native-test-results-${{ github.run_attempt }}
@@ -435,6 +460,8 @@ jobs:
             build/*.gir
             build/*/meson-logs/geometry-*.junit.xml
             build/*/meson-logs/focus-*.junit.xml
+            build/*/meson-logs/workspace-diagnostic-*.junit.xml
+            build/*/meson-logs/workspace-unminimize-*.junit.xml
             build/focus-reentry/*/*.log
             build/focus-activation-live/*/*.log
             build/workspace-lifecycle/*/*.log
