@@ -125,9 +125,6 @@ struct _MetaDisplay
   MetaStack *stack;
   MetaStackTracker *stack_tracker;
 
-  guint work_area_later;
-  guint check_fullscreen_later;
-
   MetaBell *bell;
   int64_t last_visual_bell_time_us;
   MetaWorkspaceManager *workspace_manager;

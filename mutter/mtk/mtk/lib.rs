@@ -19,6 +19,10 @@ mod workspace_members;
 mod constraint_geometry;
 
 #[cfg(test)]
+#[path = "../../src/core/display-repaint-laters.rs"]
+mod display_repaint_laters;
+
+#[cfg(test)]
 #[path = "../../src/core/observed-window.rs"]
 mod observed_window;
 
