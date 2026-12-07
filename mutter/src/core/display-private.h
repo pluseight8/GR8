@@ -88,7 +88,6 @@ struct _MetaDisplay
   guint mouse_mode : 1;
 
   /*< private-ish >*/
-  GHashTable *stamps;
   GHashTable *wayland_windows;
 
   guint32 current_time;
@@ -169,7 +168,7 @@ void meta_display_manage_all_xwindows (MetaDisplay *display);
 MetaWindow* meta_display_lookup_stamp     (MetaDisplay *display,
                                            guint64      stamp);
 void        meta_display_register_stamp   (MetaDisplay *display,
-                                           guint64     *stampp,
+                                           guint64      stamp,
                                            MetaWindow  *window);
 void        meta_display_unregister_stamp (MetaDisplay *display,
                                            guint64      stamp);

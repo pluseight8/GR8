@@ -6,6 +6,8 @@
 
 #[path = "work-area-cache.rs"]
 mod cache;
+#[path = "display-window-stamps.rs"]
+mod display_window_stamps;
 #[allow(dead_code)]
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;

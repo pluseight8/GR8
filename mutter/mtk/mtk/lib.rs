@@ -23,6 +23,10 @@ mod constraint_geometry;
 mod display_repaint_laters;
 
 #[cfg(test)]
+#[path = "../../src/core/display-window-stamps.rs"]
+mod display_window_stamps;
+
+#[cfg(test)]
 #[path = "../../src/core/observed-window.rs"]
 mod observed_window;
 
