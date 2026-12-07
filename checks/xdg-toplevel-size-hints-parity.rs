@@ -163,59 +163,251 @@ fn build_fixture() -> CString {
     CString::new(library_path.as_os_str().as_encoded_bytes()).expect("fixture library path")
 }
 
-fn compare_wire(original: &Path, port: &Path) {
-    let read = |path: &Path| {
-        let log = fs::read_to_string(path).expect("read Wayland client trace");
-        let mut objects = BTreeMap::new();
-        let mut serials = BTreeMap::new();
-        let mut trace = Vec::new();
-        for line in log.lines() {
-            let Some((_, message)) = line.split_once(" Queue}") else {
+#[cfg(test)]
+mod wire_tests {
+    use super::compare_wire_logs;
+
+    const APPLIED: &str = "\
+ok 1 /wayland/toplevel/apply-limits
+[0] {Default Queue} -> xdg_wm_base#8.get_xdg_surface(new id xdg_surface#21, wl_surface#20)
+[0] {Default Queue} -> xdg_surface#21.get_toplevel(new id xdg_toplevel#22)
+[0] {Default Queue} -> wl_surface#23.commit()
+[0] {Default Queue} -> xdg_toplevel#22.set_min_size(700, 500)
+[0] {Default Queue} -> xdg_toplevel#22.set_max_size(700, 500)
+[0] {Default Queue} -> wl_surface#20.commit()
+[0] {Default Queue} xdg_toplevel#22.configure(0, 0, array[0])
+[0] {Default Queue} xdg_surface#21.configure(11)
+[0] {Default Queue} -> xdg_surface#21.ack_configure(11)
+[0] {Default Queue} -> wl_surface#20.commit()
+[0] {Default Queue} xdg_toplevel#22.configure(700, 500, array[4])
+[0] {Default Queue} xdg_surface#21.configure(12)
+[0] {Default Queue} -> wl_surface#20.commit()
+[0] {Default Queue} -> wl_surface#20.commit()
+[0] {Default Queue} xdg_toplevel#22.configure(0, 0, array[0])
+[0] {Default Queue} xdg_surface#21.configure(13)
+[0] {Default Queue} -> xdg_surface#21.ack_configure(13)
+[0] {Default Queue} -> wl_surface#20.commit()
+";
+
+    const UNACKED: &str = "\
+[0] {Default Queue} xdg_toplevel#22.configure(700, 500, array[8])
+[0] {Default Queue} xdg_surface#21.configure(14)
+";
+
+    #[test]
+    fn apply_limits_allows_and_counts_unacked_configure_pairs() {
+        assert_eq!(
+            compare_wire_logs(APPLIED, &format!("{APPLIED}{UNACKED}")),
+            (16, [0, 2])
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "tested Wayland size trace differs")]
+    fn applied_configure_payload_must_match() {
+        let changed = APPLIED.replace(
+            "configure(700, 500, array[4])",
+            "configure(701, 500, array[4])",
+        );
+        compare_wire_logs(APPLIED, &format!("{changed}{UNACKED}"));
+    }
+
+    #[test]
+    #[should_panic(expected = "incomplete trailing configure pair")]
+    fn tail_must_contain_both_configure_events() {
+        let trailing_toplevel = UNACKED.lines().next().unwrap();
+        compare_wire_logs(APPLIED, &format!("{APPLIED}{trailing_toplevel}"));
+    }
+
+    #[test]
+    #[should_panic(expected = "unexpected event after the second client commit")]
+    fn tail_must_be_for_the_target_toplevel() {
+        let wrong_target = UNACKED.replace("xdg_surface#21", "xdg_surface#24");
+        compare_wire_logs(APPLIED, &format!("{APPLIED}{wrong_target}"));
+    }
+
+    #[test]
+    #[should_panic(expected = "two target ack/commit rounds")]
+    fn other_surface_commit_does_not_finish_the_second_round() {
+        let (prefix, _) = APPLIED.rsplit_once("wl_surface#20.commit()").unwrap();
+        let wrong_surface = format!("{prefix}wl_surface#23.commit()\n{UNACKED}");
+        compare_wire_logs(APPLIED, &wrong_surface);
+    }
+
+    #[test]
+    #[should_panic(expected = "tested Wayland size trace differs")]
+    fn invalid_limits_comparison_remains_strict() {
+        let original = APPLIED.replace("/apply-limits", "/invalid-limits");
+        compare_wire_logs(&original, &format!("{original}{UNACKED}"));
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct WireEvent<'a> {
+    outbound: bool,
+    interface: &'a str,
+    object: usize,
+    method: &'a str,
+    arguments: String,
+}
+
+impl WireEvent<'_> {
+    fn is(&self, outbound: bool, interface: &str, object: usize, method: &str) -> bool {
+        (self.outbound, self.interface, self.object, self.method)
+            == (outbound, interface, object, method)
+    }
+}
+
+fn apply_limits_end(trace: &[WireEvent<'_>], toplevel: usize, xdg: usize, surface: usize) -> usize {
+    // The test client maps, unmaps and remaps this surface. It only acks the
+    // initial configure of each mapping and ignores later ones while waiting
+    // for a frame. Receipt of those ignored events before exit can vary.
+    let acks: Vec<_> = trace
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| {
+            event
+                .is(true, "xdg_surface", xdg, "ack_configure")
+                .then_some(index)
+        })
+        .collect();
+    assert_eq!(acks.len(), 2, "expected two target ack/commit rounds");
+    for ack in &acks {
+        assert!(
+            trace
+                .get(ack + 1)
+                .is_some_and(|event| event.is(true, "wl_surface", surface, "commit")),
+            "expected two target ack/commit rounds"
+        );
+    }
+    let end = acks[1] + 2;
+    let (pairs, remainder) = trace[end..].as_chunks::<2>();
+    assert!(remainder.is_empty(), "incomplete trailing configure pair");
+    for pair @ [toplevel_event, shell_event] in pairs {
+        assert!(
+            toplevel_event.is(false, "xdg_toplevel", toplevel, "configure")
+                && shell_event.is(false, "xdg_surface", xdg, "configure"),
+            "unexpected event after the second client commit: {pair:?}"
+        );
+    }
+    end
+}
+
+fn read_wire(log: &str, apply_limits: bool) -> (Vec<WireEvent<'_>>, usize) {
+    let mut objects = BTreeMap::new();
+    let mut serials = BTreeMap::new();
+    let mut shell_to_surface = BTreeMap::new();
+    let mut toplevel_to_shell = BTreeMap::new();
+    let mut limits_toplevel = None;
+    let mut trace = Vec::new();
+    for line in log.lines() {
+        let Some((_, message)) = line.split_once(" Queue}") else {
+            continue;
+        };
+        let message = message.trim_start();
+        let (outbound, message) = message
+            .strip_prefix("-> ")
+            .map_or((false, message), |request| (true, request));
+        let Some((interface, object)) = message.split_once('#') else {
+            continue;
+        };
+        let Some((id, event)) = object.split_once('.') else {
+            continue;
+        };
+        let Some((method, arguments)) = event.trim_end_matches(')').split_once('(') else {
+            continue;
+        };
+        let arguments = match (interface, method) {
+            ("xdg_wm_base", "get_xdg_surface") => {
+                let (shell, surface) = arguments
+                    .strip_prefix("new id xdg_surface#")
+                    .and_then(|arguments| arguments.split_once(", wl_surface#"))
+                    .expect("xdg_surface constructor arguments");
+                shell_to_surface.insert(shell, surface);
                 continue;
-            };
-            let message = message.trim_start();
-            let (request, message) = message
-                .strip_prefix("-> ")
-                .map_or((false, message), |request| (true, request));
-            let Some((interface, object)) = message.split_once('#') else {
+            }
+            ("xdg_surface", "get_toplevel") => {
+                let toplevel = arguments
+                    .strip_prefix("new id xdg_toplevel#")
+                    .expect("xdg_toplevel constructor argument");
+                toplevel_to_shell.insert(toplevel, id);
                 continue;
-            };
-            let Some((id, event)) = object.split_once('.') else {
-                continue;
-            };
-            let Some((method, arguments)) = event.trim_end_matches(')').split_once('(') else {
-                continue;
-            };
-            let arguments = match (interface, method) {
-                ("xdg_surface", "configure") => {
-                    let index = serials.len();
-                    serials.insert(arguments, index);
-                    index.to_string()
-                }
-                ("xdg_surface", "ack_configure") => serials[arguments].to_string(),
-                ("xdg_toplevel", "configure" | "set_min_size" | "set_max_size")
-                | ("wl_surface", "commit") => arguments.to_owned(),
-                _ => continue,
-            };
-            let next_object = objects.len();
-            let object = objects.entry((interface, id)).or_insert(next_object);
-            trace.push((
-                request,
-                interface.to_owned(),
-                *object,
-                method.to_owned(),
-                arguments,
-            ));
-        }
-        assert!(trace.iter().any(|entry| entry.3 == "set_min_size"));
-        assert!(trace.iter().any(|entry| entry.3 == "ack_configure"));
-        trace
+            }
+            ("xdg_surface", "configure") => {
+                let index = serials.len();
+                serials.insert(arguments, index);
+                index.to_string()
+            }
+            ("xdg_surface", "ack_configure") => serials[arguments].to_string(),
+            ("xdg_toplevel", "set_min_size") => {
+                limits_toplevel = Some(id);
+                arguments.to_owned()
+            }
+            ("xdg_toplevel", "configure" | "set_max_size") | ("wl_surface", "commit") => {
+                arguments.to_owned()
+            }
+            _ => continue,
+        };
+        let next_object = objects.len();
+        let object = *objects.entry((interface, id)).or_insert(next_object);
+        trace.push(WireEvent {
+            outbound,
+            interface,
+            object,
+            method,
+            arguments,
+        });
+    }
+    let toplevel = limits_toplevel.expect("set_min_size request in the trace");
+    let toplevel_object = objects[&("xdg_toplevel", toplevel)];
+    assert!(trace.iter().any(|event| event.is(
+        true,
+        "xdg_toplevel",
+        toplevel_object,
+        "set_max_size"
+    )));
+    assert!(trace.iter().any(|event| event.method == "ack_configure"));
+    let end = if apply_limits {
+        let xdg = toplevel_to_shell[toplevel];
+        let surface = shell_to_surface[xdg];
+        apply_limits_end(
+            &trace,
+            toplevel_object,
+            objects[&("xdg_surface", xdg)],
+            objects[&("wl_surface", surface)],
+        )
+    } else {
+        trace.len()
     };
-    let original = read(original);
-    assert_eq!(original, read(port));
+    let trailing = trace.len() - end;
+    trace.truncate(end);
+    (trace, trailing)
+}
+
+fn compare_wire_logs(original: &str, port: &str) -> (usize, [usize; 2]) {
+    let submitted_apply_limits = |log: &str| {
+        log.lines()
+            .any(|line| line == "ok 1 /wayland/toplevel/apply-limits")
+    };
+    let use_apply_limits_boundary = submitted_apply_limits(original);
+    assert_eq!(
+        use_apply_limits_boundary,
+        submitted_apply_limits(port),
+        "both logs must come from the same size-hint test"
+    );
+    let (original, original_trailing) = read_wire(original, use_apply_limits_boundary);
+    let (port, port_trailing) = read_wire(port, use_apply_limits_boundary);
+    assert_eq!(original, port, "tested Wayland size trace differs");
+    (original.len(), [original_trailing, port_trailing])
+}
+
+fn compare_wire(original: &Path, port: &Path) {
+    let original = fs::read_to_string(original).expect("read original Wayland client trace");
+    let port = fs::read_to_string(port).expect("read GR8 Wayland client trace");
+    let (applied, [original_trailing, port_trailing]) = compare_wire_logs(&original, &port);
     println!(
-        "{} Wayland size, configure, ack and commit events matched",
-        original.len()
+        "{applied} Wayland size, configure, ack and commit events matched; \
+         trailing unacked configure events: original {original_trailing}, GR8 {port_trailing}"
     );
 }
 
