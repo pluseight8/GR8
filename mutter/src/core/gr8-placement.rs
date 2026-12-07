@@ -4,6 +4,8 @@
 #[path = "constraint-geometry.rs"]
 mod constraint_geometry;
 mod constraints;
+#[path = "deferred-grab-focus.rs"]
+mod deferred_grab_focus;
 #[path = "focus-activation.rs"]
 mod focus_activation;
 #[path = "focus-application.rs"]
