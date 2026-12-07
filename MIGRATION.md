@@ -927,6 +927,9 @@ focus, geometry and withdrawal effects in their original order.
 Rust owns the XSync watchdog and the lifetime token for each window
 or frame counter. Timeout and acknowledgment preserve the native
 thaw order. Processing stops if thaw retired the counter.
+The same owner tracks the signed current and wait serials, extended
+mode and synchronization disablement. Acknowledgment re-reads live
+state after thaw. Native frame feedback still uses the current serial.
 
 Rust owns per-window struts. It publishes the complete snapshot after
 the native property read and invalidates a superseded update during
@@ -960,7 +963,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 11671 | 219236 | 5.05% |
+| Mutter core and backends | 11828 | 219232 | 5.12% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

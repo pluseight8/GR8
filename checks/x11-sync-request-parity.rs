@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Compare pending XSync timeout scheduling and retirement with archived Mutter C.
+//! Compare pending XSync timeouts, signed resize requests and frame feedback with archived Mutter C.
 
 use std::{
     cell::RefCell,
@@ -11,14 +11,21 @@ use std::{
     ptr,
 };
 
-#[path = "../mutter/src/x11/sync-request.rs"]
-mod request;
+mod request {
+    include!("../mutter/src/x11/sync-request.rs");
 
-use request::{
-    Completion, PendingRequest, gr8_x11_sync_request_arm, gr8_x11_sync_request_finish,
-    gr8_x11_sync_request_has_timeout, gr8_x11_sync_request_is_live, gr8_x11_sync_request_new,
-    gr8_x11_sync_request_ref, gr8_x11_sync_request_unref,
-};
+    pub fn snapshot(request: &PendingRequest) -> (i64, i64, bool, bool) {
+        let state = request.resize.get();
+        (
+            state.serial,
+            state.wait_serial,
+            state.extended,
+            state.disabled,
+        )
+    }
+}
+
+use request::*;
 
 const PIN: &str = "9134e3a5869ce232bf95b77519005865747ba603";
 const STEPS: usize = 4096;
@@ -28,6 +35,23 @@ type Schedule = unsafe extern "C" fn(c_uint, Object) -> c_uint;
 type NativeArm = unsafe extern "C" fn(Object, Schedule);
 type NativeFinish = unsafe extern "C" fn(Object, Remove);
 type NativeExpire = unsafe extern "C" fn(Object);
+
+#[repr(C)]
+#[derive(Default)]
+struct NativeState {
+    timeout: c_uint,
+    serial: i64,
+    wait_serial: i64,
+    extended: c_int,
+    disabled: c_int,
+}
+
+struct Policy {
+    prepare: unsafe extern "C" fn(Object, *mut WireRequest) -> c_int,
+    observe: unsafe extern "C" fn(Object, i64) -> c_int,
+    complete: unsafe extern "C" fn(Object, i64, Remove),
+    waiting: unsafe extern "C" fn(Object) -> c_int,
+}
 
 #[link(name = "dl")]
 unsafe extern "C" {
@@ -72,6 +96,14 @@ unsafe extern "C" fn remove(id: c_uint) -> c_int {
     1
 }
 
+fn extract<'a>(source: &'a str, begin: &str, end: &str) -> &'a str {
+    let start = source.find(begin).expect("start of archived C function");
+    let finish = source[start..]
+        .find(end)
+        .expect("end of archived C function");
+    &source[start..start + finish]
+}
+
 fn native() -> CString {
     let source = Command::new("git")
         .args(["show", &format!("{PIN}:src/x11/meta-sync-counter.c")])
@@ -99,6 +131,33 @@ fn native() -> CString {
     let (_, ack) = ack.split_once("      g_clear_handle_id (").unwrap();
     let (ack, _) = ack.split_once("\n    }").unwrap();
 
+    let reserve = extract(
+        &source,
+        "  wait_serial = sync_counter->sync_request_serial + 240;",
+        "\n  ev.type",
+    );
+    let wire = extract(&source, "  ev.data.l[2] = wait_serial", "\n\n");
+    let before_thaw = extract(
+        &source,
+        "  if (sync_counter->extended_sync_request_counter && new_counter_value % 2 == 0)",
+        "\n  meta_compositor_sync_updates_frozen",
+    );
+    let after_thaw = extract(
+        &source,
+        "  if (new_counter_value >= sync_counter->sync_request_wait_serial",
+        "\n\n  if (needs_frame_drawn)",
+    );
+    let expiry = extract(
+        &source,
+        "  sync_counter->disabled = TRUE;",
+        "\n  meta_compositor_sync_updates_frozen",
+    );
+    let waiting = extract(
+        &source,
+        "gboolean\nmeta_sync_counter_is_waiting (",
+        "\ngboolean\nmeta_sync_counter_is_waiting_response",
+    );
+
     let directory = Path::new("build/x11-sync-request-parity");
     fs::create_dir_all(directory).expect("create fixture directory");
     let fixture = directory.join("reference.c");
@@ -108,7 +167,12 @@ fn native() -> CString {
         format!(
             r#"
 #include <glib.h>
-typedef struct {{ guint sync_request_timeout_id; }} MetaSyncCounter;
+typedef struct {{
+    guint sync_request_timeout_id;
+    gint64 sync_request_serial, sync_request_wait_serial;
+    gboolean extended_sync_request_counter, disabled;
+}} MetaSyncCounter;
+typedef struct {{ guint32 low; gint32 high; gboolean extended; }} WireRequest;
 #define sync_request_timeout ((GSourceOnceFunc) NULL)
 #define mtk_timeout_add_once(ms, ignored, counter) (schedule(ms, counter))
 #define mtk_source_set_name_by_id(id, name) ((void) 0)
@@ -120,10 +184,32 @@ void retire(MetaSyncCounter *sync_counter, gboolean (*mtk_source_remove)(guint))
 }}
 void expire(MetaSyncCounter *sync_counter) {{
   sync_counter->sync_request_timeout_id = 0;
+{expiry}
 }}
 void acknowledge(MetaSyncCounter *sync_counter, gboolean (*mtk_source_remove)(guint)) {{
       g_clear_handle_id ({ack}
 }}
+gboolean prepare(MetaSyncCounter *sync_counter, WireRequest *out) {{
+    gint64 wait_serial;
+    struct {{ struct {{ glong l[5]; }} data; }} ev;
+    if (sync_counter->sync_request_timeout_id || sync_counter->disabled)
+        return FALSE;
+{reserve}
+{wire}
+    *out = (WireRequest){{ ev.data.l[2], ev.data.l[3], ev.data.l[4] }};
+    return TRUE;
+}}
+gint observe(MetaSyncCounter *sync_counter, gint64 new_counter_value) {{
+    gboolean needs_frame_drawn = FALSE;
+    gboolean no_delay_frame = FALSE;
+{before_thaw}
+    return needs_frame_drawn ? (no_delay_frame ? 2 : 1) : 0;
+}}
+void complete(MetaSyncCounter *sync_counter, gint64 new_counter_value,
+              gboolean (*mtk_source_remove)(guint)) {{
+{after_thaw}
+}}
+{waiting}
 "#
         ),
     )
@@ -148,7 +234,7 @@ void acknowledge(MetaSyncCounter *sync_counter, gboolean (*mtk_source_remove)(gu
 }
 
 fn compare(native_arm: NativeArm, ack: NativeFinish, retire: NativeFinish, expire: NativeExpire) {
-    let mut archived = 0_u32;
+    let mut archived = NativeState::default();
     let counter = ptr::from_mut(&mut archived).cast();
     let mut seed = 0x3852_f17d_u32;
     // SAFETY: The Rust request slot owns one reference throughout each
@@ -159,7 +245,7 @@ fn compare(native_arm: NativeArm, ack: NativeFinish, retire: NativeFinish, expir
         for index in 0..STEPS {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             FIXTURE.with_borrow_mut(|fixture| *fixture = Fixture::default());
-            let former = archived;
+            let former = archived.timeout;
             match (seed >> 28, former) {
                 (0..=7, 0) => native_arm(counter, schedule),
                 (8..=10, _) => ack(counter, remove),
@@ -193,8 +279,120 @@ fn compare(native_arm: NativeArm, ack: NativeFinish, retire: NativeFinish, expir
             }
             let actual = FIXTURE.with_borrow_mut(|fixture| mem::take(&mut fixture.effects));
             assert_eq!(expected, actual, "operation {index}");
-            assert_eq!(archived != 0, gr8_x11_sync_request_has_timeout(owner) != 0);
+            assert_eq!(
+                archived.timeout != 0,
+                gr8_x11_sync_request_has_timeout(owner) != 0
+            );
         }
+        gr8_x11_sync_request_finish(owner, Completion::Retired, remove);
+        gr8_x11_sync_request_unref(owner);
+    }
+}
+
+fn compare_policy(
+    policy: Policy,
+    native_arm: NativeArm,
+    expire: NativeExpire,
+    retire: NativeFinish,
+) {
+    let mut archived = NativeState::default();
+    let counter = ptr::from_mut(&mut archived).cast();
+    let mut seed = 0x507e_a36c_u32;
+    // SAFETY: Both owners and the C fixture stay pinned through all operations.
+    // The timer mock only records removal and never dispatches another source.
+    unsafe {
+        let owner = gr8_x11_sync_request_new();
+        for index in 0..STEPS {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            FIXTURE.with_borrow_mut(|fixture| fixture.effects.clear());
+            let serial = i64::from(seed as i32) * 1024 + i64::from(seed & 1);
+            let mode = c_int::from(seed & 0x1000 != 0);
+            let configure = |archived: &mut NativeState, serial: i64| {
+                archived.extended = mode;
+                archived.serial = serial;
+                gr8_x11_sync_request_set_extended(owner, mode);
+                gr8_x11_sync_request_seed(owner, (serial >> 32) as i32, serial as u32);
+            };
+            match seed >> 29 {
+                0..=1 => configure(&mut archived, serial),
+                2..=3 => {
+                    let mut expected = WireRequest::default();
+                    let mut actual = WireRequest::default();
+                    let prepared = (policy.prepare)(counter, &mut expected);
+                    assert_eq!(gr8_x11_sync_request_prepare(owner, &mut actual), prepared);
+                    assert_eq!(expected, actual);
+                    if prepared != 0 {
+                        let id = FIXTURE.with_borrow(|fixture| fixture.next);
+                        native_arm(counter, schedule);
+                        let c_effect = FIXTURE.with_borrow_mut(|fixture| {
+                            fixture.next = id;
+                            mem::take(&mut fixture.effects)
+                        });
+                        gr8_x11_sync_request_arm(owner, counter, arm);
+                        let rust_effect =
+                            FIXTURE.with_borrow_mut(|fixture| mem::take(&mut fixture.effects));
+                        assert_eq!(c_effect, rust_effect);
+                    }
+                }
+                4 if archived.timeout != 0 => {
+                    expire(counter);
+                    gr8_x11_sync_request_finish(owner, Completion::TimedOut, remove);
+                }
+                _ => {
+                    let observed = match index % 4 {
+                        0 => archived.serial + 1,
+                        1 => archived.wait_serial,
+                        2 => archived.wait_serial | 1,
+                        _ => serial,
+                    };
+                    let expected = (policy.observe)(counter, observed);
+                    let mut actual_serial = 0;
+                    let actual = gr8_x11_sync_request_begin_update(
+                        owner,
+                        (observed >> 32) as i32,
+                        observed as u32,
+                        &mut actual_serial,
+                    );
+                    assert_eq!(actual as c_int, expected);
+                    assert_eq!(actual_serial, observed);
+                    if index % 5 == 0 {
+                        // A nested native property update can negotiate another mode
+                        // before the outer announcement reaches post-thaw completion.
+                        configure(&mut archived, serial);
+                    }
+                    let prior = FIXTURE.with_borrow_mut(|fixture| mem::take(&mut fixture.effects));
+                    (policy.complete)(counter, observed, remove);
+                    let c_effect =
+                        FIXTURE.with_borrow_mut(|fixture| mem::take(&mut fixture.effects));
+                    gr8_x11_sync_request_end_update(owner, actual_serial, remove);
+                    let rust_effect =
+                        FIXTURE.with_borrow_mut(|fixture| mem::take(&mut fixture.effects));
+                    assert_eq!(c_effect, rust_effect);
+                    assert!(prior.is_empty());
+                }
+            }
+            assert_eq!(
+                request::snapshot(&*owner),
+                (
+                    archived.serial,
+                    archived.wait_serial,
+                    archived.extended != 0,
+                    archived.disabled != 0
+                ),
+                "operation {index}"
+            );
+            assert_eq!(
+                gr8_x11_sync_request_is_waiting(owner),
+                (policy.waiting)(counter)
+            );
+            assert_eq!(gr8_x11_sync_request_serial(owner), archived.serial);
+            assert_eq!(gr8_x11_sync_request_is_extended(owner), archived.extended);
+            assert_eq!(
+                gr8_x11_sync_request_has_timeout(owner),
+                c_int::from(archived.timeout != 0)
+            );
+        }
+        retire(counter, remove);
         gr8_x11_sync_request_finish(owner, Completion::Retired, remove);
         gr8_x11_sync_request_unref(owner);
     }
@@ -218,7 +416,20 @@ fn main() {
             mem::transmute::<Object, NativeFinish>(symbol(c"retire")),
             mem::transmute::<Object, NativeExpire>(symbol(c"expire")),
         );
+        compare_policy(
+            Policy {
+                prepare: mem::transmute::<Object, _>(symbol(c"prepare")),
+                observe: mem::transmute::<Object, _>(symbol(c"observe")),
+                complete: mem::transmute::<Object, _>(symbol(c"complete")),
+                waiting: mem::transmute::<Object, _>(symbol(c"meta_sync_counter_is_waiting")),
+            },
+            mem::transmute::<Object, NativeArm>(symbol(c"arm")),
+            mem::transmute::<Object, NativeExpire>(symbol(c"expire")),
+            mem::transmute::<Object, NativeFinish>(symbol(c"retire")),
+        );
         assert_eq!(dlclose(handle), 0);
     }
-    println!("{STEPS} archived XSync timeout operations matched");
+    println!(
+        "{STEPS} archived XSync timeout operations and {STEPS} signed acknowledgment operations matched"
+    );
 }

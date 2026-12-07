@@ -394,14 +394,19 @@
   late recovery and close. Five cases per build and four ELF/GIR
   comparisons passed. The workspace passed 160 Rust tests and the
   isolated Shell checks matched.
-- Next action: move XSync acknowledgment state and popup reposition receipts.
+- Rust owns XSync acknowledgment state. The signed-state probe matched
+  4,096 defined-range C operations. Six native XWayland runs verified
+  the high serial word in frame feedback. Five cases per build and
+  four ELF/GIR comparisons passed. The workspace passed 161 Rust tests
+  and the isolated Shell checks matched.
+- Next action: move XDG popup reposition requests and receipts.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.05% |
+| Mutter core and backends | 5.12% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

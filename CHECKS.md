@@ -923,6 +923,9 @@ alarm dispatch for both registrations and observes each retirement once.
 The archive probe compares 4,096 timer operations. Native XWayland
 checks cover timely acknowledgment, timeout, late recovery and close
 with a live timeout. A unit case covers retirement during thaw.
+The signed-state probe compares another 4,096 defined-range C
+operations. The native extended-mode client also validates the high
+serial word in resize requests and frame-drawn feedback.
 
 ## Delayed X11 default focus
 

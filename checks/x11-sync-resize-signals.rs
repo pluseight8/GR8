@@ -155,6 +155,7 @@ enum Phase {
     Window,
     Grab,
     Ack,
+    Feedback,
     Timeout,
     Disabled,
     Recover,
@@ -313,6 +314,9 @@ unsafe extern "C" fn step(data: Object) -> c_int {
                 g_signal_handler_disconnect(actor, probe.thaw_signal.get());
             }
             println!("XSync acknowledgement published thaw before cancelling the timeout");
+            probe.phase(Phase::Feedback);
+        }
+        Phase::Feedback if read("frame-drawn") => {
             probe.phase(Phase::Timeout);
             probe.resize(window, 20);
             assert!(timer_live());
