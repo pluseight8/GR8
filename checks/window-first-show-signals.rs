@@ -16,6 +16,7 @@ unsafe extern "C" {
 
 #[link(name = "glib-2.0")]
 unsafe extern "C" {
+    fn g_list_find(list: Object, data: *const c_void) -> Object;
     fn g_timeout_add(
         interval: c_uint,
         callback: unsafe extern "C" fn(Object) -> c_int,
@@ -47,6 +48,7 @@ macro_rules! symbol {
 
 thread_local! {
     static TARGET: Cell<Object> = const { Cell::new(ptr::null_mut()) };
+    static MAPPING_INHIBITED: Cell<bool> = const { Cell::new(false) };
     static FOCUSED: Cell<bool> = const { Cell::new(false) };
     static INSIDE_RAISE: Cell<bool> = const { Cell::new(false) };
     static NESTED: Cell<bool> = const { Cell::new(false) };
@@ -74,9 +76,8 @@ unsafe extern "C" fn on_created(_: Object, window: Object, _: Object) {
     if !TARGET.get().is_null() || SHOWN.get() {
         return;
     }
-    if std::env::var_os("GR8_FIRST_SHOW_X11").is_some()
-        && !Path::new("/run/test/gr8-first-show-armed").exists()
-    {
+    let xwayland = std::env::var_os("GR8_FIRST_SHOW_X11").is_some();
+    if xwayland && !Path::new("/run/test/gr8-first-show-armed").exists() {
         return;
     }
     // SAFETY: The signal provides a live MetaWindow. Only the first standard
@@ -97,6 +98,50 @@ unsafe extern "C" fn on_created(_: Object, window: Object, _: Object) {
         ] {
             g_signal_connect_data(window, name.as_ptr(), handler, ptr::null_mut(), None, 0);
         }
+        if xwayland {
+            // A frame can map before the first visibility pass. Force that
+            // pass to hide the target so the eventual show emits `shown`.
+            MAPPING_INHIBITED.set(true);
+            symbol!(
+                ptr::null_mut(),
+                c"meta_window_inhibit_mapped",
+                unsafe extern "C" fn(Object)
+            )(window);
+        }
+    }
+}
+
+unsafe extern "C" fn on_visibility(
+    _: Object,
+    unplaced: Object,
+    _: Object,
+    hidden: Object,
+    _: Object,
+) {
+    if !MAPPING_INHIBITED.get() {
+        return;
+    }
+    let target = TARGET.get();
+    // SAFETY: The signal borrows both lists for the duration of this call.
+    // The test holds its target until after the required `shown` notification.
+    unsafe {
+        if g_list_find(hidden, target).is_null() && g_list_find(unplaced, target).is_null() {
+            return;
+        }
+        let is_hidden = symbol!(
+            ptr::null_mut(),
+            c"meta_window_is_hidden",
+            unsafe extern "C" fn(Object) -> c_int
+        );
+        // The unplaced list may contain windows kept hidden by this pass.
+        assert_ne!(is_hidden(target), 0);
+        assert!(!FOCUSED.get() && !SHOWN.get());
+        MAPPING_INHIBITED.set(false);
+        symbol!(
+            ptr::null_mut(),
+            c"meta_window_uninhibit_mapped",
+            unsafe extern "C" fn(Object)
+        )(target);
     }
 }
 
@@ -104,6 +149,7 @@ unsafe extern "C" fn on_focus(_: Object, window: Object, _: i64, _: Object) {
     if window.is_null() || window != TARGET.get() || SHOWN.get() {
         return;
     }
+    assert!(!MAPPING_INHIBITED.get());
     assert!(!FOCUSED.replace(true), "first-show focus repeated");
     println!("first show focus");
     INSIDE_RAISE.set(true);
@@ -158,6 +204,7 @@ pub unsafe extern "C" fn meta_context_start(context: Object, error: *mut Object)
             for (name, handler) in [
                 (c"window-created", on_created as *const c_void),
                 (c"focus-window", on_focus as *const c_void),
+                (c"window-visibility-updated", on_visibility as *const c_void),
             ] {
                 g_signal_connect_data(display, name.as_ptr(), handler, ptr::null_mut(), None, 0);
             }
