@@ -8,6 +8,8 @@
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
+  [The restore revision's rerun](https://github.com/pluseight8/GR8/actions/runs/47869652864)
+  also passed.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -113,6 +115,13 @@
   builds. The observer checked the public getter with and without an output.
   Five native scenarios passed on each build with four ELF/GIR comparisons.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- Rust owns nested mapping inhibition and the transitions that request
+  visibility recalculation. The workspace passed 112 Rust tests. The
+  exact-source probe matched 131,072 ordered observations including the
+  state read from inside the queue adapter. Each build passed the four
+  mapped-inhibition subtests, plus Wayland and XWayland interoperation
+  and workspace removal while unmanaging. Four ELF/GIR comparisons passed.
+  The isolated Shell Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -122,15 +131,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the nested window mapping inhibition counter together
-  with its two visibility queue transitions.
+- Next action: move the last X11 ConfigureRequest rectangle out of the
+  size-hint owner. Continue with the window's first-show visibility state.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.58% |
+| Mutter core and backends | 3.61% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

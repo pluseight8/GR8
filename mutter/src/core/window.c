@@ -274,6 +274,17 @@ typedef struct
   int storage[5];
 } Gr8WindowIconGeometry;
 
+typedef struct
+{
+  guint storage;
+} Gr8MappedInhibition;
+
+enum
+{
+  GR8_MAPPED_RELEASE_INVALID = -1,
+  GR8_MAPPED_RELEASE_QUEUE = 1,
+};
+
 G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
 G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
 G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
@@ -318,6 +329,10 @@ gboolean gr8_window_icon_geometry_get (const Gr8WindowIconGeometry *state,
                                        MtkRectangle                *rect);
 void gr8_window_icon_geometry_set (Gr8WindowIconGeometry *state,
                                    const MtkRectangle    *rect);
+void gr8_window_mapped_inhibition_init (Gr8MappedInhibition *state);
+gboolean gr8_window_mapped_inhibition_acquire (const Gr8MappedInhibition *state);
+int gr8_window_mapped_inhibition_release (const Gr8MappedInhibition *state);
+gboolean gr8_window_mapped_inhibition_blocked (const Gr8MappedInhibition *state);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -335,7 +350,7 @@ typedef struct _MetaWindowPrivate
     guint idle_handle_id;
   } auto_maximize;
 
-  unsigned int mapped_inhibit_count;
+  Gr8MappedInhibition mapped_inhibition;
 
   GHashTable *external_constraints;
 
@@ -1026,6 +1041,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_restore_geometry_init (&priv->restore_geometry);
   gr8_window_buffer_geometry_init (&priv->buffer_geometry);
   gr8_window_icon_geometry_init (&priv->icon_geometry);
+  gr8_window_mapped_inhibition_init (&priv->mapped_inhibition);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -1965,7 +1981,7 @@ meta_window_showing_on_its_workspace (MetaWindow *window)
     showing = FALSE;
 
   /* 2. See if mapping state is inhibited */
-  if (priv->mapped_inhibit_count > 0)
+  if (gr8_window_mapped_inhibition_blocked (&priv->mapped_inhibition))
     showing = FALSE;
 
   /* 3. See if we're in "show desktop" mode */
@@ -9928,7 +9944,7 @@ meta_window_inhibit_mapped (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  if (++priv->mapped_inhibit_count == 1)
+  if (gr8_window_mapped_inhibition_acquire (&priv->mapped_inhibition))
     meta_window_queue (window, META_QUEUE_CALC_SHOWING);
 }
 
@@ -9942,10 +9958,11 @@ void
 meta_window_uninhibit_mapped (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  int release = gr8_window_mapped_inhibition_release (&priv->mapped_inhibition);
 
-  g_return_if_fail (priv->mapped_inhibit_count > 0);
+  g_return_if_fail (release != GR8_MAPPED_RELEASE_INVALID);
 
-  if (--priv->mapped_inhibit_count == 0)
+  if (release == GR8_MAPPED_RELEASE_QUEUE)
     meta_window_queue (window, META_QUEUE_CALC_SHOWING);
 }
 
@@ -9960,7 +9977,7 @@ meta_window_is_mapped_inhibited (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  return priv->mapped_inhibit_count > 0;
+  return gr8_window_mapped_inhibition_blocked (&priv->mapped_inhibition);
 }
 
 /**

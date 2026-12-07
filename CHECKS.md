@@ -697,6 +697,14 @@ The compositor observer reads the public getter after each PropertyNotify
 update, and the native job compares the four client-visible states and
 null-output query results with the reference.
 
+## Nested mapping inhibition
+
+The mapping probe compares 2,048 sequences of 64 operations with the
+original public inhibit, release and query functions. The queue observer
+checks the state visible as each recalculation is enqueued. The
+`window-mapped-inhibit` native suite verifies the single and nested paths
+on Wayland and XWayland. Its visibility assertions run on both builds.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered
