@@ -574,6 +574,11 @@ already available by value. Combining the effects still requires access
 to the current GObject state, window references, compositor and backend.
 `gr8-placement.rs` links the modules with private entry points.
 
+Rust owns the interactive tile preview mode, its 200 ms source and its
+show/hide policy. Native code still selects edge candidates and draws
+the preview. The show adapter re-reads the live mode after monitor
+lookup, which can publish a diagnostic.
+
 ### Geometry operation identities
 
 | Counter | Advances when | Used to |
@@ -1004,7 +1009,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 13347 | 219173 | 5.74% |
+| Mutter core and backends | 13500 | 219190 | 5.80% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

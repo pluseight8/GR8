@@ -444,14 +444,21 @@
   workflow matched four ordered action lists. Ten native cases per
   build, the differential step, four ELF/GIR comparisons, 169 Rust tests
   and isolated Shell checks passed.
-- Next action: move the interactive tile preview and initial workspace policy.
+- Rust owns interactive tile preview state and timing. The archive
+  matched 2,048 sequences of eight operations. Six native cases and
+  three wire cases per build passed. The wire comparison matched 80
+  events. The full differential step, four ELF/GIR comparisons and
+  170 Rust tests and the isolated Shell checks passed. One earlier XWayland drag-cancel mismatch was
+  unreproduced in repeated reference, preceding GR8 and final runs.
+  Its cause is unknown.
+- Next action: move initial workspace policy.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.74% |
+| Mutter core and backends | 5.80% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -293,6 +293,14 @@ the top popup restores keyboard focus to its parent. Clicking outside
 dismisses the stack from the top and restores toplevel focus. CI runs
 the extended fixture against both pinned Mutter and GR8.
 
+## Interactive tile preview
+
+The archive probe compares the 200 ms delay, live mode updates,
+cancellation and rearming during a preview effect. The shared
+`drag-tile-preview` fixture tiles a Wayland window, cancels an
+XWayland drag with Escape, then tiles the XWayland window. Both builds
+run it with the original input and compositor paths.
+
 ## Shell animation warnings
 
 During the mixed-output state scenario both staged Mutter builds produced
