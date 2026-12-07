@@ -114,6 +114,22 @@ gboolean gr8_pending_configure_ack_get (const Gr8PendingConfigureAck *state,
                                         uint32_t                     *serial);
 #pragma GCC visibility pop
 
+/* Rust pending XDG geometry boundary. */
+typedef struct
+{
+  int storage[5];
+} Gr8PendingXdgGeometry;
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_xdg_geometry_init (Gr8PendingXdgGeometry *state);
+void gr8_pending_xdg_geometry_clear (Gr8PendingXdgGeometry *state);
+void gr8_pending_xdg_geometry_store (Gr8PendingXdgGeometry *state,
+                                     MtkRectangle          rectangle);
+void gr8_pending_xdg_geometry_merge (const Gr8PendingXdgGeometry *from,
+                                     Gr8PendingXdgGeometry       *to);
+gboolean gr8_pending_xdg_geometry_changed (const Gr8PendingXdgGeometry *state);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -143,9 +159,7 @@ struct _MetaWaylandSurfaceState
   /* wl_surface.frame */
   struct wl_list frame_callback_list;
 
-  MtkRectangle new_geometry;
-  gboolean has_new_geometry;
-
+  Gr8PendingXdgGeometry xdg_geometry;
   Gr8PendingConfigureAck configure_ack;
 
   /* pending min/max size in window geometry coordinates */

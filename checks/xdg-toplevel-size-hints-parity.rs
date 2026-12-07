@@ -252,6 +252,7 @@ fn main() {
 const HEADER: &str = r#"
 #include <glib.h>
 #include <string.h>
+typedef struct { int x, y, width, height; } MtkRectangle;
 typedef struct { int kind, width, height; } Event;
 typedef struct { int width, height; } Size;
 typedef struct { unsigned int changes; Size minimum, maximum, effective_minimum, effective_maximum; } Step;
@@ -263,6 +264,7 @@ typedef struct {
   gboolean has_new_min_size, has_new_max_size, has_new_geometry;
   int new_min_width, new_min_height, new_max_width, new_max_height;
   Gr8PendingSizeHints pending_size_hints;
+  Gr8PendingXdgGeometry xdg_geometry;
 } MetaWaylandSurfaceState;
 "#;
 
@@ -316,6 +318,7 @@ void run_size_hint_fixture (gboolean original, const Step steps[8], Event events
   if (!original) {
     gr8_xdg_toplevel_size_hints_init (&xdg_toplevel.size_hints);
     gr8_pending_size_hints_reset (&queued.pending_size_hints);
+    gr8_pending_xdg_geometry_init (&queued.xdg_geometry);
   }
   for (int step = 0; step < 8; step++) {
     const Step input = steps[step];
@@ -329,6 +332,7 @@ void run_size_hint_fixture (gboolean original, const Step steps[8], Event events
       if (input.changes & 2)
         reference_set_max (&pending, input.maximum.width, input.maximum.height);
       reference_merge (&pending, &queued);
+      queued.has_new_geometry = (input.changes & 4) != 0;
     } else {
       if (input.changes & 16)
         gr8_pending_size_hints_reset (&queued.pending_size_hints);
@@ -340,8 +344,11 @@ void run_size_hint_fixture (gboolean original, const Step steps[8], Event events
         gr8_pending_size_hints_set (&pending.pending_size_hints, GR8_XDG_SIZE_HINTS_MAXIMUM,
                                     (Gr8XdgClientSize) { input.maximum.width, input.maximum.height });
       gr8_pending_size_hints_merge (&pending.pending_size_hints, &queued.pending_size_hints);
+      if (input.changes & 4)
+        gr8_pending_xdg_geometry_store (&queued.xdg_geometry, (MtkRectangle) { 0 });
+      else
+        gr8_pending_xdg_geometry_clear (&queued.xdg_geometry);
     }
-    queued.has_new_geometry = (input.changes & 4) != 0;
     window = (MetaWindow) { input, events[step], 0 };
     xdg_toplevel.resource = (input.changes & 8) ? &window : NULL;
     apply (&xdg_toplevel, &window, &queued);
