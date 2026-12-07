@@ -1220,12 +1220,6 @@ meta_window_wayland_constructed (GObject *object)
   window->client_type = META_WINDOW_CLIENT_TYPE_WAYLAND;
 
   window->override_redirect = FALSE;
-  /* size_hints are the "request" */
-  window->size_hints.x = 0;
-  window->size_hints.y = 0;
-  window->size_hints.width = 0;
-  window->size_hints.height = 0;
-
   window->mapped = FALSE;
 
   window->decorated = FALSE;

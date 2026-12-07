@@ -482,13 +482,8 @@ meta_window_x11_initialize_state (MetaWindow *window)
     }
   else
     {
-      MtkRectangle rect;
+      MtkRectangle rect = meta_window_get_requested_geometry (window);
       MetaGravity gravity = window->size_hints.win_gravity;
-
-      rect.x = window->size_hints.x;
-      rect.y = window->size_hints.y;
-      rect.width = window->size_hints.width;
-      rect.height = window->size_hints.height;
 
       adjust_for_gravity (window, TRUE, gravity, &rect);
       meta_window_client_rect_to_frame_rect (window, &rect, &rect);
@@ -2035,11 +2030,7 @@ meta_window_x11_constructed (GObject *object)
   window->config = meta_window_config_new ();
   meta_window_config_update_rect (window->config, rect);
 
-  /* size_hints are the "request" */
-  window->size_hints.x = rect.x;
-  window->size_hints.y = rect.y;
-  window->size_hints.width = rect.width;
-  window->size_hints.height = rect.height;
+  meta_window_set_requested_geometry (window, rect);
 
   priv->xvisual = attrs.visual;
   window->mapped = attrs.map_state != IsUnmapped;
@@ -2660,6 +2651,7 @@ meta_window_move_resize_request (MetaWindow  *window,
   gboolean in_grab_op;
   MetaMoveResizeFlags flags;
   MtkRectangle buffer_rect;
+  MtkRectangle requested;
   MetaWindowDrag *window_drag;
 
   /* We ignore configure requests while the user is moving/resizing
@@ -2735,8 +2727,9 @@ meta_window_move_resize_request (MetaWindow  *window,
 		  window->type);
     }
 
-  width = window->size_hints.width;
-  height = window->size_hints.height;
+  requested = meta_window_get_requested_geometry (window);
+  width = requested.width;
+  height = requested.height;
 
   if (window->decorated && !meta_window_x11_is_ssd (window))
     {
@@ -2768,10 +2761,7 @@ meta_window_move_resize_request (MetaWindow  *window,
   /* We're ignoring the value_mask here, since sizes
    * not in the mask will be the current window geometry.
    */
-  window->size_hints.x = x;
-  window->size_hints.y = y;
-  window->size_hints.width = width;
-  window->size_hints.height = height;
+  meta_window_set_requested_geometry (window, MTK_RECTANGLE_INIT (x, y, width, height));
 
   /* NOTE: We consider ConfigureRequests to be "user" actions in one
    * way, but not in another.  Explanation of the two cases are in the
@@ -4630,10 +4620,7 @@ meta_window_x11_configure (MetaWindow *window)
         meta_backend_get_monitor_manager (backend);
       MetaLogicalMonitor *logical_monitor;
 
-      window->size_hints.x = new_rect.x;
-      window->size_hints.y = new_rect.y;
-      window->size_hints.width = new_rect.width;
-      window->size_hints.height = new_rect.height;
+      meta_window_set_requested_geometry (window, new_rect);
 
       logical_monitor =
         meta_monitor_manager_get_logical_monitor_from_rect (monitor_manager,

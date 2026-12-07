@@ -1192,6 +1192,43 @@ fn check_icon_geometry(connection: &Connection) {
     }
 }
 
+fn check_requested_geometry(connection: &Connection) {
+    let initial_size = |bounds: Bounds| (bounds.width, bounds.height) == (310, 225);
+    let client = Client::open(connection, SizeHints::default(), 310, 225);
+    client.wait_for("request-hints mapped", initial_size);
+    client.move_to(120, 100);
+    // XMoveWindow positions the frame. The root-relative client origin
+    // includes the title bar and must remain stable during the hint reload.
+    let before = client.observe("request-hints before-property", |bounds| {
+        bounds.x == 120 && (100..180).contains(&bounds.y) && initial_size(bounds)
+    });
+
+    let mut hints = SizeHints {
+        flags: MIN_SIZE,
+        obsolete: [-310, -260, 100, 90],
+        min: [475, 350],
+        ..SizeHints::default()
+    };
+    // SAFETY: Xlib copies the initialized hints for the live test window.
+    unsafe {
+        XSetWMNormalHints(connection.0, client.id, &mut hints);
+        XSync(connection.0, 0);
+    }
+    let resized = Bounds {
+        width: 475,
+        height: 350,
+        ..before
+    };
+    client.observe("request-hints after-property", |bounds| bounds == resized);
+    client.move_to(150, 125);
+    let moved = Bounds {
+        x: before.x + 30,
+        y: before.y + 25,
+        ..resized
+    };
+    client.observe("request-hints position-only", |bounds| bounds == moved);
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -1254,7 +1291,8 @@ fn main() {
             "single" | "mixed" => check_states(&connection, mode == "mixed"),
             "iconic" => check_initial_iconic_state(&connection),
             "stale-activation" => check_stale_activation(&connection),
-            _ => panic!("Expected single, mixed, iconic, or stale-activation probe"),
+            "requested" => check_requested_geometry(&connection),
+            _ => panic!("Unknown XWayland scenario {mode}"),
         }
         return;
     }

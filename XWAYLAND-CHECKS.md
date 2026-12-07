@@ -90,6 +90,7 @@ xwayland_probe() {
     ' bash "$monitor" "$lib" "$mtk" >"$out/result.log" 2>"$out/session.log"
   case "$scenario" in
     geometry) pattern=geometry; expected=8 ;;
+    requested) pattern=geometry; expected=3 ;;
     single) pattern=state; expected=13 ;;
     mixed) pattern=state; expected=17 ;;
     iconic) pattern=state; expected=2 ;;
@@ -114,6 +115,12 @@ for scenario in single mixed iconic; do
   cmp "$W/xwayland-original-1440x900-$scenario/coordinates.txt" \
       "$W/xwayland-fork-1440x900-$scenario/coordinates.txt"
 done
+
+for tree in original fork; do
+  xwayland_probe "$tree" 1440x900 "$W/placement-$tree" requested
+done
+cmp "$W/xwayland-original-1440x900-requested/coordinates.txt" \
+    "$W/xwayland-fork-1440x900-requested/coordinates.txt"
 
 for tree in original fork; do
   out="$W/xwayland-$tree-1440x900-mixed"

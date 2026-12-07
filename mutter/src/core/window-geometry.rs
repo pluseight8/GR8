@@ -12,6 +12,9 @@ mod window_buffer_geometry;
 #[path = "window-icon-geometry.rs"]
 mod window_icon_geometry;
 
+#[path = "window-requested-geometry.rs"]
+mod window_requested_geometry;
+
 #[path = "window-unconstrained.rs"]
 mod window_unconstrained;
 

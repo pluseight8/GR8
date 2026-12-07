@@ -122,6 +122,12 @@
   mapped-inhibition subtests, plus Wayland and XWayland interoperation
   and workspace removal while unmanaging. Four ELF/GIR comparisons passed.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- The last X11 ConfigureRequest rectangle now belongs to Rust. The
+  2,048 generated tests verify its independence from normalized size
+  hints. The live property-reload and position-only request sequence
+  matches the pinned compositor. The workspace passed 113 Rust tests.
+  Five native scenarios passed on each build with four ELF/GIR matches.
+  The isolated Shell Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -131,15 +137,16 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the last X11 ConfigureRequest rectangle out of the
-  size-hint owner. Continue with the window's first-show visibility state.
+- Next action: migrate the display registrations for deferred work-area
+  and fullscreen checks, then move first-show maximize state and its
+  idle registration.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.61% |
+| Mutter core and backends | 3.63% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -77,6 +77,7 @@ jobs:
             checks/sticky-focus-parity.rs \
             checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
             checks/window-icon-geometry-parity.rs checks/window-mapped-inhibition-parity.rs \
+            checks/window-requested-geometry-parity.rs \
             checks/window-restore-ownership-parity.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
@@ -192,7 +193,7 @@ jobs:
           for probe in click-focus constraint constraint-geometry focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement pointer-rest sticky-focus \
             window-state window-dispatch window-geometry window-icon-geometry window-mapped-inhibition \
-            window-restore-ownership \
+            window-requested-geometry window-restore-ownership \
             workspace-layout workspace-lifecycle; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
@@ -383,8 +384,8 @@ jobs:
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
-                tile-partner icon-geometry; do
-                if [[ "$mode" == icon-geometry && "$backend" == wayland ]]; then continue; fi
+                tile-partner icon-geometry requested-geometry; do
+                if [[ "$mode" == *-geometry && "$backend" == wayland ]]; then continue; fi
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/gr8-icon-ready-*
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
@@ -402,6 +403,7 @@ jobs:
           (
             cd "$native_build"
             if "$reproduce_removal"; then export G_DEBUG=fatal-criticals; fi
+            if [[ "$2" == requested-geometry ]]; then unset GR8_FOCUS_TRACE; fi
             exec env LD_PRELOAD="$workspace/build/focus-signals.so" ./src/mutter \
               --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" "${options[@]}"
           ) > "$log-observer.log" 2>&1 &
@@ -417,7 +419,7 @@ jobs:
             sleep .1
           done
           test -S /run/test/wayland-0
-          if [[ "$2" == icon-geometry ]]; then
+          if [[ "$2" == *-geometry ]]; then
             gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
           fi
           if [[ "$3" == wayland ]]; then
@@ -436,6 +438,9 @@ jobs:
               exit 1
             fi
             grep -q "meta_workspace_index: assertion" "$log-observer.log"
+          elif [[ "$2" == requested-geometry ]]; then
+            env -u GR8_FOCUS_TRACE GR8_XWAYLAND_STATE_TEST=requested "$client" > "$log-wire.log" 2>&1
+            test "$(grep -c '^geometry request-hints ' "$log-wire.log")" -eq 3
           else
             "$client" > "$log-wire.log" 2>&1
           fi
@@ -456,6 +461,7 @@ jobs:
           build/probe-workspace-switch || status=1
           build/probe-workspace-membership || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-icon-geometry-icon.log || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-requested-geometry-wire.log || status=1
           exit "$status"
       - name: Validate constraint freshness across workspace changes
         env:

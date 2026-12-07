@@ -705,6 +705,15 @@ checks the state visible as each recalculation is enqueued. The
 `window-mapped-inhibit` native suite verifies the single and nested paths
 on Wayland and XWayland. Its visibility assertions run on both builds.
 
+## X11 requested geometry
+
+The source probe compares 2,048 generated sequences of requested rectangles
+and normal size hints with Mutter 51.1. The native XWayland test publishes
+size hints containing obsolete coordinates, observes the new minimum size,
+then sends a position-only ConfigureRequest and checks that the preceding
+size remains in effect. The [live fixture](XWAYLAND-CHECKS.md) compares
+geometry in all three stages.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered

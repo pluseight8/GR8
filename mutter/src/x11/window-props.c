@@ -1297,6 +1297,20 @@ scale_size_hints (MetaWindow    *window,
                                       &hints->base_width, &hints->base_height);
 }
 
+/* XSizeHints diagnostics compare requests as well as constraints. */
+static MetaSizeHints
+get_size_hints_snapshot (MetaWindow *window)
+{
+  MetaSizeHints hints = window->size_hints;
+  MtkRectangle requested = meta_window_get_requested_geometry (window);
+
+  hints.x = requested.x;
+  hints.y = requested.y;
+  hints.width = requested.width;
+  hints.height = requested.height;
+  return hints;
+}
+
 static void
 reload_normal_hints (MetaWindow    *window,
                      MetaPropValue *value,
@@ -1305,11 +1319,12 @@ reload_normal_hints (MetaWindow    *window,
   if (value->type != META_PROP_VALUE_INVALID)
     {
       MetaSizeHints old_hints;
+      MetaSizeHints current_hints;
       gboolean hints_have_differences;
 
       meta_topic (META_DEBUG_GEOMETRY, "Updating WM_NORMAL_HINTS for %s", window->desc);
 
-      old_hints = window->size_hints;
+      old_hints = get_size_hints_snapshot (window);
 
       if (value->v.size_hints.hints)
         {
@@ -1324,11 +1339,11 @@ reload_normal_hints (MetaWindow    *window,
           meta_window_set_normal_hints (window, NULL);
         }
 
-      hints_have_differences = hints_have_changed (&old_hints,
-                                                   &window->size_hints);
+      current_hints = get_size_hints_snapshot (window);
+      hints_have_differences = hints_have_changed (&old_hints, &current_hints);
       if (hints_have_differences)
         {
-          spew_size_hints_differences (&old_hints, &window->size_hints);
+          spew_size_hints_differences (&old_hints, &current_hints);
           meta_window_recalc_features (window);
 
           if (!initial)
