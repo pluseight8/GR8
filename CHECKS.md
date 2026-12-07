@@ -922,6 +922,13 @@ rustc --edition 2024 -D warnings checks/window-close-dialog-parity.rs -o build/p
 G_DEBUG=fatal-warnings build/probe-close-dialog
 ```
 
+## Initial workspace placement
+
+The pinned-source probe covers explicit, unavailable and sticky
+desktop hints, transient inheritance and active-workspace fallback.
+Paired Wayland stacking tests exercise workspace membership. The
+XWayland wire check reads the published desktop after mapping.
+
 ## Window feature policy
 
 The [source probe](checks/window-feature-policy-parity.rs) compares 16,384

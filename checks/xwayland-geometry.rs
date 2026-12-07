@@ -365,7 +365,7 @@ impl Drop for Client<'_> {
 
 impl<'a> Client<'a> {
     fn open(connection: &'a Connection, hints: SizeHints, width: u32, height: u32) -> Self {
-        Self::open_with_hint(connection, hints, width, height, None)
+        Self::open_with_hint(connection, hints, width, height, None, None)
     }
 
     fn open_with_hint(
@@ -374,6 +374,7 @@ impl<'a> Client<'a> {
         width: u32,
         height: u32,
         wm_hints: Option<WmHints>,
+        initial_workspace: Option<u32>,
     ) -> Self {
         // SAFETY: The connection is live. Xlib copies the title and size hints.
         // All operations after creation address the returned window ID.
@@ -386,6 +387,21 @@ impl<'a> Client<'a> {
             XSetWMNormalHints(display, id, &mut hints);
             if let Some(mut wm_hints) = wm_hints {
                 assert_ne!(XSetWMHints(display, id, &mut wm_hints), 0);
+            }
+            if let Some(workspace) = initial_workspace {
+                let desktop = connection.atom(c"_NET_WM_DESKTOP");
+                let cardinal = connection.atom(c"CARDINAL");
+                let data = c_ulong::from(workspace);
+                XChangeProperty(
+                    display,
+                    id,
+                    desktop,
+                    cardinal,
+                    32,
+                    0,
+                    (&data as *const c_ulong).cast(),
+                    1,
+                );
             }
             XMapWindow(display, id);
             XSync(display, 0);
@@ -979,6 +995,7 @@ fn check_initial_iconic_state(connection: &Connection) {
             initial_state: 3, // IconicState
             ..WmHints::default()
         }),
+        None,
     );
     until("initially iconic window is managed and hidden", || {
         iconic.wm_state() == Some(3) && iconic.has_state(HIDDEN) && background.active()
@@ -1300,6 +1317,56 @@ fn check_requested_geometry(connection: &Connection) {
         ..resized
     };
     client.observe("request-hints position-only", |bounds| bounds == moved);
+}
+
+fn check_initial_workspace(connection: &Connection) {
+    // SAFETY: The root is queried on the probe's initialized connection.
+    let root = unsafe { XDefaultRootWindow(connection.0) };
+    let cardinal = connection.atom(c"CARDINAL");
+    let desktop = connection.atom(c"_NET_WM_DESKTOP");
+    let current_desktop = connection.atom(c"_NET_CURRENT_DESKTOP");
+    let desktop_count = connection.atom(c"_NET_NUMBER_OF_DESKTOPS");
+    let property = |window, atom| {
+        connection
+            .property32(window, atom, cardinal)
+            .first()
+            .map(|&value| value as u32)
+    };
+    connection.send(root, root, c"_NET_NUMBER_OF_DESKTOPS", [2, 0, 0, 0, 0]);
+    until("two test workspaces", || {
+        property(root, desktop_count) == Some(2)
+    });
+    let count = 2;
+    let active = 1;
+    // Ensure a real workspace switch publishes the root hint in a fresh Xwayland
+    // session, where the workspace count can be ready before the active hint.
+    for index in [0, active] {
+        connection.send(
+            root,
+            root,
+            c"_NET_CURRENT_DESKTOP",
+            [index as c_long, 0, 0, 0, 0],
+        );
+    }
+    until("active workspace published", || {
+        property(root, current_desktop) == Some(active)
+    });
+    let other = (active + 1) % count;
+
+    for (label, hint, expected) in [
+        ("active", None, active),
+        ("explicit", Some(other), other),
+        ("absent-target", Some(count), active),
+        ("sticky", Some(u32::MAX), u32::MAX),
+    ] {
+        let client = Client::open_with_hint(connection, SizeHints::default(), 240, 160, None, hint);
+        until(label, || {
+            client.wm_state().is_some()
+                && property(client.id, desktop) == Some(expected)
+                && client.has_state(c"_NET_WM_STATE_STICKY") == (expected == u32::MAX)
+        });
+        println!("initial workspace {label} {expected}");
+    }
 }
 
 fn check_suspend_state(connection: &Connection) {
@@ -1846,6 +1913,7 @@ fn main() {
             "stale-activation" => check_stale_activation(&connection),
             "requested" => check_requested_geometry(&connection),
             "edges" => check_edge_constraints(&connection),
+            "initial-workspace" => check_initial_workspace(&connection),
             _ => panic!("Unknown XWayland scenario {mode}"),
         }
         return;

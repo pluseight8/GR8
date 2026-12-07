@@ -1005,11 +1005,12 @@ reload_net_wm_desktop (MetaWindow    *window,
 {
   if (value->type != META_PROP_VALUE_INVALID)
     {
-      window->initial_workspace_set = TRUE;
-      window->initial_workspace = value->v.cardinal;
+      int index = (int) value->v.cardinal;
+
+      meta_window_set_initial_workspace (window, index);
       meta_topic (META_DEBUG_PLACEMENT,
                   "Read initial workspace prop %d for %s",
-                  window->initial_workspace, window->desc);
+                  index, window->desc);
     }
 }
 
@@ -1033,17 +1034,18 @@ reload_net_startup_id (MetaWindow    *window,
   if (!window->constructing)
   {
     meta_window_clear_startup_time (window);
-    window->initial_workspace_set = 0;
+    meta_window_clear_initial_workspace (window);
 
     if (meta_display_apply_startup_properties (window->display, window))
       {
         MetaWindowStartupTime startup = meta_window_get_startup_time (window);
+        MetaWindowInitialWorkspace hint = meta_window_get_initial_workspace (window);
 
         if (startup.present)
           timestamp = startup.value;
-        if (window->initial_workspace_set)
+        if (hint.present)
           workspace = meta_workspace_manager_get_workspace_by_index (workspace_manager,
-                                                                     window->initial_workspace);
+                                                                     hint.index);
 
         meta_window_activate_with_workspace (window, timestamp, workspace);
       }

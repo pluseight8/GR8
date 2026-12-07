@@ -258,6 +258,12 @@ typedef struct _MetaSizeHints {
   int win_gravity;
 } MetaSizeHints;
 
+typedef struct
+{
+  int index;
+  gboolean present;
+} MetaWindowInitialWorkspace;
+
 struct _MetaWindow
 {
   GObject parent_instance;
@@ -295,9 +301,6 @@ struct _MetaWindow
   char *gtk_menubar_object_path;
   char *a11y_dbus_name;
   char *a11y_object_path;
-
-  /* Initial workspace property */
-  int initial_workspace;
 
   MetaLogicalMonitorId *preferred_logical_monitor;
 
@@ -416,9 +419,6 @@ struct _MetaWindow
    * the window. It's taken to mean initially minimized.
    */
   guint initially_iconic : 1;
-
-  /* whether an initial workspace was explicitly set */
-  guint initial_workspace_set : 1;
 
   /* whether net_wm_user_time has been set yet */
   guint net_wm_user_time_set : 1;
@@ -912,6 +912,10 @@ meta_window_should_attach_to_parent (MetaWindow *window);
 void meta_window_set_normal_hints (MetaWindow          *window,
                                    const MetaSizeHints *hints);
 MetaSizeHints meta_window_get_normal_hints (MetaWindow *window);
+MetaWindowInitialWorkspace meta_window_get_initial_workspace (MetaWindow *window);
+void meta_window_set_initial_workspace (MetaWindow *window,
+                                        int         index);
+void meta_window_clear_initial_workspace (MetaWindow *window);
 void meta_window_rescale_size_hints (MetaWindow *window,
                                     float       factor);
 void meta_window_update_wayland_size_hint (MetaWindow     *window,
