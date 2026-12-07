@@ -471,6 +471,7 @@ meta_display_finalize (GObject *object)
   MetaDisplay *display = META_DISPLAY (object);
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
+  meta_display_free_events (display);
   gr8_pointer_rest_shutdown (&priv->pointer_rest);
   meta_display_remove_autoraise_callback (display);
   gr8_display_autoraise_finalize (&priv->autoraise);
@@ -805,6 +806,8 @@ meta_display_init (MetaDisplay *display)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
+  G_STATIC_ASSERT (META_CURRENT_TIME == 0);
+  gr8_display_event_state_init (&display->event_state);
   gr8_display_window_sequence_init (&priv->window_sequence);
   gr8_display_focus_state_init (&priv->focus_state);
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
@@ -1027,8 +1030,6 @@ meta_display_new (MetaContext  *context,
 #endif
 
   display->mouse_mode = TRUE; /* Only relevant for mouse or sloppy focus */
-
-  display->current_time = META_CURRENT_TIME;
 
   meta_display_init_keys (display);
 
@@ -1455,7 +1456,7 @@ meta_display_note_user_time (MetaDisplay *display,
 guint32
 meta_display_get_current_time (MetaDisplay *display)
 {
-  return display->current_time;
+  return gr8_display_event_time (&display->event_state);
 }
 
 guint32

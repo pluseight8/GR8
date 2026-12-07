@@ -67,13 +67,38 @@ typedef void (* MetaDisplayWindowFunc) (MetaWindow *window,
 typedef struct _MetaX11Display MetaX11Display;
 #endif
 
+typedef struct
+{
+  guint storage[3];
+} Gr8DisplayEventState;
+
+#pragma GCC visibility push(hidden)
+void gr8_display_event_state_init (Gr8DisplayEventState *state);
+guint32 gr8_display_event_time (const Gr8DisplayEventState *state);
+void gr8_display_event_time_set (const Gr8DisplayEventState *state,
+                                 guint32                     timestamp);
+gboolean gr8_display_event_dispatch (const Gr8DisplayEventState *state,
+                                     guint32                     timestamp,
+                                     MetaDisplay                *display,
+                                     const ClutterEvent         *event,
+                                     ClutterActor               *event_actor,
+                                     gboolean                  (* handle) (MetaDisplay *,
+                                                                           const ClutterEvent *,
+                                                                           ClutterActor *));
+void gr8_display_event_filter_install (const Gr8DisplayEventState *state,
+                                       MetaDisplay                *display,
+                                       guint                     (* schedule) (MetaDisplay *));
+void gr8_display_event_filter_clear (const Gr8DisplayEventState *state,
+                                     void                       (* remove) (guint));
+#pragma GCC visibility pop
+
 struct _MetaDisplay
 {
   GObject parent_instance;
 
   MetaX11Display *x11_display;
 
-  int clutter_event_filter;
+  Gr8DisplayEventState event_state;
 
   /* Our best guess as to the "currently" focused window (that is, the
    * window that we expect will be focused at the point when the X
@@ -86,8 +111,6 @@ struct _MetaDisplay
    * !mouse_mode means "keynav mode")
    */
   guint mouse_mode : 1;
-
-  guint32 current_time;
 
   /* Pings which we're waiting for a reply from */
   MetaKeyBindingManager key_binding_manager;

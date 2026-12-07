@@ -4,6 +4,8 @@
 #[path = "constraint-geometry.rs"]
 mod constraint_geometry;
 mod constraints;
+#[path = "display-event-state.rs"]
+mod display_event_state;
 #[path = "display-repaint-laters.rs"]
 mod display_repaint_laters;
 #[path = "focus-activation.rs"]
