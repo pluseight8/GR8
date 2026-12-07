@@ -687,7 +687,8 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | `focus_window` and backend focus | [MetaDisplay](mutter/src/core/display-private.h) observes a managed window identity. Dispatch holds temporary references to old and new targets. Backend handoff uses the Wayland seat or X11 focus and can synchronously reenter. |
 | `last_focus_time`, `last_user_time` | [DisplayTimestamps](mutter/src/core/focus-activation.rs) owns both values, replaces their C fields, and handles focus timestamp selection and advancing user time. [Wayland activation](mutter/src/wayland/meta-wayland-activation.c) still compares the user timestamp as an unsigned value. X11 policy retains its distinct wraparound comparison. |
 | Pending pointer-rest source and target | [PointerRest](mutter/src/core/pointer-rest.rs) owns the pending registration. Its GSource retains the Rust payload, including the sampled position and optional strong window reference. The former C source ID and payload were removed. |
-| Pointer-window observation | [ObservedWindow](mutter/src/core/observed-window.rs) owns the observed pointer target and its unmanaging handler. The display attaches and disconnects the signal. Sticky mouse focus still owns its separate samples, observer and idle source in native storage. |
+| Pointer-window observation | [ObservedWindow](mutter/src/core/observed-window.rs) owns the observed pointer target and its unmanaging handler. The display attaches and disconnects the signal. |
+| Sticky mouse focus | [StickyMouseFocus](mutter/src/core/sticky-mouse-focus.rs) owns the separate target observer, position sample, accumulated distance and idle source. It holds a reference to the actual `GSource`, detaches only the source that completed, and retires the idle before the display emits its closing signal. |
 | Pending autoraise source and target | [AutoraiseState](mutter/src/core/display-autoraise.rs) owns the source ID and observed window together. The former C fields were removed. The display binds the native Mtk timer and window unmanage cancels it. Only the matching source and target can consume a registration before any stack or pointer effects. |
 | Deferred grab focus | A separate [ObservedWindow](mutter/src/core/observed-window.rs) owns the deferred target and its unmanaging handler. GObject delivers the signal and performs the focus effect. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. |
 
@@ -714,6 +715,13 @@ The newer request keeps the slot and the superseded allocation is released
 without being attached. Shutdown retires the slot before native removal.
 Mtk attaches and removes sources on the same thread-default compositor
 context. This migration retains that context contract.
+
+Sticky mouse focus still samples the native Graphene distance and attaches
+its idle to the compositor's thread-default context. Source cancellation
+uses the owned identity, so a change to the current thread-default context
+does not redirect cancellation. A nested idle replacement survives the
+outer callback's completion. Retirement prevents idle work during display
+teardown.
 
 Deferred focus keeps the original `META_CURRENT_TIME` request on grab
 release. It disconnects the observer when replacing a target or unmanaging
@@ -743,7 +751,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 7456 | 218723 | 3.30% |
+| Mutter core and backends | 7663 | 218739 | 3.38% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -2,11 +2,11 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `8e5b9356b43e69ac159e682d2c1f1fb811519bd3`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47867487938)
-  passed both jobs for the unconstrained rectangle ownership increment.
+- Latest hosted-green revision: `18e70802f40cbb0b1a7eb1e45f99893ae0c08fc8`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47868541949)
+  passed both jobs for the pointer-window observer increment.
 - Active stages: Window Geometry Ownership and the remaining display focus
-  owners. Sticky mouse focus is the next display state to move.
+  owners. The observed keyboard focus target is the next display boundary.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -75,26 +75,31 @@
   native scenarios passed on both builds, the full differential probe step
   passed, and the isolated Shell Super and workspace swipe checks matched
   the reference. The root workspace passed 98 Rust tests.
-- Open in display: sticky mouse focus, the observed focused window and
-  native display/backend registration and teardown. Window geometry and
-  workspace collection ownership remain independent boundaries in
-  [ROADMAP.md](ROADMAP.md).
+- Sticky mouse focus now owns its target observer, position sample,
+  accumulated distance and idle source in Rust. Exact GLib comparisons
+  cover nested source replacement, close and a context change. Six native
+  focus cases passed on both builds, the full differential probe step passed,
+  and the isolated Shell Super and workspace swipe checks matched the
+  reference. The root workspace passed 104 Rust tests.
+- Open in display: the observed focused window and native display/backend
+  registration and teardown. Window geometry and workspace collection
+  ownership remain independent boundaries in [ROADMAP.md](ROADMAP.md).
 - Known limits: no physical input or output verification in the latest stage.
   Cache and reference geometry probes ran under sanitizers, while the full
   display server used its normal build. Miri was unavailable. The upstream
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move sticky mouse focus samples, target and idle source
-  together. Compare cancellation, replacement and display shutdown with
-  a real GLib source, then replay native pointer and workspace focus cases.
+- Next action: move the observed keyboard focus target into the Rust focus
+  transaction. Preserve the existing native getter and focus handoffs, and
+  compare nested transitions and target removal on both window backends.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.30% |
+| Mutter core and backends | 3.38% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

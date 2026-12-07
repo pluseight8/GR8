@@ -482,6 +482,14 @@ pointer window. It runs with real Wayland and XWayland clients on each
 compositor. An owner test verifies that clearing one observer on a window
 preserves the other observer's full handler ID.
 
+The sticky mouse focus probe runs the archived C callback and the Rust
+owner with real GLib sources. The original loses the replacement ID when
+an active callback schedules another idle, and it can run pending idle
+work during close. GR8 cancels the exact source, retains a nested
+replacement until it is consumed or canceled, and rejects scheduling after
+retirement. A separate context-switch case verifies that cancellation does
+not target the source in the newly current context.
+
 The Rust observer and clients run a normal transition and four synchronous
 reentry probes in both native compositors with Wayland and XWayland. The
 validator checks the display and window notification order, all three
