@@ -689,6 +689,13 @@ inhibit and final release schedule the original native queue operation.
 An unmatched release preserves the existing diagnostic. Wayland and X11
 use the same owner without changing either protocol's visibility path.
 
+Rust also owns the first-show auto-maximize request. Waiting for X11
+reparenting and waiting on an idle are phases of the same owner. The idle
+consumes only its own registration, retains the window through the native
+maximize effect, and requests visibility afterward. Unmanage and finalize
+cancel the exact GLib source even if the current thread-default context
+has changed.
+
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, geometry generations and the unconstrained, buffer, icon, saved restore and last X11 request rectangles. Placement state, size hints, edge constraints, visibility publication, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
@@ -776,7 +783,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 8351 | 218824 | 3.68% |
+| Mutter core and backends | 8497 | 218828 | 3.74% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

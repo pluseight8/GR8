@@ -705,6 +705,15 @@ checks the state visible as each recalculation is enqueued. The
 `window-mapped-inhibit` native suite verifies the single and nested paths
 on Wayland and XWayland. Its visibility assertions run on both builds.
 
+## First-show maximization
+
+The auto-maximize probe compares 512 sequences of 32 actions against the
+original code with real GLib idles. It exercises reparenting, cancellation
+and replacement queued synchronously in the native maximize effect. A
+separate GR8 case checks exact-source cancellation after a context change.
+The native `auto-maximize` and `auto-maximize-dialog` fixtures include
+Wayland and XWayland with client-side and server-side decorations.
+
 ## X11 requested geometry
 
 The source probe compares 2,048 generated sequences of requested rectangles
