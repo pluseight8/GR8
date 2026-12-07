@@ -1105,7 +1105,7 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
   if (meta_wayland_surface_get_buffer (surface) &&
       (geometry_changed ||
        pending->derived.surface_size_changed ||
-       pending->has_acked_configure_serial))
+       gr8_pending_configure_ack_get (&pending->configure_ack, NULL)))
     {
       meta_window_wayland_finish_move_resize (window, window_geometry, pending);
       if (window->unmanaging)
@@ -1569,7 +1569,7 @@ meta_wayland_xdg_popup_post_apply_state (MetaWaylandSurfaceRole  *surface_role,
   old_geometry = xdg_surface_priv->geometry;
   if (!mtk_rectangle_equal (&old_geometry, &window_geometry) ||
       pending->derived.surface_size_changed ||
-      pending->has_acked_configure_serial)
+      gr8_pending_configure_ack_get (&pending->configure_ack, NULL))
     meta_window_wayland_finish_move_resize (window, window_geometry, pending);
 
   if (window->unmanaging || !xdg_popup->parent_surface)
@@ -1970,8 +1970,7 @@ xdg_surface_ack_configure (struct wl_client   *client,
       return;
     }
 
-  pending->has_acked_configure_serial = TRUE;
-  pending->acked_configure_serial = serial;
+  gr8_pending_configure_ack_store (&pending->configure_ack, serial);
 }
 
 static const struct xdg_surface_interface meta_wayland_xdg_surface_interface = {
