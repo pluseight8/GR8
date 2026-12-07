@@ -346,7 +346,5 @@ void run_size_hint_fixture (gboolean original, const Step steps[8], Event events
     xdg_toplevel.resource = (input.changes & 8) ? &window : NULL;
     apply (&xdg_toplevel, &window, &queued);
   }
-  if (!original)
-    gr8_xdg_toplevel_size_hints_finalize (&xdg_toplevel.size_hints);
 }
 "#;
