@@ -19,6 +19,10 @@ mod constraint_geometry;
 mod observed_window;
 
 #[cfg(test)]
+#[path = "../../src/core/sticky-mouse-focus.rs"]
+mod sticky_mouse_focus;
+
+#[cfg(test)]
 #[path = "../../src/core/focus-activation.rs"]
 mod focus_activation;
 

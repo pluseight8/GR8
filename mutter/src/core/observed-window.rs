@@ -21,7 +21,7 @@ impl ObservedTarget {
 
 /// An observed managed window and the signal that clears it on unmanage.
 /// The synchronous native caller owns all window references and signal effects.
-struct ObservedWindow {
+pub(crate) struct ObservedWindow {
     pending: Cell<ObservedTarget>,
 }
 
@@ -31,13 +31,13 @@ const _: () = {
 };
 
 impl ObservedWindow {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             pending: Cell::new(ObservedTarget::EMPTY),
         }
     }
 
-    fn window(&self) -> *mut c_void {
+    pub(crate) fn window(&self) -> *mut c_void {
         self.pending.get().window
     }
 

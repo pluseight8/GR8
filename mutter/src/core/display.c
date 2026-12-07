@@ -82,8 +82,6 @@
 
 #include "backends/native/meta-backend-native.h"
 
-#define STICKY_FOCUS_UNSTICK_DISTANCE 50.0f
-
 /*
  * Sometimes we want to see whether a window is responding,
  * so we send it a "ping" message and see whether it sends us back a "pong"
@@ -237,6 +235,37 @@ void gr8_observed_window_set (const Gr8ObservedWindow *state,
 Gr8ObservedTarget gr8_observed_window_take (const Gr8ObservedWindow *state);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  gsize storage[5];
+} Gr8StickyMouseFocus;
+
+typedef struct
+{
+  gboolean has_target;
+  float distance;
+} Gr8StickyMouseFocusStatus;
+
+#pragma GCC visibility push(hidden)
+void gr8_sticky_mouse_focus_init (Gr8StickyMouseFocus *state);
+void gr8_sticky_mouse_focus_finalize (Gr8StickyMouseFocus *state);
+Gr8ObservedWindow * gr8_sticky_mouse_focus_target (Gr8StickyMouseFocus *state);
+Gr8StickyMouseFocusStatus gr8_sticky_mouse_focus_status (const Gr8StickyMouseFocus *state);
+void gr8_sticky_mouse_focus_start (const Gr8StickyMouseFocus *state,
+                                   graphene_point_t          position);
+gboolean gr8_sticky_mouse_focus_motion (const Gr8StickyMouseFocus *state,
+                                        graphene_point_t          position,
+                                        float                  (* distance) (const graphene_point_t *,
+                                                                              const graphene_point_t *,
+                                                                              float *, float *));
+void gr8_sticky_mouse_focus_queue_idle (const Gr8StickyMouseFocus *state,
+                                        GSourceFunc               callback,
+                                        gpointer                  display);
+void gr8_sticky_mouse_focus_cancel_idle (const Gr8StickyMouseFocus *state);
+void gr8_sticky_mouse_focus_finish_idle (const Gr8StickyMouseFocus *state);
+void gr8_sticky_mouse_focus_shutdown (const Gr8StickyMouseFocus *state);
+#pragma GCC visibility pop
+
 typedef struct _MetaDisplayPrivate
 {
   MetaContext *context;
@@ -255,13 +284,7 @@ typedef struct _MetaDisplayPrivate
   Gr8ObservedWindow pointer_window;
   Gr8ObservedWindow focus_on_grab_dismissed;
 
-  struct {
-    MetaWindow *sticky_focus;
-    graphene_point_t sticky_focus_last_position;
-    float sticky_focus_distance;
-    gulong sticky_focus_unmanaging_handler_id;
-    guint idle_handle_id;
-  } mouse_focus;
+  Gr8StickyMouseFocus mouse_focus;
 } MetaDisplayPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaDisplay, meta_display, G_TYPE_OBJECT)
@@ -401,6 +424,7 @@ meta_display_finalize (GObject *object)
   gr8_pointer_rest_shutdown (&priv->pointer_rest);
   meta_display_remove_autoraise_callback (display);
   gr8_display_autoraise_finalize (&priv->autoraise);
+  gr8_sticky_mouse_focus_finalize (&priv->mouse_focus);
   gr8_observed_window_finalize (&priv->pointer_window);
   gr8_observed_window_finalize (&priv->focus_on_grab_dismissed);
   gr8_display_focus_state_finalize (&priv->focus_state);
@@ -730,6 +754,7 @@ meta_display_init (MetaDisplay *display)
   gr8_pointer_rest_init (&priv->pointer_rest, &pointer_rest_services);
   gr8_observed_window_init (&priv->pointer_window);
   gr8_observed_window_init (&priv->focus_on_grab_dismissed);
+  gr8_sticky_mouse_focus_init (&priv->mouse_focus);
 }
 
 static void
@@ -1164,6 +1189,7 @@ meta_display_close (MetaDisplay *display,
     }
 
   display->closing += 1;
+  gr8_sticky_mouse_focus_shutdown (&priv->mouse_focus);
 
   g_signal_emit (display, display_signals[CLOSING], 0);
 
@@ -1632,7 +1658,7 @@ apply_display_focus_effect (gpointer              data,
           return 0;
 
         gr8_display_timestamps_set_focus (&priv->timestamps, focus->timestamp);
-        g_clear_handle_id (&priv->mouse_focus.idle_handle_id, mtk_source_remove);
+        gr8_sticky_mouse_focus_cancel_idle (&priv->mouse_focus);
         break;
       }
     case GR8_DISPLAY_FOCUS_REQUEST_BACKEND:
@@ -4003,15 +4029,17 @@ meta_display_handle_window_enter (MetaDisplay *display,
     .current = TRUE,
   };
   Gr8PointerEnter event;
+  Gr8StickyMouseFocusStatus sticky;
 
   if (gr8_observed_window_get (&priv->pointer_window) != window)
     observe_window (&priv->pointer_window, display, window,
                     G_CALLBACK (on_pointer_window_unmanaging));
 
+  sticky = gr8_sticky_mouse_focus_status (&priv->mouse_focus);
   event = (Gr8PointerEnter) {
     .mode = meta_prefs_get_focus_mode (),
-    .sticky_focus = priv->mouse_focus.sticky_focus != NULL,
-    .sticky_distance = priv->mouse_focus.sticky_focus_distance,
+    .sticky_focus = sticky.has_target,
+    .sticky_distance = sticky.distance,
     .changes_on_rest = meta_prefs_get_focus_change_on_pointer_rest (),
   };
   gr8_focus_pointer_enter (event, pointer_window_is_dock,
@@ -4023,20 +4051,22 @@ clear_sticky_mouse_focus (MetaDisplay *display)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  g_clear_signal_handler (&priv->mouse_focus.sticky_focus_unmanaging_handler_id,
-                          priv->mouse_focus.sticky_focus);
-  priv->mouse_focus.sticky_focus = NULL;
+  clear_observed_window (gr8_sticky_mouse_focus_target (&priv->mouse_focus));
 }
 
-static void
+static gboolean
 invalidate_mouse_focus_cb (gpointer user_data)
 {
   MetaDisplay *display = META_DISPLAY (user_data);
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  focus_mouse_mode (display, gr8_observed_window_get (&priv->pointer_window),
-                    META_CURRENT_TIME);
-  priv->mouse_focus.idle_handle_id = 0;
+  if (!display->closing)
+    focus_mouse_mode (display, gr8_observed_window_get (&priv->pointer_window),
+                      META_CURRENT_TIME);
+
+  gr8_sticky_mouse_focus_finish_idle (&priv->mouse_focus);
+  return G_SOURCE_REMOVE;
 }
 
 static void
@@ -4044,15 +4074,8 @@ invalidate_sticky_mouse_focus (MetaDisplay *display)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  if (priv->mouse_focus.sticky_focus &&
-      !priv->mouse_focus.idle_handle_id)
-    {
-      priv->mouse_focus.idle_handle_id =
-        mtk_idle_add_once (invalidate_mouse_focus_cb, display);
-      mtk_source_set_name_by_id (priv->mouse_focus.idle_handle_id,
-                                 "[mutter] invalidate_mouse_focus_cb");
-    }
-
+  gr8_sticky_mouse_focus_queue_idle (&priv->mouse_focus,
+                                     invalidate_mouse_focus_cb, display);
   clear_sticky_mouse_focus (display);
 }
 
@@ -4079,27 +4102,26 @@ meta_display_maybe_update_sticky_mouse_focus (MetaDisplay *display)
 
   clear_sticky_mouse_focus (display);
 
-  if (priv->mouse_focus.sticky_focus == display->focus_window)
-    return;
-
-  priv->mouse_focus.sticky_focus = display->focus_window;
-  if (priv->mouse_focus.sticky_focus)
+  if (display->focus_window)
     {
+      MetaWindow *window = display->focus_window;
       MetaBackend *backend = backend_from_display (display);
       ClutterBackend *clutter_backend =
         meta_backend_get_clutter_backend (backend);
       ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
       ClutterSprite *sprite =
         clutter_backend_get_pointer_sprite (clutter_backend, stage);
+      graphene_point_t position;
+      gulong handler;
 
-      priv->mouse_focus.sticky_focus_unmanaging_handler_id =
-        g_signal_connect (priv->mouse_focus.sticky_focus,
-                          "unmanaging",
+      handler =
+        g_signal_connect (window, "unmanaging",
                           G_CALLBACK (on_mouse_focus_sticky_focus_unmanaged),
                           display);
-      clutter_sprite_get_coords (sprite,
-                                 &priv->mouse_focus.sticky_focus_last_position);
-      priv->mouse_focus.sticky_focus_distance = 0.0f;
+      gr8_observed_window_set (gr8_sticky_mouse_focus_target (&priv->mouse_focus),
+                               window, handler);
+      clutter_sprite_get_coords (sprite, &position);
+      gr8_sticky_mouse_focus_start (&priv->mouse_focus, position);
     }
 }
 
@@ -4110,17 +4132,11 @@ meta_display_handle_sticky_mouse_focus_event (MetaDisplay        *display,
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
   graphene_point_t pointer_position;
 
-  if (!priv->mouse_focus.sticky_focus)
+  if (!gr8_sticky_mouse_focus_status (&priv->mouse_focus).has_target)
     return;
 
   clutter_event_get_position (event, &pointer_position);
-  priv->mouse_focus.sticky_focus_distance +=
-    graphene_point_distance (&pointer_position,
-                             &priv->mouse_focus.sticky_focus_last_position,
-                             NULL, NULL);
-  priv->mouse_focus.sticky_focus_last_position = pointer_position;
-
-  if (priv->mouse_focus.sticky_focus_distance >
-      STICKY_FOCUS_UNSTICK_DISTANCE)
+  if (gr8_sticky_mouse_focus_motion (&priv->mouse_focus, pointer_position,
+                                     graphene_point_distance))
     invalidate_sticky_mouse_focus (display);
 }
