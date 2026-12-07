@@ -49,6 +49,7 @@
 #include "meta/prefs.h"
 #include "mtk/mtk.h"
 #include "mtk/mtk-x11.h"
+#include "x11/events.h"
 #include "x11/meta-sync-counter.h"
 #include "x11/meta-x11-display-private.h"
 #include "x11/meta-x11-frame.h"
@@ -3275,29 +3276,9 @@ meta_window_x11_client_message (MetaWindow *window,
   else if (event->xclient.message_type ==
            x11_display->atom__NET_WM_DESKTOP)
     {
-      int space;
-      MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-      MetaWorkspace *workspace;
-
-      space = event->xclient.data.l[0];
-
-      meta_topic (META_DEBUG_X11, "Request to move %s to workspace %d",
-                  window->desc, space);
-
-      workspace =
-        meta_workspace_manager_get_workspace_by_index (workspace_manager,
-                                                       space);
-
-      if (workspace)
-        meta_window_change_workspace (window, workspace);
-      else if (space == (int) 0xFFFFFFFF)
-        meta_window_stick (window);
-      else
-        meta_topic (META_DEBUG_X11, "No such workspace %d for screen", space);
-
-      meta_topic (META_DEBUG_X11, "Window %s now on_all_workspaces = %d",
-                  window->desc, window->on_all_workspaces);
-
+      meta_x11_display_dispatch_workspace_request (x11_display, display->workspace_manager, window,
+                                                   GR8_X11_WORKSPACE_MOVE,
+                                                   event->xclient.data.l[0], 0);
       return TRUE;
     }
   else if (event->xclient.message_type ==

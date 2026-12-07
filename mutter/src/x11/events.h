@@ -23,6 +23,22 @@
 #pragma once
 
 #include "meta/meta-x11-display.h"
+#include "meta/types.h"
+
+typedef enum
+{
+  GR8_X11_WORKSPACE_MOVE = 0,
+  GR8_X11_WORKSPACE_ACTIVATE = 1,
+  GR8_X11_WORKSPACE_SET_COUNT = 2,
+} Gr8X11WorkspaceRequest;
+
+__attribute__ ((visibility ("hidden")))
+void meta_x11_display_dispatch_workspace_request (MetaX11Display         *x11_display,
+                                                   MetaWorkspaceManager   *manager,
+                                                   MetaWindow             *window,
+                                                   Gr8X11WorkspaceRequest  request,
+                                                   int                     index,
+                                                   guint32                 timestamp);
 
 void meta_x11_display_init_events (MetaX11Display *x11_display);
 void meta_x11_display_free_events (MetaX11Display *x11_display);
