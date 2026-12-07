@@ -985,6 +985,15 @@ GObject contracts. The adapter pins the window, display, selected sequence
 and a scoped copy of the ID across callbacks. The three inherited entry
 points match the maintained `gnome-51` tip `a9b9d117e9`.
 
+Rust also owns X11 group references, membership and both group metadata
+strings. The weak per-display leader index stays independent of the group
+owner. XCB attributes and property loading retain their order, including
+constructor failure before registration. Final release unregisters the
+leader before freeing client machine, startup ID and group storage. The
+public group list returns an independent container with borrowed windows.
+The layer pass traverses the owner’s rows while the stacks are frozen and
+uses a separate list when thawing can emit signals.
+
 ## Display state map
 
 | State | Current ownership and boundary |
@@ -1111,7 +1120,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15141 | 219758 | 6.45% |
+| Mutter core and backends | 15326 | 219765 | 6.52% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

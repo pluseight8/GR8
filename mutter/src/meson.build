@@ -1111,6 +1111,11 @@ subdir('helpers')
 
 subdir('third_party')
 
+gr8_placement_rust_args = gr8_rust_args
+if have_xwayland
+  gr8_placement_rust_args += ['--cfg=gr8_xwayland']
+endif
+
 gr8_placement = custom_target('gr8-placement',
   input: 'core/gr8-placement.rs',
   output: 'gr8-placement.o',
@@ -1180,11 +1185,12 @@ gr8_placement = custom_target('gr8-placement',
     'wayland/window-geometry-scale.rs',
     'wayland/xdg-surface-geometry.rs',
     'wayland/xdg-toplevel-size-hints.rs',
+    'x11/group-owner.rs',
     'x11/server-focus.rs',
     'x11/window-property-publication.rs',
     'x11/workspace-requests.rs',
   ),
-  command: [rustc, '--crate-name=gr8_placement', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
+  command: [rustc, '--crate-name=gr8_placement', gr8_placement_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
 )
 
 # Rust owners that allocate. Use an archive so collection routines link

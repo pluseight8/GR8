@@ -4487,7 +4487,7 @@ meta_window_x11_compute_group (MetaWindow *window)
   if (group != NULL)
     {
       priv->group = group;
-      group->refcount += 1;
+      gr8_x11_group_ref (group);
     }
   else
     {
@@ -4505,11 +4505,11 @@ meta_window_x11_compute_group (MetaWindow *window)
   if (!priv->group)
     return;
 
-  priv->group->windows = g_slist_prepend (priv->group->windows, window);
+  gr8_x11_group_add_window (priv->group, window);
 
   meta_topic (META_DEBUG_X11,
               "Adding %s to group with leader 0x%lx",
-              window->desc, group->group_leader);
+              window->desc, gr8_x11_group_leader (group));
 }
 
 static void
@@ -4522,11 +4522,9 @@ remove_window_from_group (MetaWindow *window)
     {
       meta_topic (META_DEBUG_X11,
                   "Removing %s from group with leader 0x%lx",
-                  window->desc, priv->group->group_leader);
+                  window->desc, gr8_x11_group_leader (priv->group));
 
-      priv->group->windows =
-        g_slist_remove (priv->group->windows,
-                        window);
+      gr8_x11_group_remove_window (priv->group, window);
       meta_group_unref (priv->group);
       priv->group = NULL;
     }
