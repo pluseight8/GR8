@@ -141,6 +141,22 @@ MetaWaylandWindowConfiguration *gr8_wayland_configure_snapshots_acknowledged (
   Gr8ReleaseConfigure             release);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  int storage;
+} Gr8DeferredStateChange;
+
+G_STATIC_ASSERT (META_MOVE_RESIZE_STATE_CHANGED == 1 << 5);
+G_STATIC_ASSERT (META_MOVE_RESIZE_WAYLAND_STATE_CHANGED == 1 << 9);
+
+#pragma GCC visibility push(hidden)
+void gr8_wayland_deferred_state_change_init (Gr8DeferredStateChange *state);
+void gr8_wayland_deferred_state_change_record (Gr8DeferredStateChange *state,
+                                               guint                  flags);
+guint gr8_wayland_deferred_state_change_apply (Gr8DeferredStateChange *state,
+                                               guint                  flags);
+#pragma GCC visibility pop
+
 struct _MetaWindowWayland
 {
   MetaWindow parent;
@@ -151,7 +167,7 @@ struct _MetaWindowWayland
   MetaWaylandSurface *surface;
 
   Gr8PendingConfigurations configure_queue;
-  gboolean has_pending_state_change;
+  Gr8DeferredStateChange deferred_state_change;
 
   Gr8ConfigureSnapshots configure_snapshots;
 
@@ -711,8 +727,7 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
       new_x = temporary_rect.x;
       new_y = temporary_rect.y;
 
-      wl_window->has_pending_state_change |=
-        !!(flags & META_MOVE_RESIZE_STATE_CHANGED);
+      gr8_wayland_deferred_state_change_record (&wl_window->deferred_state_change, flags);
     }
 
   if (new_x != frame_rect.x || new_y != frame_rect.y)
@@ -1073,6 +1088,7 @@ meta_window_wayland_init (MetaWindowWayland *wl_window)
   gr8_wayland_geometry_scale_init (&wl_window->applied_geometry_scale);
   gr8_wayland_configures_init (&wl_window->configure_queue);
   gr8_wayland_configure_snapshots_init (&wl_window->configure_snapshots);
+  gr8_wayland_deferred_state_change_init (&wl_window->deferred_state_change);
 
   g_signal_connect (window, "notify::appears-focused",
                     G_CALLBACK (appears_focused_changed), NULL);
@@ -1823,11 +1839,8 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
   if (rect.x != frame_rect.x || rect.y != frame_rect.y)
     flags |= META_MOVE_RESIZE_MOVE_ACTION;
 
-  if (wl_window->has_pending_state_change && acked_configuration)
-    {
-      flags |= META_MOVE_RESIZE_WAYLAND_STATE_CHANGED;
-      wl_window->has_pending_state_change = FALSE;
-    }
+  if (acked_configuration)
+    flags = gr8_wayland_deferred_state_change_apply (&wl_window->deferred_state_change, flags);
 
   if (rect.width != frame_rect.width || rect.height != frame_rect.height)
     {

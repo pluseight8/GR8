@@ -90,6 +90,10 @@ mod pending_configure_ack;
 mod configure_snapshots;
 
 #[cfg(test)]
+#[path = "../../src/wayland/deferred-state-change.rs"]
+mod deferred_state_change;
+
+#[cfg(test)]
 #[path = "../../src/wayland/pending-configurations.rs"]
 mod pending_configurations;
 
