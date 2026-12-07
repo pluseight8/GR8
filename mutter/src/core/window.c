@@ -323,6 +323,11 @@ typedef struct
 
 typedef struct
 {
+  guint storage[3];
+} Gr8WindowFrameTransitions;
+
+typedef struct
+{
   gpointer storage[2];
 } Gr8WindowTransient;
 
@@ -354,6 +359,15 @@ G_STATIC_ASSERT (GR8_FIRST_SHOW_ROUNDTRIP == 0);
 G_STATIC_ASSERT (GR8_FIRST_SHOW_TARGET_STATUS == 1);
 G_STATIC_ASSERT (GR8_FIRST_SHOW_FOCUS == 2);
 G_STATIC_ASSERT (GR8_FIRST_SHOW_QUEUE_FOCUS == 3);
+G_STATIC_ASSERT (META_WINDOW_FRAME_EXPECT_UNMAP == 0);
+G_STATIC_ASSERT (META_WINDOW_FRAME_REQUEST_REPARENT == 1);
+G_STATIC_ASSERT (META_WINDOW_FRAME_REMEMBER_FOCUS == 2);
+G_STATIC_ASSERT (META_WINDOW_FRAME_CLEAR_FOCUS == 3);
+G_STATIC_ASSERT (META_WINDOW_FRAME_UNMAP_NOTIFY == 4);
+G_STATIC_ASSERT (META_WINDOW_FRAME_REPARENT_NOTIFY == 5);
+G_STATIC_ASSERT (META_WINDOW_FRAME_MAP_NOTIFY == 6);
+G_STATIC_ASSERT (META_WINDOW_FRAME_UNMAP_PENDING == 7);
+G_STATIC_ASSERT (META_WINDOW_FRAME_REPARENT_PENDING == 8);
 G_STATIC_ASSERT (META_COMP_EFFECT_CREATE == 0);
 G_STATIC_ASSERT (META_COMP_EFFECT_UNMINIMIZE == 1);
 G_STATIC_ASSERT (META_COMP_EFFECT_DESTROY == 2);
@@ -478,6 +492,9 @@ void gr8_window_transient_replace (const Gr8WindowTransient *state,
                                    MetaWindow              *child,
                                    MetaWindow              *parent,
                                    Gr8GetTransient          get_transient);
+void gr8_window_frame_transitions_init (Gr8WindowFrameTransitions *state);
+int gr8_window_frame_transition (const Gr8WindowFrameTransitions *state,
+                                 guint                            transition);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -485,6 +502,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowQueue queue;
   Gr8WindowPresentation presentation;
   Gr8WindowFirstShow first_show;
+  Gr8WindowFrameTransitions frame_transitions;
   Gr8WindowSuspend suspend;
   Gr8WindowTransient transient;
 
@@ -1180,6 +1198,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_queue_init (&priv->queue);
   gr8_window_presentation_init (&priv->presentation);
   gr8_window_first_show_init (&priv->first_show);
+  gr8_window_frame_transitions_init (&priv->frame_transitions);
   gr8_window_transient_init (&priv->transient);
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -1521,8 +1540,6 @@ meta_window_constructed (GObject *object)
   window->net_wm_user_time_set = FALSE;
   window->input = TRUE;
 
-  window->unmaps_pending = 0;
-  window->reparents_pending = 0;
 
   window->mwm_decorated = TRUE;
   window->mwm_border_only = FALSE;
@@ -2157,13 +2174,23 @@ window_has_buffer (MetaWindow *window)
   return TRUE;
 }
 
+int
+meta_window_frame_transition (MetaWindow                 *window,
+                              MetaWindowFrameTransition  transition)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_frame_transition (&priv->frame_transitions, transition);
+}
+
 static gboolean
 should_show_be_postponed (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  return gr8_window_auto_maximize_postpones_showing (&priv->pending_auto_maximize,
-                                                    window->reparents_pending);
+  return gr8_window_auto_maximize_postpones_showing (
+    &priv->pending_auto_maximize,
+    meta_window_frame_transition (window, META_WINDOW_FRAME_REPARENT_PENDING));
 }
 
 static gboolean
@@ -3534,7 +3561,7 @@ meta_window_queue_auto_maximize (MetaWindow *window)
   g_return_if_fail (meta_window_is_showing_for_first_time (window));
 
   gr8_window_auto_maximize_request (&priv->pending_auto_maximize,
-                                    window->reparents_pending,
+                                    meta_window_frame_transition (window, META_WINDOW_FRAME_REPARENT_PENDING),
                                     idle_auto_maximize_cb, window);
 }
 
@@ -5720,7 +5747,7 @@ apply_window_focus_effect (gpointer             data,
         MetaWindowDrag *drag;
         MetaWindow *grab_window;
 
-        window->restore_focus_on_map = FALSE;
+        meta_window_frame_transition (window, META_WINDOW_FRAME_CLEAR_FOCUS);
         if (window->unmanaging)
           return 0;
 
@@ -6724,7 +6751,7 @@ meta_window_type_changed (MetaWindow *window)
       MetaWorkspace *workspace = meta_window_get_workspace (window);
       guint32 timestamp = meta_display_get_current_time_roundtrip (window->display);
 
-      window->restore_focus_on_map = FALSE;
+      meta_window_frame_transition (window, META_WINDOW_FRAME_CLEAR_FOCUS);
       meta_workspace_focus_default_window (workspace, window, timestamp);
     }
 

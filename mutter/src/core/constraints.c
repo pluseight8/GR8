@@ -664,7 +664,8 @@ gr8_constraint_placement_state (MetaWindow *window)
          (meta_window_config_is_any_maximized (window->config) ? GR8_PLACEMENT_MAXIMIZED : 0) |
          (meta_window_is_fullscreen (window) ? GR8_PLACEMENT_FULLSCREEN : 0) |
          (window->minimized ? GR8_PLACEMENT_MINIMIZED : 0) |
-         (window->reparents_pending ? GR8_PLACEMENT_REPARENT_PENDING : 0) |
+         (meta_window_frame_transition (window, META_WINDOW_FRAME_REPARENT_PENDING)
+          ? GR8_PLACEMENT_REPARENT_PENDING : 0) |
          (window->minimize_after_placement ? GR8_PLACEMENT_MINIMIZE_AFTER : 0);
 }
 

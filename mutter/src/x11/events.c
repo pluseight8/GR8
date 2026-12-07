@@ -1385,7 +1385,9 @@ handle_other_xevent (MetaX11Display *x11_display,
 
           if (!frame_was_receiver)
             {
-              if (window->unmaps_pending == 0)
+              int pending = meta_window_frame_transition (window, META_WINDOW_FRAME_UNMAP_NOTIFY);
+
+              if (pending < 0)
                 {
                   meta_topic (META_DEBUG_WINDOW_STATE,
                               "Window %s withdrawn",
@@ -1398,10 +1400,9 @@ handle_other_xevent (MetaX11Display *x11_display,
                 }
               else
                 {
-                  window->unmaps_pending -= 1;
                   meta_topic (META_DEBUG_WINDOW_STATE,
                               "Received pending unmap, %d now pending",
-                              window->unmaps_pending);
+                              pending);
                 }
             }
         }
@@ -1417,8 +1418,7 @@ handle_other_xevent (MetaX11Display *x11_display,
           if (window)
             meta_window_x11_configure (window);
         }
-      else if (window && window->restore_focus_on_map &&
-               window->reparents_pending == 0)
+      else if (window && meta_window_frame_transition (window, META_WINDOW_FRAME_MAP_NOTIFY))
         {
           meta_window_focus (window,
                              meta_display_get_current_time_roundtrip (display));
@@ -1498,12 +1498,8 @@ handle_other_xevent (MetaX11Display *x11_display,
       break;
     case ReparentNotify:
       {
-        if (window && window->reparents_pending > 0)
-          {
-            window->reparents_pending -= 1;
-            if (window->reparents_pending == 0)
-              meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
-          }
+        if (window && meta_window_frame_transition (window, META_WINDOW_FRAME_REPARENT_NOTIFY))
+          meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
         if (event->xreparent.event == x11_display->xroot)
           meta_stack_tracker_reparent_event (display->stack_tracker,
                                              &event->xreparent);

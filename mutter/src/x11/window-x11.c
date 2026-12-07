@@ -1898,7 +1898,7 @@ on_mapped_changed (MetaWindow *window)
       XUnmapWindow (x11_display->xdisplay,
                     meta_window_x11_get_xwindow (window));
       mtk_x11_error_trap_pop (x11_display->xdisplay);
-      window->unmaps_pending ++;
+      meta_window_frame_transition (window, META_WINDOW_FRAME_EXPECT_UNMAP);
     }
 }
 

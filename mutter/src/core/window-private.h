@@ -140,6 +140,19 @@ typedef struct
   gboolean present;
 } MetaWindowStartupTime;
 
+typedef enum
+{
+  META_WINDOW_FRAME_EXPECT_UNMAP,
+  META_WINDOW_FRAME_REQUEST_REPARENT,
+  META_WINDOW_FRAME_REMEMBER_FOCUS,
+  META_WINDOW_FRAME_CLEAR_FOCUS,
+  META_WINDOW_FRAME_UNMAP_NOTIFY,
+  META_WINDOW_FRAME_REPARENT_NOTIFY,
+  META_WINDOW_FRAME_MAP_NOTIFY,
+  META_WINDOW_FRAME_UNMAP_PENDING,
+  META_WINDOW_FRAME_REPARENT_PENDING,
+} MetaWindowFrameTransition;
+
 typedef enum _MetaWindowApplyFlags
 {
   META_WINDOW_APPLY_FLAG_NONE = 0,
@@ -303,20 +316,10 @@ struct _MetaWindow
   /* Note: can be NULL */
   GSList *struts;
 
-  /* Number of UnmapNotify that are caused by us, if
-   * we get UnmapNotify with none pending then the client
-   * is withdrawing the window.
-   */
-  int unmaps_pending;
-
   /* Minimize is the state controlled by the minimize button. Rust mutates
    * this slot through meta_window_set_minimized_state().
    */
   guint minimized;
-
-  /* Number of XReparentWindow requests that we have queued.
-   */
-  int reparents_pending;
 
   /* See docs for meta_window_get_stable_sequence() */
   guint32 stable_sequence;
@@ -411,9 +414,7 @@ struct _MetaWindow
    * being override_redirect or being on the non-primary monitor. */
   guint on_all_workspaces_requested : 1;
 
-  /* Whether the window is mapped; actual server-side state
-   * see also unmaps_pending
-   */
+  /* Whether the window is mapped on the server. */
   guint mapped : 1;
 
   /* Whether window has been hidden from view by lowering it to the bottom
@@ -500,9 +501,6 @@ struct _MetaWindow
 
   /* whether or not the window is from a program running on another machine */
   guint is_remote : 1;
-
-  /* whether focus should be restored on map */
-  guint restore_focus_on_map : 1;
 
   /* Whether the window is alive */
   guint is_alive : 1;
@@ -869,6 +867,12 @@ MetaWindowStartupTime meta_window_get_startup_time (MetaWindow *window);
 void meta_window_set_startup_time (MetaWindow *window,
                                    guint32     timestamp);
 void meta_window_clear_startup_time (MetaWindow *window);
+
+/* UNMAP_NOTIFY returns the remaining count or -1 for a client withdrawal.
+ * REPARENT_NOTIFY returns whether to queue geometry. MAP_NOTIFY returns whether
+ * to restore focus. The two PENDING queries return booleans. */
+int meta_window_frame_transition (MetaWindow                *window,
+                                  MetaWindowFrameTransition  transition);
 
 void meta_window_idle_move_resize (MetaWindow *window);
 

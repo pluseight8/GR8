@@ -1264,7 +1264,7 @@ is_focusable (MetaWindow    *window,
               MetaWorkspace *workspace)
 {
   return !window->unmanaging &&
-         window->unmaps_pending == 0 &&
+         !meta_window_frame_transition (window, META_WINDOW_FRAME_UNMAP_PENDING) &&
          window->type != META_WINDOW_DOCK &&
          meta_window_is_focusable (window) &&
          meta_window_should_be_showing_on_workspace (window, workspace);

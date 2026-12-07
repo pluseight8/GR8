@@ -223,6 +223,11 @@ static MetaWindowPrivate *meta_window_get_instance_private (MetaWindow *window) 
 static gboolean meta_window_is_showing_for_first_time (MetaWindow *window) {
   return window->showing_for_first_time;
 }
+enum { META_WINDOW_FRAME_REPARENT_PENDING };
+static inline int meta_window_frame_transition (MetaWindow *window, int transition) {
+  g_assert (transition == META_WINDOW_FRAME_REPARENT_PENDING);
+  return window->reparents_pending > 0;
+}
 
 static void meta_window_maximize (MetaWindow *window) {
   window->reset (window);
