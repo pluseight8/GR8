@@ -27,6 +27,29 @@
 #include "x11/meta-x11-display-private.h"
 #include "x11/window-x11-private.h"
 
+typedef enum
+{
+  GR8_X11_SYNC_ACKNOWLEDGED,
+  GR8_X11_SYNC_TIMED_OUT,
+  GR8_X11_SYNC_RETIRED,
+} Gr8X11SyncCompletion;
+
+#pragma GCC visibility push(hidden)
+Gr8X11SyncRequest *gr8_x11_sync_request_new (void);
+Gr8X11SyncRequest *gr8_x11_sync_request_ref (Gr8X11SyncRequest *request);
+void gr8_x11_sync_request_unref (Gr8X11SyncRequest *request);
+gboolean gr8_x11_sync_request_has_timeout (Gr8X11SyncRequest *request);
+gboolean gr8_x11_sync_request_is_live (Gr8X11SyncRequest *request);
+void gr8_x11_sync_request_arm (Gr8X11SyncRequest *request,
+                               MetaSyncCounter   *sync_counter,
+                               guint            (* schedule) (MetaSyncCounter *));
+gboolean gr8_x11_sync_request_finish (Gr8X11SyncRequest    *request,
+                                      Gr8X11SyncCompletion  completion,
+                                      gboolean            (* remove) (guint));
+#pragma GCC visibility pop
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (Gr8X11SyncRequest, gr8_x11_sync_request_unref);
+
 /* Each time the application updates the sync request counter to a new even value
  * value, we queue a frame into the windows list of frames. Once we're painting
  * an update "in response" to the window, we fill in frame_counter with the
@@ -52,12 +75,15 @@ meta_sync_counter_init (MetaSyncCounter *sync_counter,
 {
   sync_counter->window = window;
   sync_counter->xwindow = xwindow;
+  sync_counter->pending_request = gr8_x11_sync_request_new ();
 }
 
 void
 meta_sync_counter_clear (MetaSyncCounter *sync_counter)
 {
-  g_clear_handle_id (&sync_counter->sync_request_timeout_id, mtk_source_remove);
+  gr8_x11_sync_request_finish (sync_counter->pending_request,
+                               GR8_X11_SYNC_RETIRED, mtk_source_remove);
+  g_clear_pointer (&sync_counter->pending_request, gr8_x11_sync_request_unref);
   meta_sync_counter_destroy_sync_alarm (sync_counter);
   g_clear_list (&sync_counter->frames, g_free);
   sync_counter->window = NULL;
@@ -184,29 +210,44 @@ static void
 sync_request_timeout (gpointer data)
 {
   MetaSyncCounter *sync_counter = data;
-  MetaWindow *window = sync_counter->window;
-  MetaWindowDrag *window_drag;
+  MetaWindow *window;
+  MetaDisplay *display;
 
-  sync_counter->sync_request_timeout_id = 0;
+  if (!gr8_x11_sync_request_finish (sync_counter->pending_request,
+                                   GR8_X11_SYNC_TIMED_OUT, mtk_source_remove))
+    return;
 
-  /* We have now waited for more than a second for the
-   * application to respond to the sync request
-   */
+  window = g_object_ref (sync_counter->window);
+  display = g_object_ref (window->display);
+
+  /* We have waited more than a second for the client. Allow unsynchronized
+   * updates and clear the wait serial before publishing the thaw. */
   sync_counter->disabled = TRUE;
-
-  /* Reset the wait serial, so we don't continue freezing
-   * window updates
-   */
   sync_counter->sync_request_wait_serial = 0;
-  meta_compositor_sync_updates_frozen (window->display->compositor, window);
+  meta_compositor_sync_updates_frozen (display->compositor, window);
 
-  window_drag =
-    meta_compositor_get_current_window_drag (window->display->compositor);
+  if (!window->unmanaging && !display->closing)
+    {
+      MetaWindowDrag *window_drag =
+        meta_compositor_get_current_window_drag (display->compositor);
 
-  if (window_drag &&
-      window == meta_window_drag_get_window (window_drag) &&
-      meta_grab_op_is_resizing (meta_window_drag_get_grab_op (window_drag)))
-    meta_window_x11_check_update_resize (window);
+      if (window_drag &&
+          window == meta_window_drag_get_window (window_drag) &&
+          meta_grab_op_is_resizing (meta_window_drag_get_grab_op (window_drag)))
+        meta_window_x11_check_update_resize (window);
+    }
+
+  g_object_unref (window);
+  g_object_unref (display);
+}
+
+static guint
+schedule_sync_request_timeout (MetaSyncCounter *sync_counter)
+{
+  guint id = mtk_timeout_add_once (1000, sync_request_timeout, sync_counter);
+
+  mtk_source_set_name_by_id (id, "[mutter] sync_request_timeout");
+  return id;
 }
 
 void
@@ -219,7 +260,7 @@ meta_sync_counter_send_request (MetaSyncCounter *sync_counter)
 
   if (sync_counter->sync_request_counter == None ||
       sync_counter->sync_request_alarm == None ||
-      sync_counter->sync_request_timeout_id != 0 ||
+      meta_sync_counter_is_waiting_response (sync_counter) ||
       sync_counter->disabled)
     return;
 
@@ -259,11 +300,8 @@ meta_sync_counter_send_request (MetaSyncCounter *sync_counter)
    * if this time expires, we consider the window unresponsive
    * and resize it unsynchonized.
    */
-  sync_counter->sync_request_timeout_id = mtk_timeout_add_once (1000,
-                                                                sync_request_timeout,
-                                                                sync_counter);
-  mtk_source_set_name_by_id (sync_counter->sync_request_timeout_id,
-                             "[mutter] sync_request_timeout");
+  gr8_x11_sync_request_arm (sync_counter->pending_request,
+                            sync_counter, schedule_sync_request_timeout);
 
   meta_compositor_sync_updates_frozen (window->display->compositor, window);
 }
@@ -272,7 +310,9 @@ void
 meta_sync_counter_update (MetaSyncCounter *sync_counter,
                           int64_t          new_counter_value)
 {
-  MetaWindow *window = sync_counter->window;
+  g_autoptr (MetaWindow) window = g_object_ref (sync_counter->window);
+  g_autoptr (Gr8X11SyncRequest) request =
+    gr8_x11_sync_request_ref (sync_counter->pending_request);
   gboolean needs_frame_drawn = FALSE;
   gboolean no_delay_frame = FALSE;
 
@@ -287,13 +327,17 @@ meta_sync_counter_update (MetaSyncCounter *sync_counter,
   sync_counter->sync_request_serial = new_counter_value;
   meta_compositor_sync_updates_frozen (window->display->compositor, window);
 
+  /* Thaw emits signals that can unmanage the window or free its frame.
+   * Only the independently retained request can validate the counter. */
+  if (!gr8_x11_sync_request_is_live (request) || window->unmanaging)
+    return;
+
   if (new_counter_value >= sync_counter->sync_request_wait_serial &&
-      sync_counter->sync_request_timeout_id &&
       (!sync_counter->extended_sync_request_counter ||
        new_counter_value % 2 == 0))
     {
-      g_clear_handle_id (&sync_counter->sync_request_timeout_id,
-                         mtk_source_remove);
+      gr8_x11_sync_request_finish (request,
+                                   GR8_X11_SYNC_ACKNOWLEDGED, mtk_source_remove);
     }
 
   /* If sync was previously disabled, turn it back on and hope
@@ -340,7 +384,8 @@ meta_sync_counter_is_waiting (MetaSyncCounter *sync_counter)
 gboolean
 meta_sync_counter_is_waiting_response (MetaSyncCounter *sync_counter)
 {
-  return sync_counter->sync_request_timeout_id != 0;
+  return sync_counter->pending_request &&
+         gr8_x11_sync_request_has_timeout (sync_counter->pending_request);
 }
 
 static void

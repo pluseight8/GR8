@@ -2,9 +2,13 @@
 
 //! Drive real extended XSync counters in an isolated XWayland session.
 
-use super::{Client, Connection, Display, SizeHints, XChangeProperty, XSync, c_int, c_ulong};
+use super::{
+    Client, Connection, Display, Event, SizeHints, XChangeProperty, XCreateSimpleWindow,
+    XDefaultRootWindow, XMapWindow, XNextEvent, XPending, XSetWMProtocols, XStoreName, XSync,
+    c_int, c_long, c_ulong, until,
+};
 use std::time::{Duration, Instant};
-use std::{fs, thread};
+use std::{fs, path::Path, thread};
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -134,4 +138,104 @@ pub(super) fn run(connection: &Connection) {
         XSync(connection.0, 0);
     }
     println!("xsync alarms fired for both live counters and ignored the retired counter");
+}
+
+pub(super) fn run_resize(connection: Connection) {
+    let path = |marker: &str| format!("/run/test/gr8-xsync-resize-{marker}");
+    let mark = |marker| fs::write(path(marker), []).expect("publish client operation");
+    let wait = |marker: &str| until(marker, || Path::new(&path(marker)).is_file());
+    let display = connection.0;
+    let mut sync_request = connection.atom(c"_NET_WM_SYNC_REQUEST");
+    let wm_protocols = connection.atom(c"WM_PROTOCOLS");
+    let motifs = connection.atom(c"_MOTIF_WM_HINTS");
+
+    // SAFETY: Each window, counter and initialized argument belongs to the
+    // private test connection. Set the counter before making the window live.
+    let (client, counter) = unsafe {
+        let mut major = 0;
+        let mut minor = 0;
+        assert_ne!(XSyncInitialize(display, &mut major, &mut minor), 0);
+        let counter = XSyncCreateCounter(display, SyncValue::from_serial(0));
+        assert_ne!(counter, 0);
+        let root = XDefaultRootWindow(display);
+        let id = XCreateSimpleWindow(display, root, 120, 120, 300, 240, 0, 0, 0);
+        let client = Client {
+            connection: &connection,
+            root,
+            id,
+        };
+        XStoreName(display, id, c"GR8 XSync Resize".as_ptr());
+        assert_ne!(XSetWMProtocols(display, id, &mut sync_request, 1), 0);
+        set_counter_property(&client, [counter, counter]);
+        // MWM_HINTS_DECORATIONS with zero decorations keeps bound timers
+        // in this test's wire stream attributable to the client counter.
+        let decorations = [2 as c_ulong, 0, 0, 0, 0];
+        XChangeProperty(
+            display,
+            id,
+            motifs,
+            motifs,
+            32,
+            0,
+            decorations.as_ptr().cast(),
+            5,
+        );
+        XMapWindow(display, id);
+        XSync(display, 0);
+        (client, counter)
+    };
+
+    let next_request = || {
+        let mut serial = None;
+        until("_NET_WM_SYNC_REQUEST", || {
+            // SAFETY: Xlib fills an initialized private event buffer. Its
+            // ClientMessage tag selects the matching member before reading.
+            unsafe {
+                while XPending(display) > 0 {
+                    let mut event = Event { pad: [0; 24] };
+                    XNextEvent(display, &mut event);
+                    if event.client_message.kind != 33 {
+                        continue;
+                    }
+                    let message = event.client_message;
+                    if message.window == client.id
+                        && message.format == 32
+                        && message.message_type == wm_protocols
+                        && message.data[0] == sync_request as c_long
+                    {
+                        assert_eq!(message.data[4], 1); // extended counter
+                        serial = Some(
+                            ((message.data[3] as u32 as u64) << 32)
+                                | (message.data[2] as u32 as u64),
+                        );
+                        return true;
+                    }
+                }
+            }
+            false
+        });
+        serial.unwrap()
+    };
+
+    let first = next_request();
+    assert_eq!(first, 240);
+    set_counter(&connection, counter, first);
+    mark("ack");
+
+    let second = next_request();
+    assert_eq!(second, 480);
+    mark("timeout-pending");
+    wait("expired");
+    set_counter(&connection, counter, second);
+    mark("late-ack");
+
+    assert_eq!(next_request(), 720);
+    drop(client);
+    // SAFETY: The live connection flushes the normal client window teardown.
+    unsafe { XSync(display, 0) };
+    mark("unmapped");
+    wait("finished");
+    drop(connection);
+    mark("closed");
+    println!("XSync wire requests acknowledged, expired and cancelled on close");
 }

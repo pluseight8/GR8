@@ -25,6 +25,8 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/sync.h>
 
+typedef struct _Gr8X11SyncRequest Gr8X11SyncRequest;
+
 typedef struct
 {
   MetaWindow *window;
@@ -33,7 +35,7 @@ typedef struct
   XSyncCounter sync_request_counter;
   int64_t sync_request_serial;
   int64_t sync_request_wait_serial;
-  guint sync_request_timeout_id;
+  Gr8X11SyncRequest *pending_request;
   /* alarm monitoring client's _NET_WM_SYNC_REQUEST_COUNTER */
   XSyncAlarm sync_request_alarm;
 

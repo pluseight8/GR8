@@ -21,6 +21,8 @@ mod geometry;
 mod group_registry;
 #[path = "../x11/sync-alarms.rs"]
 mod sync_alarms;
+#[path = "../x11/sync-request.rs"]
+mod sync_request;
 #[path = "window-identity.rs"]
 mod window_identity;
 #[path = "workspace-members.rs"]
