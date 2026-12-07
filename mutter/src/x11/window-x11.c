@@ -2217,12 +2217,10 @@ apply_net_wm_state (MetaWindow       *window,
   return 0;
 }
 
-void
-meta_window_x11_set_net_wm_state (MetaWindow *window)
+static Gr8X11StateAtoms
+get_net_wm_state_atoms (MetaX11Display *x11_display)
 {
-  MetaX11Display *x11_display = window->display->x11_display;
-  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (META_WINDOW_X11 (window));
-  const Gr8X11StateAtoms atoms = {
+  return (Gr8X11StateAtoms) {
     .modal = x11_display->atom__NET_WM_STATE_MODAL,
     .skip_pager = x11_display->atom__NET_WM_STATE_SKIP_PAGER,
     .skip_taskbar = x11_display->atom__NET_WM_STATE_SKIP_TASKBAR,
@@ -2236,6 +2234,14 @@ meta_window_x11_set_net_wm_state (MetaWindow *window)
     .sticky = x11_display->atom__NET_WM_STATE_STICKY,
     .focused = x11_display->atom__NET_WM_STATE_FOCUSED,
   };
+}
+
+void
+meta_window_x11_set_net_wm_state (MetaWindow *window)
+{
+  MetaX11Display *x11_display = window->display->x11_display;
+  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (META_WINDOW_X11 (window));
+  const Gr8X11StateAtoms atoms = get_net_wm_state_atoms (x11_display);
   guint state = 0;
 
   state |= priv->wm_state_modal                                  ? 1u << 0 : 0;
@@ -3044,13 +3050,194 @@ guess_nearest_device (MetaWindow            *window,
   return data.sprite != NULL;
 }
 
+typedef enum
+{
+  GR8_X11_REQUEST_FULLSCREEN,
+  GR8_X11_REQUEST_MAXIMIZE,
+  GR8_X11_REQUEST_MODAL,
+  GR8_X11_REQUEST_SKIP_PAGER,
+  GR8_X11_REQUEST_SKIP_TASKBAR,
+  GR8_X11_REQUEST_ABOVE,
+  GR8_X11_REQUEST_BELOW,
+  GR8_X11_REQUEST_DEMANDS_ATTENTION,
+  GR8_X11_REQUEST_STICKY,
+} Gr8X11StateRequest;
+
+typedef enum
+{
+  GR8_X11_REQUEST_READ,
+  GR8_X11_REQUEST_DISABLE,
+  GR8_X11_REQUEST_ENABLE,
+  GR8_X11_REQUEST_RAISE,
+} Gr8X11RequestPhase;
+
+typedef struct
+{
+  gboolean live;
+  gboolean current;
+  gboolean allowed;
+  gboolean raise;
+} Gr8X11RequestFacts;
+
+typedef struct
+{
+  MetaWindow *window;
+  MetaDisplay *display;
+  MetaX11Display *x11_display;
+} Gr8X11RequestContext;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_x11_apply_net_wm_state_request (Gr8X11RequestContext *context,
+                                         gulong                action,
+                                         Atom                  first,
+                                         Atom                  second,
+                                         const Gr8X11StateAtoms *atoms,
+                                         Gr8X11RequestFacts   (* apply) (Gr8X11RequestContext *,
+                                                                         Gr8X11StateRequest,
+                                                                         Gr8X11RequestPhase,
+                                                                         guint));
+
+static gboolean
+net_wm_state_request_is_live (Gr8X11RequestContext *context)
+{
+  return !context->window->unmanaging &&
+         !context->display->closing &&
+         context->display->x11_display == context->x11_display &&
+         !context->x11_display->closing;
+}
+
+static Gr8X11RequestFacts
+read_net_wm_state_request (MetaWindow         *window,
+                           Gr8X11StateRequest  request)
+{
+  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (META_WINDOW_X11 (window));
+  Gr8X11RequestFacts facts = { .live = TRUE, .allowed = TRUE };
+
+  switch (request)
+    {
+    case GR8_X11_REQUEST_FULLSCREEN:
+      facts.current = meta_window_is_fullscreen (window);
+      facts.allowed = window->has_fullscreen_func;
+      break;
+    case GR8_X11_REQUEST_MAXIMIZE:
+      /* Mutter tests the horizontal flag for either direction's toggle. */
+      facts.current = meta_window_config_is_maximized_horizontally (window->config);
+      facts.allowed = window->has_maximize_func;
+      facts.raise = meta_prefs_get_raise_on_click ();
+      break;
+    case GR8_X11_REQUEST_MODAL:
+      facts.current = priv->wm_state_modal;
+      break;
+    case GR8_X11_REQUEST_SKIP_PAGER:
+      facts.current = window->skip_pager;
+      break;
+    case GR8_X11_REQUEST_SKIP_TASKBAR:
+      facts.current = window->skip_taskbar;
+      break;
+    case GR8_X11_REQUEST_ABOVE:
+      /* The existing ABOVE toggle tests DEMANDS_ATTENTION. */
+    case GR8_X11_REQUEST_DEMANDS_ATTENTION:
+      facts.current = window->wm_state_demands_attention;
+      break;
+    case GR8_X11_REQUEST_BELOW:
+      facts.current = window->wm_state_below;
+      break;
+    case GR8_X11_REQUEST_STICKY:
+      facts.current = window->on_all_workspaces_requested;
+      break;
+    }
+
+  return facts;
+}
+
+static Gr8X11RequestFacts
+apply_net_wm_state_request (Gr8X11RequestContext *context,
+                            Gr8X11StateRequest    request,
+                            Gr8X11RequestPhase    phase,
+                            guint                 directions)
+{
+  MetaWindow *window = context->window;
+  MetaWindowX11Private *priv;
+  gboolean enable;
+
+  if (!net_wm_state_request_is_live (context))
+    return (Gr8X11RequestFacts) { 0 };
+
+  if (phase == GR8_X11_REQUEST_READ)
+    return read_net_wm_state_request (window, request);
+
+  if (phase == GR8_X11_REQUEST_RAISE)
+    {
+      meta_window_raise (window);
+      return (Gr8X11RequestFacts) { .live = net_wm_state_request_is_live (context) };
+    }
+
+  priv = meta_window_x11_get_instance_private (META_WINDOW_X11 (window));
+  enable = phase == GR8_X11_REQUEST_ENABLE;
+  switch (request)
+    {
+    case GR8_X11_REQUEST_FULLSCREEN:
+      if (enable)
+        meta_window_make_fullscreen (window);
+      else
+        meta_window_unmake_fullscreen (window);
+      break;
+    case GR8_X11_REQUEST_MAXIMIZE:
+      if (enable)
+        meta_window_set_maximize_flags (window, directions);
+      else
+        meta_window_set_unmaximize_flags (window, directions);
+      break;
+    case GR8_X11_REQUEST_MODAL:
+      priv->wm_state_modal = enable;
+      meta_window_x11_recalc_window_type (window);
+      if (net_wm_state_request_is_live (context))
+        meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
+      break;
+    case GR8_X11_REQUEST_SKIP_PAGER:
+    case GR8_X11_REQUEST_SKIP_TASKBAR:
+      if (request == GR8_X11_REQUEST_SKIP_PAGER)
+        priv->wm_state_skip_pager = enable;
+      else
+        priv->wm_state_skip_taskbar = enable;
+      meta_window_recalc_features (window);
+      if (net_wm_state_request_is_live (context))
+        meta_window_x11_set_net_wm_state (window);
+      break;
+    case GR8_X11_REQUEST_ABOVE:
+      if (enable)
+        meta_window_make_above (window);
+      else
+        meta_window_unmake_above (window);
+      break;
+    case GR8_X11_REQUEST_BELOW:
+      window->wm_state_below = enable;
+      meta_window_update_layer (window);
+      if (net_wm_state_request_is_live (context))
+        meta_window_x11_set_net_wm_state (window);
+      break;
+    case GR8_X11_REQUEST_DEMANDS_ATTENTION:
+      if (enable)
+        meta_window_set_demands_attention (window);
+      else
+        meta_window_unset_demands_attention (window);
+      break;
+    case GR8_X11_REQUEST_STICKY:
+      if (enable)
+        meta_window_stick (window);
+      else
+        meta_window_unstick (window);
+      break;
+    }
+
+  return (Gr8X11RequestFacts) { .live = net_wm_state_request_is_live (context) };
+}
+
 gboolean
 meta_window_x11_client_message (MetaWindow *window,
                                 XEvent     *event)
 {
   MetaX11Display *x11_display = window->display->x11_display;
-  MetaWindowX11 *window_x11 = META_WINDOW_X11 (window);
-  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (window_x11);
   MetaDisplay *display;
 
   display = window->display;
@@ -3116,9 +3303,20 @@ meta_window_x11_client_message (MetaWindow *window,
   else if (event->xclient.message_type ==
            x11_display->atom__NET_WM_STATE)
     {
+      g_autoptr (MetaDisplay) held_display = g_object_ref (display);
+      g_autoptr (MetaX11Display) held_x11 = g_object_ref (x11_display);
+      g_autoptr (MetaWindow) held_window = g_object_ref (window);
+      Gr8X11RequestContext context = { held_window, held_display, held_x11 };
+      const Gr8X11StateAtoms atoms = get_net_wm_state_atoms (x11_display);
       gulong action;
       Atom first;
       Atom second;
+
+      G_STATIC_ASSERT (_NET_WM_STATE_ADD == 1 && _NET_WM_STATE_TOGGLE == 2);
+      G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1 && META_MAXIMIZE_VERTICAL == 2);
+
+      if (!net_wm_state_request_is_live (&context))
+        return TRUE;
 
       action = event->xclient.data.l[0];
       first = event->xclient.data.l[1];
@@ -3148,128 +3346,8 @@ meta_window_x11_client_message (MetaWindow *window,
           meta_XFree (str2);
         }
 
-      if (first == x11_display->atom__NET_WM_STATE_FULLSCREEN ||
-          second == x11_display->atom__NET_WM_STATE_FULLSCREEN)
-        {
-          gboolean make_fullscreen;
-
-          make_fullscreen = (action == _NET_WM_STATE_ADD ||
-                             (action == _NET_WM_STATE_TOGGLE &&
-                              !meta_window_is_fullscreen (window)));
-          if (make_fullscreen && window->has_fullscreen_func)
-            meta_window_make_fullscreen (window);
-          else
-            meta_window_unmake_fullscreen (window);
-        }
-
-      if (first == x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ ||
-          second == x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ ||
-          first == x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT ||
-          second == x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT)
-        {
-          gboolean max;
-          MetaMaximizeFlags directions = 0;
-
-          max =
-            (action == _NET_WM_STATE_ADD ||
-             (action == _NET_WM_STATE_TOGGLE &&
-              !meta_window_config_is_maximized_horizontally (window->config)));
-
-          if (first == x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ ||
-              second == x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ)
-            directions |= META_MAXIMIZE_HORIZONTAL;
-
-          if (first == x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT ||
-              second == x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT)
-            directions |= META_MAXIMIZE_VERTICAL;
-
-          if (max && window->has_maximize_func)
-            {
-              if (meta_prefs_get_raise_on_click ())
-                meta_window_raise (window);
-              meta_window_set_maximize_flags (window, directions);
-            }
-          else
-            {
-              if (meta_prefs_get_raise_on_click ())
-                meta_window_raise (window);
-              meta_window_set_unmaximize_flags (window, directions);
-            }
-        }
-
-      if (first == x11_display->atom__NET_WM_STATE_MODAL ||
-          second == x11_display->atom__NET_WM_STATE_MODAL)
-        {
-          priv->wm_state_modal =
-            (action == _NET_WM_STATE_ADD) ||
-            (action == _NET_WM_STATE_TOGGLE && !priv->wm_state_modal);
-
-          meta_window_x11_recalc_window_type (window);
-          meta_window_queue(window, META_QUEUE_MOVE_RESIZE);
-        }
-
-      if (first == x11_display->atom__NET_WM_STATE_SKIP_PAGER ||
-          second == x11_display->atom__NET_WM_STATE_SKIP_PAGER)
-        {
-          priv->wm_state_skip_pager =
-            (action == _NET_WM_STATE_ADD) ||
-            (action == _NET_WM_STATE_TOGGLE && !window->skip_pager);
-
-          meta_window_recalc_features (window);
-          meta_window_x11_set_net_wm_state (window);
-        }
-
-      if (first == x11_display->atom__NET_WM_STATE_SKIP_TASKBAR ||
-          second == x11_display->atom__NET_WM_STATE_SKIP_TASKBAR)
-        {
-          priv->wm_state_skip_taskbar =
-            (action == _NET_WM_STATE_ADD) ||
-            (action == _NET_WM_STATE_TOGGLE && !window->skip_taskbar);
-
-          meta_window_recalc_features (window);
-          meta_window_x11_set_net_wm_state (window);
-        }
-
-      if (first == x11_display->atom__NET_WM_STATE_ABOVE ||
-          second == x11_display->atom__NET_WM_STATE_ABOVE)
-        {
-          if ((action == _NET_WM_STATE_ADD) ||
-              (action == _NET_WM_STATE_TOGGLE && !window->wm_state_demands_attention))
-            meta_window_make_above (window);
-          else
-            meta_window_unmake_above (window);
-        }
-
-      if (first == x11_display->atom__NET_WM_STATE_BELOW ||
-          second == x11_display->atom__NET_WM_STATE_BELOW)
-        {
-          window->wm_state_below =
-            (action == _NET_WM_STATE_ADD) ||
-            (action == _NET_WM_STATE_TOGGLE && !window->wm_state_below);
-
-          meta_window_update_layer (window);
-          meta_window_x11_set_net_wm_state (window);
-        }
-
-      if (first == x11_display->atom__NET_WM_STATE_DEMANDS_ATTENTION ||
-          second == x11_display->atom__NET_WM_STATE_DEMANDS_ATTENTION)
-        {
-          if ((action == _NET_WM_STATE_ADD) ||
-              (action == _NET_WM_STATE_TOGGLE && !window->wm_state_demands_attention))
-            meta_window_set_demands_attention (window);
-          else
-            meta_window_unset_demands_attention (window);
-        }
-
-       if (first == x11_display->atom__NET_WM_STATE_STICKY ||
-          second == x11_display->atom__NET_WM_STATE_STICKY)
-        {
-          if ((action == _NET_WM_STATE_ADD) ||
-              (action == _NET_WM_STATE_TOGGLE && !window->on_all_workspaces_requested))
-            meta_window_stick (window);
-          else
-            meta_window_unstick (window);
-        }
+      gr8_x11_apply_net_wm_state_request (&context, action, first, second, &atoms,
+                                          apply_net_wm_state_request);
 
       return TRUE;
     }

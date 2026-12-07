@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Mutter 51.1 ICCCM and EWMH publication. Upstream notices remain in window-x11.c.
+// Mutter 51.1 ICCCM and EWMH window state. Upstream notices remain in window-x11.c.
 
 use core::ffi::{c_int, c_uint, c_ulong, c_void};
 use core::ptr;
@@ -11,6 +11,7 @@ const ICONIC_STATE: c_int = 3;
 const FULLSCREEN: c_uint = 1 << 0;
 const REAL_FULLSCREEN_MONITORS: c_uint = 1 << 1;
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub(crate) struct StateAtoms {
     pub(crate) modal: c_ulong,
@@ -151,4 +152,121 @@ pub(crate) unsafe extern "C" fn gr8_x11_publish_net_wm_state(
         }
         apply(window, StateEffect::UpdateEdges, ptr::null(), 0);
     }
+}
+
+const ADD: c_ulong = 1;
+const TOGGLE: c_ulong = 2;
+const HORIZONTAL: c_uint = 1 << 0;
+const VERTICAL: c_uint = 1 << 1;
+
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub(crate) enum StateRequest {
+    Fullscreen,
+    Maximize,
+    Modal,
+    SkipPager,
+    SkipTaskbar,
+    Above,
+    Below,
+    DemandsAttention,
+    Sticky,
+}
+
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub(crate) enum RequestPhase {
+    Read,
+    Disable,
+    Enable,
+    Raise,
+}
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct RequestFacts {
+    pub(crate) live: c_int,
+    pub(crate) current: c_int,
+    pub(crate) allowed: c_int,
+    pub(crate) raise: c_int,
+}
+
+pub(crate) fn apply_state_request(
+    action: c_ulong,
+    first: c_ulong,
+    second: c_ulong,
+    atoms: StateAtoms,
+    mut apply: impl FnMut(StateRequest, RequestPhase, c_uint) -> RequestFacts,
+) {
+    let matches = |atom| first == atom || second == atom;
+    let mut directions = 0;
+    if matches(atoms.maximized_horz) {
+        directions |= HORIZONTAL;
+    }
+    if matches(atoms.maximized_vert) {
+        directions |= VERTICAL;
+    }
+    let requests = [
+        (StateRequest::Fullscreen, matches(atoms.fullscreen)),
+        (StateRequest::Maximize, directions != 0),
+        (StateRequest::Modal, matches(atoms.modal)),
+        (StateRequest::SkipPager, matches(atoms.skip_pager)),
+        (StateRequest::SkipTaskbar, matches(atoms.skip_taskbar)),
+        (StateRequest::Above, matches(atoms.above)),
+        (StateRequest::Below, matches(atoms.below)),
+        (
+            StateRequest::DemandsAttention,
+            matches(atoms.demands_attention),
+        ),
+        (StateRequest::Sticky, matches(atoms.sticky)),
+    ];
+
+    for (request, matched) in requests {
+        if !matched {
+            continue;
+        }
+        let facts = apply(request, RequestPhase::Read, 0);
+        if facts.live == 0 {
+            return;
+        }
+        let wants_enable = action == ADD || (action == TOGGLE && facts.current == 0);
+        let phase = if facts.allowed != 0 && wants_enable {
+            RequestPhase::Enable
+        } else {
+            RequestPhase::Disable
+        };
+        let axes = if matches!(request, StateRequest::Maximize) {
+            if facts.raise != 0 && apply(request, RequestPhase::Raise, 0).live == 0 {
+                return;
+            }
+            directions
+        } else {
+            0
+        };
+        if apply(request, phase, axes).live == 0 {
+            return;
+        }
+    }
+}
+
+type ApplyRequest =
+    unsafe extern "C" fn(*mut c_void, StateRequest, RequestPhase, c_uint) -> RequestFacts;
+
+/// SAFETY: Native code keeps the atom table and dispatch context live. The
+/// synchronous callback may close the window and reports whether it is still live.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn gr8_x11_apply_net_wm_state_request(
+    context: *mut c_void,
+    action: c_ulong,
+    first: c_ulong,
+    second: c_ulong,
+    atoms: *const StateAtoms,
+    apply: ApplyRequest,
+) {
+    // SAFETY: Copy the atom identities before invoking any native effect.
+    let atoms = unsafe { atoms.read() };
+    apply_state_request(action, first, second, atoms, |request, phase, axes| {
+        // SAFETY: The caller owns the live context through every dispatch.
+        unsafe { apply(context, request, phase, axes) }
+    });
 }
