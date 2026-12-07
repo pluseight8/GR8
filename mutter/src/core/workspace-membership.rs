@@ -188,6 +188,111 @@ extern "C" fn gr8_workspace_sticky(
     }
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct InitialWorkspace {
+    index: c_int,
+    present: c_int,
+}
+
+/// # Safety
+/// The caller supplies live, initialized window storage on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_workspace_initial_read(
+    state: *const InitialWorkspace,
+) -> InitialWorkspace {
+    // SAFETY: The native window remains live through this copy.
+    unsafe { state.read() }
+}
+
+/// # Safety
+/// The caller supplies live, writable window storage on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_workspace_initial_store(
+    state: *mut InitialWorkspace,
+    index: c_int,
+    present: c_int,
+) {
+    // SAFETY: No foreign effects are dispatched while borrowing this storage.
+    let state = unsafe { &mut *state };
+    if present != 0 {
+        state.index = index;
+    }
+    state.present = present;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+#[repr(C)]
+enum InitialEffect {
+    Prepare,
+    HintAll,
+    HintIndex,
+    Inherit,
+    PlaceAll,
+    PlaceActive,
+    UpdateStruts,
+}
+
+const INITIAL_STICKY: c_uint = 1 << 0;
+const INITIAL_FALLBACK: c_uint = 1 << 1;
+const INITIAL_INHERITED: c_uint = 1 << 2;
+const ALL_WORKSPACES: c_int = -1;
+
+#[repr(C)]
+struct InitialState {
+    hint: InitialWorkspace,
+    flags: c_uint,
+}
+
+fn assign_initial_workspace(
+    default_sticky: bool,
+    mut apply: impl FnMut(InitialEffect, c_int) -> InitialState,
+) {
+    use InitialEffect::*;
+    let mut state = apply(Prepare, default_sticky.into());
+    if state.hint.present != 0 {
+        if state.hint.index == ALL_WORKSPACES {
+            state = apply(HintAll, 0);
+        } else if state.flags & INITIAL_STICKY == 0 {
+            state = apply(HintIndex, state.hint.index);
+        } else {
+            state = apply(PlaceAll, 0);
+        }
+    }
+
+    // Sticky windows have no single workspace. The original constructor
+    // still reaches fallback and can inherit a transient parent's placement.
+    if state.flags & INITIAL_FALLBACK == 0 {
+        return;
+    }
+    state = apply(Inherit, 0);
+    if state.flags & INITIAL_INHERITED == 0 {
+        let fallback = if state.flags & INITIAL_STICKY != 0 {
+            PlaceAll
+        } else {
+            PlaceActive
+        };
+        apply(fallback, 1);
+    }
+    apply(UpdateStruts, 0);
+}
+
+/// # Safety
+/// C retains the constructed window and its workspace manager during effects.
+/// The callback reads live workspace membership on every call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_workspace_assign_initial(
+    context: Object,
+    default_sticky: c_int,
+    apply: unsafe extern "C" fn(Object, InitialEffect, c_int) -> InitialState,
+) {
+    assign_initial_workspace(default_sticky != 0, |effect, value| {
+        // SAFETY: The native constructor retains the objects for this call.
+        unsafe { apply(context, effect, value) }
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 enum FamilyAction {

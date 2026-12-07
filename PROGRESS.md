@@ -451,14 +451,16 @@
   170 Rust tests and the isolated Shell checks passed. One earlier XWayland drag-cancel mismatch was
   unreproduced in repeated reference, preceding GR8 and final runs.
   Its cause is unknown.
-- Next action: move initial workspace policy.
+- Rust owns the initial workspace hint and placement policy. The paired
+  CI covers pinned-source decisions and Wayland and XWayland placement.
+- Next action: move XWayland state and allowed-action publication.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.80% |
+| Mutter core and backends | 5.84% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

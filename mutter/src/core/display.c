@@ -3173,7 +3173,7 @@ meta_display_apply_startup_properties (MetaDisplay *display,
                   "Found startup sequence for window %s ID \"%s\"",
                   window->desc, startup_id);
 
-      if (!window->initial_workspace_set)
+      if (!meta_window_get_initial_workspace (window).present)
         {
           int space = meta_startup_sequence_get_workspace (sequence);
           if (space >= 0)
@@ -3182,8 +3182,7 @@ meta_display_apply_startup_properties (MetaDisplay *display,
                           "Setting initial window workspace to %d based on startup info",
                           space);
 
-              window->initial_workspace_set = TRUE;
-              window->initial_workspace = space;
+              meta_window_set_initial_workspace (window, space);
               changed_something = TRUE;
             }
         }
