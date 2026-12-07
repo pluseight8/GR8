@@ -114,16 +114,38 @@ struct _MetaStartupNotification
 
 typedef struct
 {
-  MetaDisplay *display;
+  guint64 storage[7];
+} Gr8StartupSequenceState;
 
-  char *wmclass;
-  char *name;
-  char *application_id;
-  char *icon_name;
-  char *id;
-  uint64_t timestamp;
-  int workspace;
-  uint completed : 1;
+enum
+{
+  GR8_STARTUP_SEQUENCE_ID,
+  GR8_STARTUP_SEQUENCE_WMCLASS,
+  GR8_STARTUP_SEQUENCE_NAME,
+  GR8_STARTUP_SEQUENCE_APPLICATION_ID,
+  GR8_STARTUP_SEQUENCE_ICON_NAME,
+};
+
+G_GNUC_INTERNAL void gr8_startup_sequence_state_init (Gr8StartupSequenceState *state);
+G_GNUC_INTERNAL void gr8_startup_sequence_state_finalize (Gr8StartupSequenceState *state);
+G_GNUC_INTERNAL const char * gr8_startup_sequence_state_get_text (const Gr8StartupSequenceState *state,
+                                                                  guint                          field);
+G_GNUC_INTERNAL void gr8_startup_sequence_state_set_text (const Gr8StartupSequenceState *state,
+                                                          guint                          field,
+                                                          const char                    *text);
+G_GNUC_INTERNAL uint64_t gr8_startup_sequence_state_get_timestamp (const Gr8StartupSequenceState *state);
+G_GNUC_INTERNAL void gr8_startup_sequence_state_set_timestamp (const Gr8StartupSequenceState *state,
+                                                               uint64_t                       timestamp);
+G_GNUC_INTERNAL int gr8_startup_sequence_state_get_workspace (const Gr8StartupSequenceState *state);
+G_GNUC_INTERNAL void gr8_startup_sequence_state_set_workspace (const Gr8StartupSequenceState *state,
+                                                               int                            workspace);
+G_GNUC_INTERNAL gboolean gr8_startup_sequence_state_get_completed (const Gr8StartupSequenceState *state);
+G_GNUC_INTERNAL gboolean gr8_startup_sequence_state_mark_completed (const Gr8StartupSequenceState *state);
+
+typedef struct
+{
+  MetaDisplay *display;
+  Gr8StartupSequenceState state;
 } MetaStartupSequencePrivate;
 
 G_DEFINE_TYPE (MetaStartupNotification,
@@ -143,6 +165,9 @@ meta_startup_notification_has_pending_sequences (MetaStartupNotification *sn)
 static void
 meta_startup_sequence_init (MetaStartupSequence *seq)
 {
+  MetaStartupSequencePrivate *priv = meta_startup_sequence_get_instance_private (seq);
+
+  gr8_startup_sequence_state_init (&priv->state);
 }
 
 static void
@@ -153,11 +178,7 @@ meta_startup_sequence_finalize (GObject *object)
 
   seq = META_STARTUP_SEQUENCE (object);
   priv = meta_startup_sequence_get_instance_private (seq);
-  g_free (priv->id);
-  g_free (priv->wmclass);
-  g_free (priv->name);
-  g_free (priv->application_id);
-  g_free (priv->icon_name);
+  gr8_startup_sequence_state_finalize (&priv->state);
 
   G_OBJECT_CLASS (meta_startup_sequence_parent_class)->finalize (object);
 }
@@ -180,25 +201,30 @@ meta_startup_sequence_set_property (GObject      *object,
       priv->display = g_value_get_object (value);
       break;
     case PROP_SEQ_ID:
-      priv->id = g_value_dup_string (value);
+      gr8_startup_sequence_state_set_text (&priv->state, GR8_STARTUP_SEQUENCE_ID,
+                                           g_value_get_string (value));
       break;
     case PROP_SEQ_TIMESTAMP:
-      priv->timestamp = g_value_get_uint64 (value);
+      gr8_startup_sequence_state_set_timestamp (&priv->state, g_value_get_uint64 (value));
       break;
     case PROP_SEQ_ICON_NAME:
-      priv->icon_name = g_value_dup_string (value);
+      gr8_startup_sequence_state_set_text (&priv->state, GR8_STARTUP_SEQUENCE_ICON_NAME,
+                                           g_value_get_string (value));
       break;
     case PROP_SEQ_APPLICATION_ID:
-      priv->application_id = g_value_dup_string (value);
+      gr8_startup_sequence_state_set_text (&priv->state, GR8_STARTUP_SEQUENCE_APPLICATION_ID,
+                                           g_value_get_string (value));
       break;
     case PROP_SEQ_WMCLASS:
-      priv->wmclass = g_value_dup_string (value);
+      gr8_startup_sequence_state_set_text (&priv->state, GR8_STARTUP_SEQUENCE_WMCLASS,
+                                           g_value_get_string (value));
       break;
     case PROP_SEQ_WORKSPACE:
-      priv->workspace = g_value_get_int (value);
+      gr8_startup_sequence_state_set_workspace (&priv->state, g_value_get_int (value));
       break;
     case PROP_SEQ_NAME:
-      priv->name = g_value_dup_string (value);
+      gr8_startup_sequence_state_set_text (&priv->state, GR8_STARTUP_SEQUENCE_NAME,
+                                           g_value_get_string (value));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -224,25 +250,30 @@ meta_startup_sequence_get_property (GObject    *object,
       g_value_set_object (value, priv->display);
       break;
     case PROP_SEQ_ID:
-      g_value_set_string (value, priv->id);
+      g_value_set_string (value, gr8_startup_sequence_state_get_text (&priv->state,
+                                                                      GR8_STARTUP_SEQUENCE_ID));
       break;
     case PROP_SEQ_TIMESTAMP:
-      g_value_set_uint64 (value, priv->timestamp);
+      g_value_set_uint64 (value, gr8_startup_sequence_state_get_timestamp (&priv->state));
       break;
     case PROP_SEQ_ICON_NAME:
-      g_value_set_string (value, priv->icon_name);
+      g_value_set_string (value, gr8_startup_sequence_state_get_text (&priv->state,
+                                                                      GR8_STARTUP_SEQUENCE_ICON_NAME));
       break;
     case PROP_SEQ_APPLICATION_ID:
-      g_value_set_string (value, priv->application_id);
+      g_value_set_string (value, gr8_startup_sequence_state_get_text (&priv->state,
+                                                                      GR8_STARTUP_SEQUENCE_APPLICATION_ID));
       break;
     case PROP_SEQ_WMCLASS:
-      g_value_set_string (value, priv->wmclass);
+      g_value_set_string (value, gr8_startup_sequence_state_get_text (&priv->state,
+                                                                      GR8_STARTUP_SEQUENCE_WMCLASS));
       break;
     case PROP_SEQ_WORKSPACE:
-      g_value_set_int (value, priv->workspace);
+      g_value_set_int (value, gr8_startup_sequence_state_get_workspace (&priv->state));
       break;
     case PROP_SEQ_NAME:
-      g_value_set_string (value, priv->name);
+      g_value_set_string (value, gr8_startup_sequence_state_get_text (&priv->state,
+                                                                      GR8_STARTUP_SEQUENCE_NAME));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -318,7 +349,7 @@ meta_startup_sequence_get_id (MetaStartupSequence *seq)
   g_return_val_if_fail (META_IS_STARTUP_SEQUENCE (seq), NULL);
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  return priv->id;
+  return gr8_startup_sequence_state_get_text (&priv->state, GR8_STARTUP_SEQUENCE_ID);
 }
 
 uint64_t
@@ -329,7 +360,7 @@ meta_startup_sequence_get_timestamp (MetaStartupSequence *seq)
   g_return_val_if_fail (META_IS_STARTUP_SEQUENCE (seq), 0);
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  return priv->timestamp;
+  return gr8_startup_sequence_state_get_timestamp (&priv->state);
 }
 
 void
@@ -340,11 +371,8 @@ meta_startup_sequence_complete (MetaStartupSequence *seq)
   g_return_if_fail (META_IS_STARTUP_SEQUENCE (seq));
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  if (priv->completed)
-    return;
-
-  priv->completed = TRUE;
-  g_signal_emit (seq, seq_signals[SEQ_COMPLETE], 0);
+  if (gr8_startup_sequence_state_mark_completed (&priv->state))
+    g_signal_emit (seq, seq_signals[SEQ_COMPLETE], 0);
 }
 
 gboolean
@@ -355,7 +383,7 @@ meta_startup_sequence_get_completed (MetaStartupSequence *seq)
   g_return_val_if_fail (META_IS_STARTUP_SEQUENCE (seq), FALSE);
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  return priv->completed;
+  return gr8_startup_sequence_state_get_completed (&priv->state);
 }
 
 const char *
@@ -366,7 +394,7 @@ meta_startup_sequence_get_name (MetaStartupSequence *seq)
   g_return_val_if_fail (META_IS_STARTUP_SEQUENCE (seq), NULL);
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  return priv->name;
+  return gr8_startup_sequence_state_get_text (&priv->state, GR8_STARTUP_SEQUENCE_NAME);
 }
 
 int
@@ -377,7 +405,7 @@ meta_startup_sequence_get_workspace (MetaStartupSequence *seq)
   g_return_val_if_fail (META_IS_STARTUP_SEQUENCE (seq), 0);
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  return priv->workspace;
+  return gr8_startup_sequence_state_get_workspace (&priv->state);
 }
 
 /**
@@ -396,7 +424,7 @@ meta_startup_sequence_get_icon_name (MetaStartupSequence *seq)
   g_return_val_if_fail (META_IS_STARTUP_SEQUENCE (seq), NULL);
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  return priv->icon_name;
+  return gr8_startup_sequence_state_get_text (&priv->state, GR8_STARTUP_SEQUENCE_ICON_NAME);
 }
 
 /**
@@ -415,7 +443,7 @@ meta_startup_sequence_get_application_id (MetaStartupSequence *seq)
   g_return_val_if_fail (META_IS_STARTUP_SEQUENCE (seq), NULL);
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  return priv->application_id;
+  return gr8_startup_sequence_state_get_text (&priv->state, GR8_STARTUP_SEQUENCE_APPLICATION_ID);
 }
 
 /**
@@ -434,7 +462,7 @@ meta_startup_sequence_get_wmclass (MetaStartupSequence *seq)
   g_return_val_if_fail (META_IS_STARTUP_SEQUENCE (seq), NULL);
 
   priv = meta_startup_sequence_get_instance_private (seq);
-  return priv->wmclass;
+  return gr8_startup_sequence_state_get_text (&priv->state, GR8_STARTUP_SEQUENCE_WMCLASS);
 }
 
 MetaDisplay *
