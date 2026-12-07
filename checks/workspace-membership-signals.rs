@@ -89,6 +89,27 @@ unsafe fn consistent(probe: Probe) -> bool {
     true
 }
 
+unsafe fn mru_orders(probe: Probe) -> Vec<Vec<Object>> {
+    // SAFETY: The probe owns the live workspaces and windows on the compositor
+    // thread. read_list frees only the returned container.
+    unsafe {
+        (0..(api().workspace_manager_get_n_workspaces)(probe.manager))
+            .map(|index| {
+                let workspace =
+                    (api().workspace_manager_get_workspace_by_index)(probe.manager, index);
+                read_list((super::api().display_get_tab_list)(
+                    probe.display,
+                    4,
+                    workspace,
+                ))
+                .into_iter()
+                .filter(|window| probe.windows.contains(window))
+                .collect()
+            })
+            .collect()
+    }
+}
+
 unsafe fn event(kind: &str, workspace: Object, window: Object) {
     let Some(probe) = PROBE.get() else {
         return;
@@ -191,17 +212,36 @@ pub(super) unsafe fn run(display: Object, windows: [Object; 3], scenario: &'stat
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 let w = windows[(seed as usize >> 8) % windows.len()];
                 let choice = (seed >> 16) % 5;
+                let was_sticky = (api().window_is_on_all_workspaces)(w) != 0;
+                let previous = (super::api().window_get_workspace)(w);
+                let mut expected = mru_orders(probe);
                 match choice {
                     3 => (api().window_stick)(w),
                     4 => (api().window_unstick)(w),
                     _ => (api().window_change_workspace)(w, workspace(choice as i32)),
                 }
                 let sticky = (api().window_is_on_all_workspaces)(w) != 0;
+                let current = (super::api().window_get_workspace)(w);
                 valid &= sticky == (choice == 3) && consistent(probe);
                 if choice < 3 {
-                    valid &= (super::api().window_get_workspace)(w) == workspace(choice as i32);
+                    valid &= current == workspace(choice as i32);
                 }
+
+                if was_sticky != sticky || previous != current {
+                    for (index, order) in expected.iter_mut().enumerate() {
+                        order.retain(|&window| window != w);
+                        if sticky || workspace(index as c_int) == current {
+                            order.insert(0, w);
+                        }
+                    }
+                }
+                assert_eq!(
+                    mru_orders(probe),
+                    expected,
+                    "membership MRU sequence seed {seed}"
+                );
             }
+            println!("membership generated exact MRU order");
             (api().window_change_workspace)(subject, workspace(0));
         } else {
             (api().window_change_workspace)(subject, workspace(1));

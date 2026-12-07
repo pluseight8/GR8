@@ -365,7 +365,9 @@ gboolean gr8_workspace_lifecycle (gpointer                     context,
 static gboolean
 workspace_has_only_sticky_windows (MetaWorkspace *workspace)
 {
-  for (GList *link = workspace->windows; link; link = link->next)
+  g_autolist (GObject) windows = meta_workspace_ref_member_snapshot (workspace);
+
+  for (GList *link = windows; link; link = link->next)
     {
       MetaWindow *window = link->data;
 
@@ -1035,13 +1037,16 @@ void
 meta_workspace_manager_minimize_all_on_active_workspace_except (MetaWorkspaceManager *workspace_manager,
                                                                 MetaWindow           *keep)
 {
-  GList *l;
+  MetaWorkspace *workspace = workspace_manager->active_workspace;
+  g_autoptr (GObject) hold_workspace = g_object_ref (G_OBJECT (workspace));
+  g_autolist (GObject) windows = meta_workspace_ref_member_snapshot (workspace);
 
-  for (l = workspace_manager->active_workspace->windows; l; l = l->next)
+  for (GList *l = windows; l; l = l->next)
     {
       MetaWindow *w = l->data;
 
-      if (w->has_minimize_func && w != keep)
+      if (w->has_minimize_func && w != keep &&
+          meta_workspace_contains_window (workspace, w))
         meta_window_minimize (w);
     }
 }
@@ -1050,7 +1055,7 @@ void
 meta_workspace_manager_show_desktop (MetaWorkspaceManager *workspace_manager,
                                      guint32               timestamp)
 {
-  GList *l;
+  g_autolist (GObject) mru = NULL;
 
   if (workspace_manager->active_workspace->showing_desktop)
     return;
@@ -1062,7 +1067,8 @@ meta_workspace_manager_show_desktop (MetaWorkspaceManager *workspace_manager,
   /* Focus the most recently used META_WINDOW_DESKTOP window, if there is one;
    * see bug 159257.
    */
-  for (l = workspace_manager->active_workspace->mru_list; l; l = l->next)
+  mru = meta_workspace_ref_mru_snapshot (workspace_manager->active_workspace);
+  for (GList *l = mru; l; l = l->next)
     {
       MetaWindow *w = l->data;
 

@@ -36,6 +36,7 @@
 guint64 meta_workspace_get_switch_generation (MetaWorkspaceManager *manager);
 
 typedef struct _Gr8WorkAreaCache Gr8WorkAreaCache;
+typedef struct _Gr8WorkspaceMembers Gr8WorkspaceMembers;
 typedef struct _Gr8WorkAreaSnapshot Gr8WorkAreaSnapshot;
 
 struct _MetaWorkspace
@@ -44,18 +45,7 @@ struct _MetaWorkspace
   MetaDisplay *display;
   MetaWorkspaceManager *manager;
 
-  GList *windows;
-
-  /* The "MRU list", or "most recently used" list, is a list of
-   * MetaWindows ordered based on the time the the user interacted
-   * with the window most recently.
-   *
-   * For historical reasons, we keep an MRU list per workspace.
-   * It used to be used to calculate the default focused window,
-   * but isn't anymore, as the window next in the stacking order
-   * can sometimes be not the window the user interacted with last,
-   */
-  GList *mru_list;
+  Gr8WorkspaceMembers *members;
 
   GList  *list_containing_self;
 
@@ -89,6 +79,20 @@ typedef enum
   GR8_MEMBERSHIP_STICKY_PROPERTY,
   GR8_MEMBERSHIP_CHANGED,
 } Gr8MembershipEffect;
+
+/* The caller owns the list and each reference. */
+GList *meta_workspace_ref_member_snapshot (MetaWorkspace *workspace);
+GList *meta_workspace_ref_mru_snapshot (MetaWorkspace *workspace);
+gboolean meta_workspace_contains_window (MetaWorkspace *workspace,
+                                         MetaWindow    *window);
+void meta_workspace_mru_promote (MetaWorkspace *workspace,
+                                 MetaWindow    *window,
+                                 gboolean       on_target);
+gboolean meta_workspace_mru_demote (MetaWorkspace *workspace,
+                                    MetaWindow    *window);
+void meta_workspace_mru_after (MetaWorkspace *workspace,
+                               MetaWindow    *window,
+                               MetaWindow    *anchor);
 
 void meta_workspace_membership_effect (MetaWorkspace       *workspace,
                                        MetaWindow          *window,

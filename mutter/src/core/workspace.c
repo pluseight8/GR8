@@ -106,6 +106,29 @@ gboolean gr8_work_area_cache_read_rect (const Gr8WorkAreaCache *cache,
                                        MetaLogicalMonitor     *monitor,
                                        MtkRectangle           *out);
 void gr8_work_area_warning (guint kind, int size);
+Gr8WorkspaceMembers *gr8_workspace_members_new (void);
+void gr8_workspace_members_free (Gr8WorkspaceMembers *members);
+void gr8_workspace_members_clear (Gr8WorkspaceMembers *members);
+gboolean gr8_workspace_members_contains (Gr8WorkspaceMembers *members,
+                                         MetaWindow          *window);
+guint gr8_workspace_members_count (Gr8WorkspaceMembers *members);
+void gr8_workspace_members_prepend (Gr8WorkspaceMembers *members,
+                                    MetaWindow          *window);
+void gr8_workspace_members_unlink (Gr8WorkspaceMembers *members,
+                                   MetaWindow          *window);
+void gr8_workspace_members_promote (Gr8WorkspaceMembers *members,
+                                    MetaWindow          *window,
+                                    gboolean             on_target,
+                                    gboolean             explicitly_sticky,
+                                    gboolean             sticky,
+                                    gboolean          (* is_sticky) (MetaWindow *));
+gboolean gr8_workspace_members_demote (Gr8WorkspaceMembers *members,
+                                       MetaWindow          *window);
+void gr8_workspace_members_after (Gr8WorkspaceMembers *members,
+                                   MetaWindow          *window,
+                                   MetaWindow          *anchor);
+GList *gr8_workspace_members_snapshot (Gr8WorkspaceMembers *members,
+                                       gboolean             mru);
 
 typedef struct _MetaWorkspaceFocusableAncestorData
 {
@@ -124,11 +147,7 @@ meta_workspace_get_property (GObject      *object,
   switch (prop_id)
     {
     case PROP_N_WINDOWS:
-      /*
-       * This is reliable, but not very efficient; should we store
-       * the list length ?
-       */
-      g_value_set_uint (value, g_list_length (ws->windows));
+      g_value_set_uint (value, gr8_workspace_members_count (ws->members));
       break;
     case PROP_WORKSPACE_INDEX:
       g_value_set_uint (value, meta_workspace_index (ws));
@@ -145,7 +164,10 @@ meta_workspace_get_property (GObject      *object,
 static void
 meta_workspace_finalize (GObject *object)
 {
-  gr8_work_area_cache_free (META_WORKSPACE (object)->work_area_cache);
+  MetaWorkspace *workspace = META_WORKSPACE (object);
+
+  gr8_workspace_members_free (workspace->members);
+  gr8_work_area_cache_free (workspace->work_area_cache);
   G_OBJECT_CLASS (meta_workspace_parent_class)->finalize (object);
 }
 
@@ -188,6 +210,7 @@ static void
 meta_workspace_init (MetaWorkspace *workspace)
 {
   workspace->work_area_cache = gr8_work_area_cache_new ();
+  workspace->members = gr8_workspace_members_new ();
 }
 
 MetaWorkspace *
@@ -207,9 +230,6 @@ meta_workspace_new (MetaWorkspaceManager *workspace_manager)
 
   workspace_manager->workspaces =
     g_list_append (workspace_manager->workspaces, workspace);
-  workspace->windows = NULL;
-  workspace->mru_list = NULL;
-
   workspace->list_containing_self = g_list_prepend (NULL, workspace);
 
   workspace->showing_desktop = FALSE;
@@ -225,8 +245,8 @@ static void
 assert_workspace_empty (MetaWorkspace *workspace)
 {
 #ifndef G_DISABLE_ASSERT
-  GList *l;
-  for (l = workspace->windows; l != NULL; l = l->next)
+  g_autolist (GObject) windows = meta_workspace_ref_member_snapshot (workspace);
+  for (GList *l = windows; l; l = l->next)
     {
       MetaWindow *window = l->data;
       g_assert (window->on_all_workspaces);
@@ -249,8 +269,7 @@ meta_workspace_remove (MetaWorkspace *workspace)
 
   previous = gr8_work_area_cache_invalidate (workspace->work_area_cache, TRUE);
 
-  g_clear_list (&workspace->windows, NULL);
-  g_clear_list (&workspace->mru_list, NULL);
+  gr8_workspace_members_clear (workspace->members);
   g_clear_list (&workspace->list_containing_self, NULL);
 
   g_object_unref (workspace);
@@ -291,6 +310,56 @@ update_workspace_default_focus (MetaWorkspace *workspace,
 }
 
 /* Native storage and signals. Rust sequences the edits and notifications. */
+GList *
+meta_workspace_ref_member_snapshot (MetaWorkspace *workspace)
+{
+  return gr8_workspace_members_snapshot (workspace->members, FALSE);
+}
+
+GList *
+meta_workspace_ref_mru_snapshot (MetaWorkspace *workspace)
+{
+  return gr8_workspace_members_snapshot (workspace->members, TRUE);
+}
+
+gboolean
+meta_workspace_contains_window (MetaWorkspace *workspace,
+                                 MetaWindow    *window)
+{
+  return gr8_workspace_members_contains (workspace->members, window);
+}
+
+static gboolean
+mru_window_is_sticky (MetaWindow *window)
+{
+  return window->workspace == NULL;
+}
+
+void
+meta_workspace_mru_promote (MetaWorkspace *workspace,
+                             MetaWindow    *window,
+                             gboolean       on_target)
+{
+  gr8_workspace_members_promote (workspace->members, window, on_target,
+                                 window->on_all_workspaces_requested,
+                                 window->on_all_workspaces, mru_window_is_sticky);
+}
+
+gboolean
+meta_workspace_mru_demote (MetaWorkspace *workspace,
+                            MetaWindow    *window)
+{
+  return gr8_workspace_members_demote (workspace->members, window);
+}
+
+void
+meta_workspace_mru_after (MetaWorkspace *workspace,
+                           MetaWindow    *window,
+                           MetaWindow    *anchor)
+{
+  gr8_workspace_members_after (workspace->members, window, anchor);
+}
+
 void
 meta_workspace_membership_effect (MetaWorkspace       *workspace,
                                   MetaWindow          *window,
@@ -299,12 +368,10 @@ meta_workspace_membership_effect (MetaWorkspace       *workspace,
   switch (effect)
     {
     case GR8_MEMBERSHIP_UNLINK:
-      workspace->windows = g_list_remove_all (workspace->windows, window);
-      workspace->mru_list = g_list_remove_all (workspace->mru_list, window);
+      gr8_workspace_members_unlink (workspace->members, window);
       break;
     case GR8_MEMBERSHIP_PREPEND:
-      workspace->windows = g_list_prepend (workspace->windows, window);
-      workspace->mru_list = g_list_prepend (workspace->mru_list, window);
+      gr8_workspace_members_prepend (workspace->members, window);
       break;
     case GR8_MEMBERSHIP_INVALIDATE:
       if (window->struts)
@@ -335,15 +402,12 @@ meta_workspace_relocate_windows (MetaWorkspace *workspace,
   MetaWorkspaceManager *manager = workspace->manager;
   g_autoptr (GObject) source = g_object_ref (G_OBJECT (workspace));
   g_autoptr (GObject) destination = g_object_ref (G_OBJECT (new_home));
-  GList *copy;
+  g_autolist (GObject) windows = NULL;
 
   g_return_if_fail (workspace != new_home);
 
-  copy = g_list_copy (workspace->windows);
-  for (GList *l = copy; l; l = l->next)
-    g_object_ref (l->data);
-
-  for (GList *l = copy; l; l = l->next)
+  windows = meta_workspace_ref_member_snapshot (workspace);
+  for (GList *l = windows; l; l = l->next)
     {
       MetaWindow *window = l->data;
 
@@ -353,16 +417,14 @@ meta_workspace_relocate_windows (MetaWorkspace *workspace,
       if (!window->unmanaging && window->workspace == workspace)
         meta_window_change_workspace (window, new_home);
     }
-
-  g_list_free_full (copy, g_object_unref);
 }
 
 void
 meta_workspace_queue_calc_showing  (MetaWorkspace *workspace)
 {
-  GList *l;
+  g_autolist (GObject) windows = meta_workspace_ref_member_snapshot (workspace);
 
-  for (l = workspace->windows; l != NULL; l = l->next)
+  for (GList *l = windows; l; l = l->next)
     meta_window_queue (l->data, META_QUEUE_CALC_SHOWING);
 }
 
@@ -855,11 +917,13 @@ meta_workspace_index (MetaWorkspace *workspace)
 void
 meta_workspace_index_changed (MetaWorkspace *workspace)
 {
-  GList *l;
-  for (l = workspace->windows; l != NULL; l = l->next)
+  g_autolist (GObject) windows = meta_workspace_ref_member_snapshot (workspace);
+
+  for (GList *l = windows; l; l = l->next)
     {
       MetaWindow *win = l->data;
-      meta_window_current_workspace_changed (win);
+      if (meta_workspace_contains_window (workspace, win))
+        meta_window_current_workspace_changed (win);
     }
 
   g_object_notify_by_pspec (G_OBJECT (workspace), obj_props[PROP_WORKSPACE_INDEX]);
@@ -1242,9 +1306,9 @@ meta_workspace_get_neighbor (MetaWorkspace      *workspace,
 static gboolean
 workspace_has_focused_window (MetaWorkspace *workspace)
 {
-  GList *l;
+  g_autolist (GObject) windows = meta_workspace_ref_member_snapshot (workspace);
 
-  for (l = workspace->windows; l != NULL; l = l->next)
+  for (GList *l = windows; l; l = l->next)
     {
       MetaWindow *win = l->data;
 
@@ -1306,11 +1370,11 @@ find_focusable_ancestor (MetaWindow *window,
 GList *
 meta_workspace_get_default_focus_candidates (MetaWorkspace *workspace)
 {
-  GList *l;
+  g_autolist (GObject) mru = meta_workspace_ref_mru_snapshot (workspace);
   GList *fallback_candidates = NULL;
   GList *primary_candidates = NULL;
 
-  for (l = workspace->mru_list; l; l = l->next)
+  for (GList *l = mru; l; l = l->next)
     {
       MetaWindow *window = l->data;
       MetaFocusCandidatePriority priority;
@@ -1413,11 +1477,13 @@ meta_workspace_get_default_focus_window (MetaWorkspace *workspace,
                                          MetaWindow    *not_this_one)
 {
   Gr8FocusSelection selection = { .workspace = workspace, .excluded = not_this_one };
+  g_autolist (GObject) mru = NULL;
 
   g_return_val_if_fail (META_IS_WORKSPACE (workspace), NULL);
   g_return_val_if_fail (!not_this_one || META_IS_WINDOW (not_this_one), NULL);
 
-  return gr8_choose_focus (workspace->mru_list, classify_focus_candidate, &selection);
+  mru = meta_workspace_ref_mru_snapshot (workspace);
+  return gr8_choose_focus (mru, classify_focus_candidate, &selection);
 }
 
 static MetaWindow *

@@ -2045,6 +2045,7 @@ find_tab_forward (MetaDisplay   *display,
                   GList         *start,
                   gboolean       skip_first)
 {
+  g_autolist (GObject) mru = NULL;
   GList *tmp;
 
   g_return_val_if_fail (start != NULL, NULL);
@@ -2064,7 +2065,8 @@ find_tab_forward (MetaDisplay   *display,
       tmp = tmp->next;
     }
 
-  tmp = workspace->mru_list;
+  mru = meta_workspace_ref_mru_snapshot (workspace);
+  tmp = mru;
   while (tmp != start)
     {
       MetaWindow *window = tmp->data;
@@ -2085,6 +2087,7 @@ find_tab_backward (MetaDisplay   *display,
                    GList         *start,
                    gboolean       skip_last)
 {
+  g_autolist (GObject) mru = NULL;
   GList *tmp;
 
   g_return_val_if_fail (start != NULL, NULL);
@@ -2103,7 +2106,8 @@ find_tab_backward (MetaDisplay   *display,
       tmp = tmp->prev;
     }
 
-  tmp = g_list_last (workspace->mru_list);
+  mru = meta_workspace_ref_mru_snapshot (workspace);
+  tmp = g_list_last (mru);
   while (tmp != start)
     {
       MetaWindow *window = tmp->data;
@@ -2180,6 +2184,7 @@ meta_display_get_tab_list (MetaDisplay   *display,
 {
   GList *tab_list = NULL;
   GList *global_mru_list = NULL;
+  g_autolist (GObject) workspace_mru = NULL;
   GList *minimized_tabs = NULL;
   GList *unminimized_tabs = NULL;
   GList *mru_list, *l;
@@ -2194,7 +2199,9 @@ meta_display_get_tab_list (MetaDisplay   *display,
       global_mru_list = g_list_sort (global_mru_list, mru_cmp);
     }
 
-  mru_list = workspace ? workspace->mru_list : global_mru_list;
+  if (workspace)
+    workspace_mru = meta_workspace_ref_mru_snapshot (workspace);
+  mru_list = workspace ? workspace_mru : global_mru_list;
 
   /* Windows MRU ordering strategy:
    * - NORMAL_ALL_MRU: Pure MRU order
