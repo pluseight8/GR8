@@ -85,10 +85,25 @@ typedef struct _MetaX11DisplayLogicalMonitorData
   int xinerama_index;
 } MetaX11DisplayLogicalMonitorData;
 
+typedef struct _Gr8X11SyncAlarms Gr8X11SyncAlarms;
+
+#pragma GCC visibility push(hidden)
+Gr8X11SyncAlarms *gr8_x11_sync_alarms_new (void);
+void gr8_x11_sync_alarms_free (Gr8X11SyncAlarms *alarms);
+MetaSyncCounter *gr8_x11_sync_alarms_lookup (const Gr8X11SyncAlarms *alarms,
+                                            XSyncAlarm              alarm);
+gboolean gr8_x11_sync_alarms_register (const Gr8X11SyncAlarms *alarms,
+                                       XSyncAlarm              alarm,
+                                       MetaSyncCounter        *sync_counter);
+gboolean gr8_x11_sync_alarms_unregister (const Gr8X11SyncAlarms *alarms,
+                                         XSyncAlarm              alarm);
+#pragma GCC visibility pop
+
 typedef struct _MetaX11DisplayPrivate
 {
   MetaDBusX11 *dbus_api;
   guint dbus_name_id;
+  Gr8X11SyncAlarms *sync_alarms;
 } MetaX11DisplayPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaX11Display, meta_x11_display, G_TYPE_OBJECT)
@@ -319,7 +334,7 @@ meta_x11_display_dispose (GObject *object)
   /* Must be after all calls to meta_window_unmanage() since they unregister windows */
   g_clear_pointer (&x11_display->xids, g_hash_table_destroy);
 
-  g_clear_pointer (&x11_display->alarms, g_hash_table_unref);
+  g_clear_pointer (&priv->sync_alarms, gr8_x11_sync_alarms_free);
 
   if (x11_display->xroot != None)
     {
@@ -1222,6 +1237,7 @@ meta_x11_display_new (MetaDisplay  *display,
   MetaWaylandCompositor *compositor =
     meta_context_get_wayland_compositor (context);
   g_autoptr (MetaX11Display) x11_display = NULL;
+  MetaX11DisplayPrivate *priv;
   Display *xdisplay;
   Window xroot;
   int i, number;
@@ -1313,8 +1329,8 @@ meta_x11_display_new (MetaDisplay  *display,
 
   x11_display->xids = g_hash_table_new (meta_unsigned_long_hash,
                                         meta_unsigned_long_equal);
-  x11_display->alarms = g_hash_table_new (meta_unsigned_long_hash,
-                                          meta_unsigned_long_equal);
+  priv = meta_x11_display_get_instance_private (x11_display);
+  priv->sync_alarms = gr8_x11_sync_alarms_new ();
 
   x11_display->groups_by_leader = NULL;
   x11_display->composite_overlay_window = None;
@@ -1730,26 +1746,30 @@ MetaSyncCounter *
 meta_x11_display_lookup_sync_alarm (MetaX11Display *x11_display,
                                     XSyncAlarm      alarm)
 {
-  return g_hash_table_lookup (x11_display->alarms, &alarm);
+  MetaX11DisplayPrivate *priv = meta_x11_display_get_instance_private (x11_display);
+
+  return gr8_x11_sync_alarms_lookup (priv->sync_alarms, alarm);
 }
 
 void
 meta_x11_display_register_sync_alarm (MetaX11Display  *x11_display,
-                                      XSyncAlarm      *alarmp,
+                                      XSyncAlarm       alarm,
                                       MetaSyncCounter *sync_counter)
 {
-  g_return_if_fail (g_hash_table_lookup (x11_display->alarms, alarmp) == NULL);
+  MetaX11DisplayPrivate *priv = meta_x11_display_get_instance_private (x11_display);
 
-  g_hash_table_insert (x11_display->alarms, alarmp, sync_counter);
+  if (!gr8_x11_sync_alarms_register (priv->sync_alarms, alarm, sync_counter))
+    g_return_if_reached ();
 }
 
 void
 meta_x11_display_unregister_sync_alarm (MetaX11Display *x11_display,
                                         XSyncAlarm      alarm)
 {
-  g_return_if_fail (g_hash_table_lookup (x11_display->alarms, &alarm) != NULL);
+  MetaX11DisplayPrivate *priv = meta_x11_display_get_instance_private (x11_display);
 
-  g_hash_table_remove (x11_display->alarms, &alarm);
+  if (!gr8_x11_sync_alarms_unregister (priv->sync_alarms, alarm))
+    g_return_if_reached ();
 }
 
 MetaX11AlarmFilter *

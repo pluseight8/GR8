@@ -153,7 +153,7 @@ meta_sync_counter_create_sync_alarm (MetaSyncCounter *sync_counter)
   if (mtk_x11_error_trap_pop_with_return (x11_display->xdisplay) == Success)
     {
       meta_x11_display_register_sync_alarm (x11_display,
-                                            &sync_counter->sync_request_alarm,
+                                            sync_counter->sync_request_alarm,
                                             sync_counter);
     }
   else
@@ -172,7 +172,7 @@ meta_sync_counter_destroy_sync_alarm (MetaSyncCounter *sync_counter)
   if (sync_counter->sync_request_alarm == None)
     return;
 
-  /* Has to be unregistered _before_ clearing the structure field */
+  /* Remove the routing entry before destroying the native alarm. */
   meta_x11_display_unregister_sync_alarm (x11_display,
                                           sync_counter->sync_request_alarm);
   XSyncDestroyAlarm (x11_display->xdisplay,
