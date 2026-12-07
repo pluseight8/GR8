@@ -105,8 +105,6 @@
 
 #include "meta-private-enum-types.h"
 
-#define SNAP_SECURITY_LABEL_PREFIX "snap."
-
 #define SUSPEND_HIDDEN_TIMEOUT_S 3
 
 typedef enum
@@ -359,6 +357,25 @@ typedef struct
 {
   guintptr storage[META_WINDOW_GTK_N_FIELDS];
 } Gr8WindowGtkIdentity;
+
+typedef struct
+{
+  guintptr storage;
+} Gr8SandboxedId;
+
+typedef void (* Gr8ParseSnapLabel) (const Gr8SandboxedId *owner,
+                                   char                 *label,
+                                   gsize                 length);
+
+typedef struct
+{
+  pid_t (* read_pid) (MetaWindow *window);
+  gboolean (* read_flatpak) (uint32_t pid,
+                             char   **id);
+  void (* read_snap) (uint32_t              pid,
+                      const Gr8SandboxedId *owner,
+                      Gr8ParseSnapLabel     parse);
+} Gr8SandboxedIdServices;
 
 typedef struct
 {
@@ -759,6 +776,12 @@ void gr8_window_gtk_identity_update (const Gr8WindowGtkIdentity *owner,
                                      void                      (* notify) (MetaWindow *,
                                                                             MetaWindowGtkIdentityField));
 void gr8_window_gtk_identity_clear (const Gr8WindowGtkIdentity *owner);
+void gr8_window_sandboxed_id_init (Gr8SandboxedId *owner);
+const char *gr8_window_sandboxed_id_get (const Gr8SandboxedId *owner);
+void gr8_window_sandboxed_id_clear (const Gr8SandboxedId *owner);
+void gr8_window_sandboxed_id_resolve (const Gr8SandboxedId         *owner,
+                                      MetaWindow                  *window,
+                                      const Gr8SandboxedIdServices *services);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -767,6 +790,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowPresentation presentation;
   Gr8WindowFirstShow first_show;
   Gr8WindowGtkIdentity gtk_identity;
+  Gr8SandboxedId sandboxed_id;
   Gr8WindowCloseDialog close_dialog;
   Gr8WindowFrameTransitions frame_transitions;
   Gr8WindowStruts struts;
@@ -1035,7 +1059,7 @@ meta_window_finalize (GObject *object)
   g_free (window->startup_id);
   gr8_window_identity_metadata_finalize (&priv->identity_metadata);
   g_free (window->desc);
-  g_free (window->sandboxed_app_id);
+  gr8_window_sandboxed_id_clear (&priv->sandboxed_id);
   gr8_window_gtk_identity_clear (&priv->gtk_identity);
   g_free (window->placement.rule);
   gr8_window_annotations_retire (&priv->annotations);
@@ -1497,6 +1521,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_first_show_init (&priv->first_show);
   G_STATIC_ASSERT (META_WINDOW_GTK_N_FIELDS == 6);
   gr8_window_gtk_identity_init (&priv->gtk_identity);
+  gr8_window_sandboxed_id_init (&priv->sandboxed_id);
   G_STATIC_ASSERT (META_CLOSE_DIALOG_RESPONSE_FORCE_CLOSE == 1);
   gr8_window_close_dialog_init (&priv->close_dialog, window,
                                 &close_dialog_services);
@@ -1618,14 +1643,11 @@ sync_client_window_mapped (MetaWindow *window)
 }
 
 static gboolean
-meta_window_update_flatpak_id (MetaWindow *window,
-                               uint32_t    pid)
+read_flatpak_identity (uint32_t pid,
+                       char   **id)
 {
   g_autoptr (GKeyFile) key_file = NULL;
   g_autofree char *info_filename = NULL;
-
-  g_return_val_if_fail (pid != 0, FALSE);
-  g_return_val_if_fail (window->sandboxed_app_id == NULL, FALSE);
 
   key_file = g_key_file_new ();
   info_filename = g_strdup_printf ("/proc/%u/root/.flatpak-info", pid);
@@ -1634,25 +1656,19 @@ meta_window_update_flatpak_id (MetaWindow *window,
                                   G_KEY_FILE_NONE, NULL))
     return FALSE;
 
-  window->sandboxed_app_id = g_key_file_get_string (key_file, "Application",
-                                                    "name", NULL);
+  *id = g_key_file_get_string (key_file, "Application", "name", NULL);
 
   return TRUE;
 }
 
-static gboolean
-meta_window_update_snap_id (MetaWindow *window,
-                            uint32_t    pid)
+static void
+read_snap_security_label (uint32_t              pid,
+                          const Gr8SandboxedId *owner,
+                          Gr8ParseSnapLabel     parse)
 {
   g_autofree char *security_label_filename = NULL;
   g_autofree char *security_label_contents = NULL;
-  gsize i, security_label_contents_size = 0;
-  char *contents_start;
-  char *contents_end;
-  char *sandboxed_app_id;
-
-  g_return_val_if_fail (pid != 0, FALSE);
-  g_return_val_if_fail (window->sandboxed_app_id == NULL, FALSE);
+  gsize security_label_contents_size = 0;
 
   security_label_filename = g_strdup_printf ("/proc/%u/attr/current", pid);
 
@@ -1660,53 +1676,22 @@ meta_window_update_snap_id (MetaWindow *window,
                             &security_label_contents,
                             &security_label_contents_size,
                             NULL))
-    return FALSE;
+    return;
 
-  if (!g_str_has_prefix (security_label_contents, SNAP_SECURITY_LABEL_PREFIX))
-    return FALSE;
-
-  /* We need to translate the security profile into the desktop-id.
-   * The profile is in the form of 'snap.name-space.binary-name (current)'
-   * while the desktop id will be name-space_binary-name.
-   */
-  security_label_contents_size -= sizeof (SNAP_SECURITY_LABEL_PREFIX) - 1;
-  contents_start = security_label_contents + sizeof (SNAP_SECURITY_LABEL_PREFIX) - 1;
-  contents_end = strchr (contents_start, ' ');
-
-  if (contents_end)
-    security_label_contents_size = contents_end - contents_start;
-
-  for (i = 0; i < security_label_contents_size; ++i)
-    {
-      if (contents_start[i] == '.')
-        contents_start[i] = '_';
-    }
-
-  sandboxed_app_id = g_malloc0 (security_label_contents_size + 1);
-  memcpy (sandboxed_app_id, contents_start, security_label_contents_size);
-
-  window->sandboxed_app_id = sandboxed_app_id;
-
-  return TRUE;
+  parse (owner, security_label_contents, security_label_contents_size);
 }
 
 static void
 meta_window_update_sandboxed_app_id (MetaWindow *window)
 {
-  pid_t pid;
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  static const Gr8SandboxedIdServices services = {
+    .read_pid = meta_window_get_pid,
+    .read_flatpak = read_flatpak_identity,
+    .read_snap = read_snap_security_label,
+  };
 
-  g_clear_pointer (&window->sandboxed_app_id, g_free);
-
-  pid = meta_window_get_pid (window);
-
-  if (pid < 1)
-    return;
-
-  if (meta_window_update_flatpak_id (window, pid))
-    return;
-
-  if (meta_window_update_snap_id (window, pid))
-    return;
+  gr8_window_sandboxed_id_resolve (&priv->sandboxed_id, window, &services);
 }
 
 static void
@@ -8284,9 +8269,11 @@ meta_window_get_wm_class_instance (MetaWindow *window)
 const char *
 meta_window_get_sandboxed_app_id (MetaWindow *window)
 {
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
   /* We're abusing this API here not to break the gnome shell assumptions
    * or adding a new function, to be renamed to generic names in new versions */
-  return window->sandboxed_app_id;
+  return gr8_window_sandboxed_id_get (&priv->sandboxed_id);
 }
 
 static const char *

@@ -282,7 +282,6 @@ struct _MetaWindow
 
   char *startup_id;
   char *mutter_hints;
-  char *sandboxed_app_id;
 
   MetaLogicalMonitorId *preferred_logical_monitor;
 

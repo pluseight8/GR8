@@ -13,6 +13,8 @@ mod window_identity_metadata;
 
 #[path = "window-gtk-identity.rs"]
 mod window_gtk_identity;
+#[path = "window-sandboxed-id.rs"]
+mod window_sandboxed_id;
 
 #[path = "window-first-show.rs"]
 mod window_first_show;
