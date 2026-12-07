@@ -403,6 +403,10 @@
   matched 207 wire events at each of 1× and 1.25×. Five native cases
   per build, four ELF/GIR comparisons, 162 Rust tests and the isolated
   Shell checks passed.
+- Rust owns managed XID aliases and copies the keys. The archive probe
+  matched 4,096 operations and the exact disposal order. Native frame
+  transitions, five cases per build, four ELF/GIR comparisons and the
+  isolated Shell checks passed.
 - Next action: move popup lifetime and XSync frame feedback ownership.
 
 ## Rust inventory for this tree
@@ -410,7 +414,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.18% |
+| Mutter core and backends | 5.21% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

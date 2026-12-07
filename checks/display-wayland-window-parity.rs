@@ -228,6 +228,9 @@ typedef struct {
 typedef MetaDisplay MetaDisplayPrivate;
 #define meta_display_get_instance_private(display) (display)
 static const RustOps *ops;
+static void meta_x11_display_foreach_x_window(MetaX11Display *display, GHFunc visit, gpointer data) {
+  g_hash_table_foreach(display->xids, visit, data);
+}
 #define gr8_display_wayland_windows_register ops->register_window
 #define gr8_display_wayland_windows_unregister ops->unregister_window
 #define gr8_display_wayland_windows_prepend ops->prepend

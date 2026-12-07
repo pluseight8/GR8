@@ -21,6 +21,8 @@ mod geometry;
 mod pending_configurations;
 #[path = "../x11/group-registry.rs"]
 mod group_registry;
+#[path = "../x11/managed-xids.rs"]
+mod managed_xids;
 #[path = "../x11/sync-alarms.rs"]
 mod sync_alarms;
 #[path = "../x11/sync-request.rs"]

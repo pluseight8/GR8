@@ -940,11 +940,10 @@ Rust owns per-window struts. It publishes the complete snapshot after
 the native property read and invalidates a superseded update during
 reentry or teardown. X11 decoding and work-area notifications stay native.
 
-The managed XID table also drives X11 display disposal. It captures
-references in GLib bucket iteration order, with a reference per client,
-frame or user-time alias. Window unmanage can emit synchronous callbacks
-while that snapshot is consumed. A later registry port must account for
-this ordering separately from sorted public window enumeration.
+Rust owns the managed XID table and copies client, frame and user-time
+alias keys. It retains GLib's bucket traversal for display disposal.
+Native code keeps one reference per alias while unmanaging the snapshot.
+Public window enumeration still sorts and deduplicates windows.
 
 ## Rust source by component
 
@@ -968,7 +967,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 11969 | 219255 | 5.18% |
+| Mutter core and backends | 12061 | 219296 | 5.21% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

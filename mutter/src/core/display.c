@@ -1195,6 +1195,26 @@ window_matches_list_flags (MetaWindow          *window,
          (!window->override_redirect || (flags & META_LIST_INCLUDE_OVERRIDE_REDIRECT) != 0);
 }
 
+#ifdef HAVE_XWAYLAND
+typedef struct
+{
+  GSList *windows;
+  MetaListWindowsFlags flags;
+} X11WindowList;
+
+static void
+prepend_x_window (gpointer key G_GNUC_UNUSED,
+                  gpointer value,
+                  gpointer user_data)
+{
+  MetaWindow *window = value;
+  X11WindowList *list = user_data;
+
+  if (window_matches_list_flags (window, list->flags))
+    list->windows = g_slist_prepend (list->windows, window);
+}
+#endif
+
 static GSList *
 prepend_wayland_windows (MetaWindow *const   *windows,
                          gsize               n_windows,
@@ -1235,17 +1255,11 @@ meta_display_list_windows (MetaDisplay          *display,
 #ifdef HAVE_XWAYLAND
   if (display->x11_display)
     {
-      GHashTableIter iter;
-      gpointer value;
+      X11WindowList list = { winlist, flags };
 
-      g_hash_table_iter_init (&iter, display->x11_display->xids);
-      while (g_hash_table_iter_next (&iter, NULL, &value))
-        {
-          MetaWindow *window = value;
-
-          if (window_matches_list_flags (window, flags))
-            winlist = g_slist_prepend (winlist, window);
-        }
+      meta_x11_display_foreach_x_window (display->x11_display,
+                                         prepend_x_window, &list);
+      winlist = list.windows;
     }
 #endif
 

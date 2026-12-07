@@ -87,9 +87,24 @@ typedef struct _MetaX11DisplayLogicalMonitorData
 } MetaX11DisplayLogicalMonitorData;
 
 typedef struct _Gr8X11SyncAlarms Gr8X11SyncAlarms;
+typedef struct _Gr8X11Xids Gr8X11Xids;
 typedef struct _Gr8X11Groups Gr8X11Groups;
 
 #pragma GCC visibility push(hidden)
+Gr8X11Xids *gr8_x11_xids_new (GHashFunc hash,
+                              GEqualFunc equal);
+void gr8_x11_xids_free (Gr8X11Xids *table);
+MetaWindow *gr8_x11_xids_lookup (Gr8X11Xids *table,
+                                 Window     xid);
+gboolean gr8_x11_xids_register (Gr8X11Xids *table,
+                                Window     xid,
+                                MetaWindow *window);
+gboolean gr8_x11_xids_unregister (Gr8X11Xids *table,
+                                  Window     xid);
+GList *gr8_x11_xids_values (Gr8X11Xids *table);
+void gr8_x11_xids_foreach (Gr8X11Xids *table,
+                           GHFunc      visit,
+                           gpointer    user_data);
 Gr8X11SyncAlarms *gr8_x11_sync_alarms_new (void);
 void gr8_x11_sync_alarms_free (Gr8X11SyncAlarms *alarms);
 MetaSyncCounter *gr8_x11_sync_alarms_lookup (const Gr8X11SyncAlarms *alarms,
@@ -114,6 +129,7 @@ typedef struct _MetaX11DisplayPrivate
   guint dbus_name_id;
   Gr8X11SyncAlarms *sync_alarms;
   Gr8X11Groups *groups;
+  Gr8X11Xids *xids;
 } MetaX11DisplayPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaX11Display, meta_x11_display, G_TYPE_OBJECT)
@@ -178,12 +194,10 @@ stage_to_protocol (MetaX11Display *x11_display,
 static void
 meta_x11_display_unmanage_windows (MetaX11Display *x11_display)
 {
+  MetaX11DisplayPrivate *priv = meta_x11_display_get_instance_private (x11_display);
   GList *windows, *l;
 
-  if (!x11_display->xids)
-    return;
-
-  windows = g_hash_table_get_values (x11_display->xids);
+  windows = gr8_x11_xids_values (priv->xids);
   g_list_foreach (windows, (GFunc) g_object_ref, NULL);
 
   for (l = windows; l; l = l->next)
@@ -342,7 +356,7 @@ meta_x11_display_dispose (GObject *object)
     }
 
   /* Must be after all calls to meta_window_unmanage() since they unregister windows */
-  g_clear_pointer (&x11_display->xids, g_hash_table_destroy);
+  g_clear_pointer (&priv->xids, gr8_x11_xids_free);
 
   g_clear_pointer (&priv->sync_alarms, gr8_x11_sync_alarms_free);
 
@@ -1340,9 +1354,9 @@ meta_x11_display_new (MetaDisplay  *display,
                            x11_display,
                            G_CONNECT_SWAPPED);
 
-  x11_display->xids = g_hash_table_new (meta_unsigned_long_hash,
-                                        meta_unsigned_long_equal);
   priv = meta_x11_display_get_instance_private (x11_display);
+  priv->xids = gr8_x11_xids_new (meta_unsigned_long_hash,
+                                 meta_unsigned_long_equal);
   priv->sync_alarms = gr8_x11_sync_alarms_new ();
 
   x11_display->composite_overlay_window = None;
@@ -1729,7 +1743,9 @@ MetaWindow *
 meta_x11_display_lookup_x_window (MetaX11Display *x11_display,
                                   Window          xwindow)
 {
-  return g_hash_table_lookup (x11_display->xids, &xwindow);
+  MetaX11DisplayPrivate *priv = meta_x11_display_get_instance_private (x11_display);
+
+  return gr8_x11_xids_lookup (priv->xids, xwindow);
 }
 
 void
@@ -1737,18 +1753,30 @@ meta_x11_display_register_x_window (MetaX11Display *x11_display,
                                     Window         *xwindowp,
                                     MetaWindow     *window)
 {
-  g_return_if_fail (g_hash_table_lookup (x11_display->xids, xwindowp) == NULL);
+  MetaX11DisplayPrivate *priv = meta_x11_display_get_instance_private (x11_display);
 
-  g_hash_table_insert (x11_display->xids, xwindowp, window);
+  if (!gr8_x11_xids_register (priv->xids, *xwindowp, window))
+    g_return_if_reached ();
 }
 
 void
 meta_x11_display_unregister_x_window (MetaX11Display *x11_display,
                                       Window          xwindow)
 {
-  g_return_if_fail (g_hash_table_lookup (x11_display->xids, &xwindow) != NULL);
+  MetaX11DisplayPrivate *priv = meta_x11_display_get_instance_private (x11_display);
 
-  g_hash_table_remove (x11_display->xids, &xwindow);
+  if (!gr8_x11_xids_unregister (priv->xids, xwindow))
+    g_return_if_reached ();
+}
+
+void
+meta_x11_display_foreach_x_window (MetaX11Display *x11_display,
+                                    GHFunc          visit,
+                                    gpointer        user_data)
+{
+  MetaX11DisplayPrivate *priv = meta_x11_display_get_instance_private (x11_display);
+
+  gr8_x11_xids_foreach (priv->xids, visit, user_data);
 }
 
 gboolean

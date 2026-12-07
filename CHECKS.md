@@ -951,6 +951,12 @@ The group index probe compares 4,096 archived operations. The
 XWayland client verifies a leader change through WM_HINTS, retirement
 after the last member and reuse of the leader XID.
 
+## Managed X11 aliases
+
+The archive probe compares 4,096 operations, including collision churn,
+duplicate aliases and the exact GLib disposal snapshot order. The
+live frame test exercises alias changes and withdrawal.
+
 ## XWayland frame transitions
 
 The archive probe compares 16,384 operations. The native client compares

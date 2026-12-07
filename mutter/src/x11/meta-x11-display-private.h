@@ -127,7 +127,6 @@ struct _MetaX11Display
 
   Window composite_overlay_window;
 
-  GHashTable *xids;
 
   GList *event_funcs;
 
@@ -205,6 +204,10 @@ void        meta_x11_display_register_x_window   (MetaX11Display *x11_display,
                                                   MetaWindow     *window);
 void        meta_x11_display_unregister_x_window (MetaX11Display *x11_display,
                                                   Window          xwindow);
+__attribute__ ((visibility ("hidden")))
+void        meta_x11_display_foreach_x_window    (MetaX11Display *x11_display,
+                                                  GHFunc          visit,
+                                                  gpointer        user_data);
 
 MetaSyncCounter * meta_x11_display_lookup_sync_alarm (MetaX11Display *x11_display,
                                                       XSyncAlarm      alarm);
