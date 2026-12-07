@@ -1395,6 +1395,93 @@ fn check_ping_lifecycle(connection: &Connection) {
     println!("ping wire: immediate reply, timeout, recovery, pending close");
 }
 
+fn check_window_features(connection: &Connection) {
+    let warmup = Client::open(connection, SizeHints::default(), 200, 160);
+    warmup.wait_for("XWayland ready to publish window features", |_| true);
+    let client = Client::open(connection, SizeHints::default(), 300, 240);
+    client.wait_for("XWayland feature window mapped", |_| true);
+    let display = client.connection.0;
+    let allowed = connection.atom(c"_NET_WM_ALLOWED_ACTIONS");
+    let atom_type = connection.atom(c"ATOM");
+    let actions = [
+        c"_NET_WM_ACTION_MOVE",
+        c"_NET_WM_ACTION_RESIZE",
+        c"_NET_WM_ACTION_FULLSCREEN",
+        c"_NET_WM_ACTION_MINIMIZE",
+        c"_NET_WM_ACTION_MAXIMIZE_HORZ",
+        c"_NET_WM_ACTION_MAXIMIZE_VERT",
+        c"_NET_WM_ACTION_CHANGE_DESKTOP",
+        c"_NET_WM_ACTION_CLOSE",
+        c"_NET_WM_ACTION_ABOVE",
+        c"_NET_WM_ACTION_BELOW",
+    ];
+    let check = |label, disabled: &[usize]| {
+        let expected: Vec<_> = actions
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !disabled.contains(index))
+            .map(|(_, action)| connection.atom(action))
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let actual = connection.property32(client.id, allowed, atom_type);
+            if actual == expected {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{label}: allowed actions {actual:?}, expected {expected:?}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        println!(
+            "window features {label}: {} ordered actions",
+            expected.len()
+        );
+    };
+    let motif = connection.atom(c"_MOTIF_WM_HINTS");
+    let hints: [c_ulong; 5] = [1, 1 | (1 << 1) | (1 << 5), 0, 0, 0];
+    // SAFETY: Xlib copies the initialized Motif function hints for this window.
+    unsafe {
+        XChangeProperty(
+            display,
+            client.id,
+            motif,
+            motif,
+            32,
+            0,
+            hints.as_ptr().cast(),
+            5,
+        );
+        XSync(display, 0);
+    }
+    check("Motif close disabled, normal resize preserved", &[7]);
+
+    let mut fixed = SizeHints {
+        flags: (1 << 4) | (1 << 5),
+        min: [300, 240],
+        max: [300, 240],
+        ..SizeHints::default()
+    };
+    // SAFETY: Xlib copies the initialized normal hints for this live window.
+    unsafe {
+        XSetWMNormalHints(display, client.id, &mut fixed);
+        XSync(display, 0);
+    }
+    check("fixed-size window", &[1, 2, 4, 5, 7]);
+
+    // SAFETY: Restore the ordinary properties on this isolated test client.
+    unsafe {
+        XDeleteProperty(display, client.id, motif);
+        XSetWMNormalHints(display, client.id, &mut SizeHints::default());
+        XSync(display, 0);
+    }
+    check("normal hints restored", &[]);
+
+    client.set_state(true, c"_NET_WM_STATE_SKIP_TASKBAR", None);
+    check("skip-taskbar hides minimize", &[3]);
+}
+
 fn check_frame_transitions(connection: &Connection) {
     const STRUCTURE_NOTIFY: c_long = 1 << 17;
     const MAP_NOTIFY: c_int = 19;
@@ -1715,6 +1802,11 @@ fn main() {
 
     if std::env::var("GR8_XWAYLAND_STATE_TEST").as_deref() == Ok("window-struts") {
         check_window_struts(&connection);
+        return;
+    }
+
+    if std::env::var("GR8_XWAYLAND_STATE_TEST").as_deref() == Ok("window-features") {
+        check_window_features(&connection);
         return;
     }
 

@@ -902,6 +902,24 @@ The archive probe compares 4,096 operations. The native Wayland and
 XWayland observers check an immediate pong, timeout, later recovery and
 closing a window with a pending ping.
 
+## Window feature policy
+
+The [source probe](checks/window-feature-policy-parity.rs) compares 16,384
+seeded states and ordered effects with archived Mutter 51.1. It covers
+Motif and normal size hints, window categories, screen-sized fixed windows,
+work-area bounds, transient skip hints, and flags updated inside callbacks.
+A separate case retires a window during `notify::skip-taskbar` and checks
+that later effects are skipped.
+The native `window-features` XWayland test compares the exact order of
+`_NET_WM_ALLOWED_ACTIONS` after Motif and normal-hint changes and a
+skip-taskbar request. Wayland and XWayland stacking tests exercise dialog,
+fullscreen and resize behavior.
+
+```sh
+rustc --edition 2024 -D warnings checks/window-feature-policy-parity.rs -o build/probe-window-features
+build/probe-window-features
+```
+
 ## Display event state
 
 The archive probe compares 2,048 dispatches. Native Clutter and

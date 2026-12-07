@@ -415,13 +415,18 @@
   and the isolated Shell checks passed. The pre-port GR8 showed variable parent activation
   configures outside the popup trace.
 - Next action: move XSync frame feedback and the Wayland popup grab stack.
+- Rust recalculates window features and skip-taskbar/pager hints. The
+  archive comparison matched 16,384 traces, and XWayland matched four
+  ordered action lists after property changes. Ten cases per build,
+  four ELF/GIR comparisons, 163 Rust tests and the paired Shell checks
+  passed.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.26% |
+| Mutter core and backends | 5.33% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -5,6 +5,9 @@
 use crate::geometry::Rectangle;
 use core::ffi::{c_int, c_uint};
 
+#[path = "window-feature-policy.rs"]
+mod window_feature_policy;
+
 #[path = "window-first-show.rs"]
 mod window_first_show;
 
