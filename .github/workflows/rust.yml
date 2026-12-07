@@ -77,7 +77,8 @@ jobs:
             checks/config-ownership-parity.rs checks/tile-partner-signals.rs \
             checks/work-area-cache-parity.rs checks/workspace-work-area.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
-            checks/placement-parity.rs checks/pointer-rest-parity.rs checks/window-dispatch-parity.rs \
+            checks/pending-configure-ack-parity.rs checks/placement-parity.rs checks/pointer-rest-parity.rs \
+            checks/window-dispatch-parity.rs \
             checks/sticky-focus-parity.rs \
             checks/window-frame-extents-parity.rs checks/window-geometry-parity.rs \
             checks/window-geometry-scale-parity.rs checks/workspace-layout-parity.rs \
@@ -202,7 +203,7 @@ jobs:
           for probe in click-focus constraint constraint-geometry display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp \
             focus-activation focus-appearance focus-selection \
-            modal-focus monitor-selection placement pointer-rest sticky-focus \
+            modal-focus monitor-selection pending-configure-ack placement pointer-rest sticky-focus \
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
             window-auto-maximize window-icon-geometry window-mapped-inhibition \
             window-queue window-requested-geometry window-restore-ownership window-suspend-state \
@@ -337,6 +338,21 @@ jobs:
               build/original/meson-logs/xdg-size-wire-"$scenario".txt \
               build/mutter/meson-logs/xdg-size-wire-"$scenario".txt
           done
+      - name: Compare Wayland configure acknowledgment traces
+        if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
+        env:
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
+          install -d -m1777 /tmp/.X11-unix
+          for tree in original mutter; do
+            WAYLAND_DEBUG=client MUTTER_DEBUG=wayland meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              --logbase configure-ack-wire fullscreen-after-tiled popup-focus
+          done
+          build/probe-pending-configure-ack \
+            build/original/meson-logs/configure-ack-wire.txt build/mutter/meson-logs/configure-ack-wire.txt
       - name: Compare Wayland window suspension traces
         if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
         env:
@@ -809,4 +825,5 @@ jobs:
             build/workspace-lifecycle/*/*.log
             build/workspace-work-area/*.log
             build/*/meson-logs/xdg-size-wire-*.txt
+            build/*/meson-logs/configure-ack-wire.txt
             build/*/meson-logs/suspension-wire.txt

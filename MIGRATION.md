@@ -657,6 +657,13 @@ Native server-side frame precedence, actor effects and X11 property
 decoding remain at their existing boundaries. Frame conversions read
 the current border from the Rust owner.
 
+Rust owns the acknowledgment staged in the Wayland surface transaction.
+Its optional unsigned serial distinguishes an explicit zero from an
+absent acknowledgment. Reset clears the slot, and merging applies only
+a supplied acknowledgment. Native commit paths use a copy of the serial
+at the original read points. The per-window queue of sent configurations
+and its raw unsigned comparison retain their current boundary.
+
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -840,7 +847,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 9484 | 218988 | 4.15% |
+| Mutter core and backends | 9549 | 218991 | 4.18% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

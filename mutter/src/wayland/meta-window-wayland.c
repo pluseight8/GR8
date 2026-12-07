@@ -1450,7 +1450,7 @@ acquire_acked_configuration (MetaWindowWayland       *wl_window,
 
   *is_client_resize = !has_pending_resize;
 
-  if (!pending->has_acked_configure_serial)
+  if (!gr8_pending_configure_ack_get (&pending->configure_ack, &acked_serial))
     {
       if (meta_wayland_surface_get_buffer (wl_window->surface) &&
           wl_window->pending_configurations &&
@@ -1471,10 +1471,6 @@ acquire_acked_configuration (MetaWindowWayland       *wl_window,
         {
           return NULL;
         }
-    }
-  else
-    {
-      acked_serial = pending->acked_configure_serial;
     }
 
   for (l = wl_window->pending_configurations; l; l = l->next)

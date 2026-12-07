@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `a60482686aa27feb120ded4c91cc6501720835ce`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47882449437)
-  passed both jobs for managed Wayland membership. The earlier
+- Latest hosted-green revision: `dbe4506b0235483dff2f51e7feced91f3e3b8fe0`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47884723184)
+  passed both jobs for custom frame extents. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -228,6 +228,13 @@
   Wayland and XWayland sessions matched the hide batch and the show
   batch scheduled from its callback. The isolated Shell Super and
   workspace swipe checks matched the reference.
+- Rust owns the pending Wayland acknowledgment. The source probe covers
+  24,576 ordered request, merge and reset operations, including an explicit
+  zero serial. The live probe pairs each acknowledgment's serial with
+  its configure and compares the associated surface commits. It matched
+  54 normalized events. The workspace passed 132 Rust tests. Both builds
+  passed eight selected native cases and four ELF/GIR comparisons.
+  The isolated Shell Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -235,17 +242,24 @@
   Cache and reference geometry probes ran under sanitizers, while the full
   display server used its normal build. Miri was unavailable. The upstream
   work-area reentry abort is tracked separately from ordinary parity checks.
+  One [hosted XWayland test](https://github.com/pluseight8/GR8/actions/runs/47883515727)
+  failed in GR8 on a transient-parent sanity check immediately after close.
+  The reference passed in that run. Both builds passed on the parent and
+  two following revisions, and the same scenario passed six local repeats
+  per build. The test can observe the managed-window list before the X11
+  property update settles. The exact event ordering in the failed run is
+  unknown. The next hosted attempt has been requested.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the pending Wayland acknowledgment and its window
-  configure queue.
+- Next action: move the window configure queue and the last-sent and
+  last-acknowledged reference slots in separate increments.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.15% |
+| Mutter core and backends | 4.18% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

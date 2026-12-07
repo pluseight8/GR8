@@ -443,7 +443,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
   wl_list_init (&state->frame_callback_list);
 
   state->has_new_geometry = FALSE;
-  state->has_acked_configure_serial = FALSE;
+  gr8_pending_configure_ack_reset (&state->configure_ack);
   gr8_pending_size_hints_reset (&state->pending_size_hints);
 
   state->has_new_buffer_transform = FALSE;
@@ -584,12 +584,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
       to->has_new_geometry = TRUE;
     }
 
-  if (from->has_acked_configure_serial)
-    {
-      to->acked_configure_serial = from->acked_configure_serial;
-      to->has_acked_configure_serial = TRUE;
-    }
-
+  gr8_pending_configure_ack_merge (&from->configure_ack, &to->configure_ack);
   gr8_pending_size_hints_merge (&from->pending_size_hints, &to->pending_size_hints);
 
   if (from->scale > 0)

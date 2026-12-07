@@ -102,6 +102,10 @@ mod xdg_toplevel_size_hints;
 mod window_geometry_scale;
 
 #[cfg(test)]
+#[path = "../../src/wayland/pending-configure-ack.rs"]
+mod pending_configure_ack;
+
+#[cfg(test)]
 #[path = "../../src/core/workspace-layout.rs"]
 mod workspace_layout;
 

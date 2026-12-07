@@ -99,6 +99,21 @@ void gr8_pending_size_hints_merge (const Gr8PendingSizeHints *from,
 Gr8PendingSizeHintsSnapshot gr8_pending_size_hints_snapshot (const Gr8PendingSizeHints *state);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  uint32_t storage[2];
+} Gr8PendingConfigureAck;
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_configure_ack_reset (Gr8PendingConfigureAck *state);
+void gr8_pending_configure_ack_store (Gr8PendingConfigureAck *state,
+                                       uint32_t                serial);
+void gr8_pending_configure_ack_merge (const Gr8PendingConfigureAck *from,
+                                       Gr8PendingConfigureAck       *to);
+gboolean gr8_pending_configure_ack_get (const Gr8PendingConfigureAck *state,
+                                        uint32_t                     *serial);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -131,8 +146,7 @@ struct _MetaWaylandSurfaceState
   MtkRectangle new_geometry;
   gboolean has_new_geometry;
 
-  gboolean has_acked_configure_serial;
-  uint32_t acked_configure_serial;
+  Gr8PendingConfigureAck configure_ack;
 
   /* pending min/max size in window geometry coordinates */
   Gr8PendingSizeHints pending_size_hints;

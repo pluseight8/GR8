@@ -793,6 +793,15 @@ The live XWayland comparison reads initial and changed
 window remains managed. Native tests also exercise Wayland fractional
 scale, frame conversion and mixed-scale resize.
 
+## Pending Wayland configure acknowledgment
+
+The acknowledgment probe compares 2,048 sequences of twelve operations
+covering request replacement, reset and batched merges, including zero
+and wraparound values. The native comparison normalizes each xdg surface
+and its paired wl_surface, then checks creation, configure, acknowledgment
+and commit order. The same serial identifies a configure and its ack.
+Both popup focus and fullscreen after tiling exercise the wire comparison.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions
