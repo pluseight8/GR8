@@ -4437,18 +4437,16 @@ meta_window_x11_compute_group (MetaWindow *window)
    * normal grouping rules; see bug 328211.
    */
 
-  if (x11_display->groups_by_leader)
+  if (meta_x11_display_has_groups (x11_display))
     {
       if (ancestor != window && ancestor_leader != None)
         group = meta_window_x11_get_group (ancestor);
 
       if (win_leader != None && group == NULL)
-        group = g_hash_table_lookup (x11_display->groups_by_leader,
-                                     &win_leader);
+        group = meta_x11_display_lookup_group (x11_display, win_leader);
 
       if (group == NULL)
-        group = g_hash_table_lookup (x11_display->groups_by_leader,
-                                     &xwindow);
+        group = meta_x11_display_lookup_group (x11_display, xwindow);
     }
 
   if (group != NULL)

@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `0aa122b677e807c0845f5f3c0eea139ba5374272`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47897747113)
-  passed both jobs for pending XDG geometry. The earlier
+- Latest hosted-green revision: `4bf6144b6f2be51a35973e8ae9d452770cd22281`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47898809230)
+  passed both jobs for delayed X11 default focus. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -368,14 +368,19 @@
   4,096 transactions. Six live XWayland sessions and five additional
   native cases per build passed. Four ELF/GIR comparisons matched.
   The workspace passed 153 Rust tests and the isolated Shell checks matched.
-- Next action: move X11 group lookup and frame transitions.
+- Rust owns X11 group lookup by leader. The archive probe matched
+  4,096 operations. Six live XWayland sessions covered replacement
+  and retirement. Both builds passed five native cases and four
+  ELF/GIR comparisons. The workspace passed 154 Rust tests and the
+  isolated Shell checks matched.
+- Next action: move X11 frame transitions and per-window struts.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.92% |
+| Mutter core and backends | 4.94% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

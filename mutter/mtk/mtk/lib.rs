@@ -47,6 +47,10 @@ mod display_window_stamps;
 mod window_identity;
 
 #[cfg(test)]
+#[path = "../../src/x11/group-registry.rs"]
+mod group_registry;
+
+#[cfg(test)]
 #[path = "../../src/x11/server-focus.rs"]
 mod server_focus;
 

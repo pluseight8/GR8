@@ -44,6 +44,13 @@ void meta_group_unref (MetaGroup *group);
 MetaGroup * meta_x11_display_lookup_group (MetaX11Display *x11_display,
                                            Window          group_leader);
 
+gboolean meta_x11_display_has_groups (MetaX11Display *x11_display);
+void meta_x11_display_register_group (MetaX11Display *x11_display,
+                                       Window          leader,
+                                       MetaGroup      *group);
+void meta_x11_display_unregister_group (MetaX11Display *x11_display,
+                                         Window          leader);
+
 void meta_group_update_layers (MetaGroup *group);
 
 const char* meta_group_get_startup_id (MetaGroup *group);

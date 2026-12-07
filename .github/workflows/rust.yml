@@ -46,7 +46,8 @@ jobs:
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
                 src/wayland/meta-xwayland-dnd.c \
                 src/x11/events.c src/x11/meta-sync-counter.c src/x11/meta-x11-display-private.h src/x11/meta-x11-display.c \
-                src/x11/meta-x11-frame.c src/x11/window-props.c src/x11/window-x11-private.h src/x11/window-x11.c) -
+                src/x11/meta-x11-frame.c src/x11/meta-x11-group-private.h src/x11/meta-x11-group.c \
+                src/x11/window-props.c src/x11/window-x11-private.h src/x11/window-x11.c) -
           test ! -e mutter/mtk/mtk/mtk-monitor-transform.c
           test -z "$(git ls-files -- '*.c' '*.h' '*.cc' '*.cpp' '*.py' '*.js' '*.ts' '*.vala' ':!mutter' ':!gnome-shell')"
       - name: Prepare disposable runner
@@ -99,7 +100,8 @@ jobs:
             checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs \
             checks/xdg-surface-geometry-parity.rs checks/xdg-toplevel-size-hints-parity.rs \
             checks/x11-sync-alarms-parity.rs checks/xwayland-alarm-signals.rs checks/xwayland-sync-alarm-client.rs \
-            checks/x11-server-focus-parity.rs checks/xwayland-server-focus.rs
+            checks/x11-server-focus-parity.rs checks/xwayland-server-focus.rs \
+            checks/x11-group-registry-parity.rs checks/x11-group-signals.rs checks/xwayland-group-client.rs
           rustc +stable --edition 2024 -D warnings --test checks/xdg-toplevel-size-hints-parity.rs \
             -o "$RUNNER_TEMP/xdg-size-wire-tests"
           "$RUNNER_TEMP/xdg-size-wire-tests"
@@ -221,7 +223,8 @@ jobs:
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
             window-auto-maximize window-first-show window-icon-geometry window-identity window-mapped-inhibition window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-suspend-state window-transient \
-            workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints x11-server-focus x11-sync-alarms; do
+            workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
+            x11-group-registry x11-server-focus x11-sync-alarms; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
           done

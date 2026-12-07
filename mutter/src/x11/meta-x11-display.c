@@ -60,6 +60,7 @@
 #include "x11/events.h"
 #include "x11/group-props.h"
 #include "x11/meta-x11-frame.h"
+#include "x11/meta-x11-group-private.h"
 #include "x11/meta-x11-selection-private.h"
 #include "x11/window-props.h"
 #include "x11/window-x11.h"
@@ -86,6 +87,7 @@ typedef struct _MetaX11DisplayLogicalMonitorData
 } MetaX11DisplayLogicalMonitorData;
 
 typedef struct _Gr8X11SyncAlarms Gr8X11SyncAlarms;
+typedef struct _Gr8X11Groups Gr8X11Groups;
 
 #pragma GCC visibility push(hidden)
 Gr8X11SyncAlarms *gr8_x11_sync_alarms_new (void);
@@ -97,6 +99,13 @@ gboolean gr8_x11_sync_alarms_register (const Gr8X11SyncAlarms *alarms,
                                        MetaSyncCounter        *sync_counter);
 gboolean gr8_x11_sync_alarms_unregister (const Gr8X11SyncAlarms *alarms,
                                          XSyncAlarm              alarm);
+MetaGroup *gr8_x11_groups_lookup (const Gr8X11Groups *groups,
+                                  Window              leader);
+gboolean gr8_x11_groups_register (Gr8X11Groups **groups,
+                                   Window         leader,
+                                   MetaGroup     *group);
+gboolean gr8_x11_groups_unregister (Gr8X11Groups **groups,
+                                     Window         leader);
 #pragma GCC visibility pop
 
 typedef struct _MetaX11DisplayPrivate
@@ -104,6 +113,7 @@ typedef struct _MetaX11DisplayPrivate
   MetaDBusX11 *dbus_api;
   guint dbus_name_id;
   Gr8X11SyncAlarms *sync_alarms;
+  Gr8X11Groups *groups;
 } MetaX11DisplayPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaX11Display, meta_x11_display, G_TYPE_OBJECT)
@@ -1335,7 +1345,6 @@ meta_x11_display_new (MetaDisplay  *display,
   priv = meta_x11_display_get_instance_private (x11_display);
   priv->sync_alarms = gr8_x11_sync_alarms_new ();
 
-  x11_display->groups_by_leader = NULL;
   x11_display->composite_overlay_window = None;
   x11_display->guard_window = None;
   x11_display->leader_window = None;
@@ -1740,6 +1749,53 @@ meta_x11_display_unregister_x_window (MetaX11Display *x11_display,
   g_return_if_fail (g_hash_table_lookup (x11_display->xids, &xwindow) != NULL);
 
   g_hash_table_remove (x11_display->xids, &xwindow);
+}
+
+gboolean
+meta_x11_display_has_groups (MetaX11Display *x11_display)
+{
+  MetaX11DisplayPrivate *priv =
+    meta_x11_display_get_instance_private (x11_display);
+
+  return priv->groups != NULL;
+}
+
+void
+meta_x11_display_register_group (MetaX11Display *x11_display,
+                                 Window          leader,
+                                 MetaGroup      *group)
+{
+  MetaX11DisplayPrivate *priv =
+    meta_x11_display_get_instance_private (x11_display);
+
+  if (!gr8_x11_groups_register (&priv->groups, leader, group))
+    g_assert_not_reached ();
+}
+
+void
+meta_x11_display_unregister_group (MetaX11Display *x11_display,
+                                   Window          leader)
+{
+  MetaX11DisplayPrivate *priv =
+    meta_x11_display_get_instance_private (x11_display);
+
+  g_assert (priv->groups != NULL);
+  gr8_x11_groups_unregister (&priv->groups, leader);
+}
+
+/**
+ * meta_x11_display_lookup_group: (skip)
+ * @x11_display: a #MetaX11Display
+ * @group_leader: a X window
+ */
+MetaGroup *
+meta_x11_display_lookup_group (MetaX11Display *x11_display,
+                               Window          group_leader)
+{
+  MetaX11DisplayPrivate *priv =
+    meta_x11_display_get_instance_private (x11_display);
+
+  return gr8_x11_groups_lookup (priv->groups, group_leader);
 }
 
 MetaSyncCounter *

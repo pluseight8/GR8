@@ -19,6 +19,8 @@ mod display_window_stamps;
 mod geometry;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
+#[path = "../x11/group-registry.rs"]
+mod group_registry;
 #[path = "../x11/sync-alarms.rs"]
 mod sync_alarms;
 #[path = "window-identity.rs"]

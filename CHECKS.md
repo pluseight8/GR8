@@ -930,6 +930,12 @@ The archive probe compares 4,096 transactions. Native XWayland checks
 cover external focus changes, EWMH publication, and a focused child
 retaining its top-level active-window hint.
 
+## X11 window groups
+
+The group index probe compares 4,096 archived operations. The
+XWayland client verifies a leader change through WM_HINTS, retirement
+after the last member and reuse of the leader XID.
+
 ## Managed window stamps
 
 The identity allocator probe compares 4,096 archived operations,

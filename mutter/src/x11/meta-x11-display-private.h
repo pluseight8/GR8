@@ -133,9 +133,6 @@ struct _MetaX11Display
 
   gboolean has_xinerama_indices;
 
-  /* Managed by group.c */
-  GHashTable *groups_by_leader;
-
   /* Managed by window-props.c */
   MetaWindowPropHooks *prop_hooks_table;
   GHashTable *prop_hooks;
