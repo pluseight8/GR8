@@ -1306,7 +1306,7 @@ meta_window_x11_move_resize_internal (MetaWindow                *window,
    * will be left undisturbed for us to paint to the screen until
    * the client finishes redrawing.
    */
-  if (priv->sync_counter.extended_sync_request_counter)
+  if (meta_sync_counter_is_extended (&priv->sync_counter))
     configure_frame_first = TRUE;
   else
     configure_frame_first = size_dx + size_dy >= 0;

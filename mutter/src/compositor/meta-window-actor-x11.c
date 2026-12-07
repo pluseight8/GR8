@@ -1368,7 +1368,7 @@ meta_window_actor_x11_constructed (GObject *object)
   /* If a window doesn't start off with updates frozen, we should
    * we should send a _NET_WM_FRAME_DRAWN immediately after the first drawn.
    */
-  if (sync_counter->extended_sync_request_counter &&
+  if (meta_sync_counter_is_extended (sync_counter) &&
       !meta_window_updates_are_frozen (window))
     {
       meta_sync_counter_queue_frame_drawn (sync_counter);

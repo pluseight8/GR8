@@ -1274,10 +1274,9 @@ handle_other_xevent (MetaX11Display *x11_display,
 
       if (sync_counter != NULL)
         {
-          XSyncValue value = ((XSyncAlarmNotifyEvent*)event)->counter_value;
-          gint64 new_counter_value;
-          new_counter_value = XSyncValueLow32 (value) + ((gint64)XSyncValueHigh32 (value) << 32);
-          meta_sync_counter_update (sync_counter, new_counter_value);
+          XSyncValue value = ((XSyncAlarmNotifyEvent *) event)->counter_value;
+
+          meta_sync_counter_update (sync_counter, value);
         }
       else if (x11_display->alarm_filters)
         {

@@ -33,8 +33,6 @@ typedef struct
   Window xwindow;
   /* XSync update counter */
   XSyncCounter sync_request_counter;
-  int64_t sync_request_serial;
-  int64_t sync_request_wait_serial;
   Gr8X11SyncRequest *pending_request;
   /* alarm monitoring client's _NET_WM_SYNC_REQUEST_COUNTER */
   XSyncAlarm sync_request_alarm;
@@ -42,10 +40,6 @@ typedef struct
   int64_t frame_drawn_time;
   GList *frames;
 
-  /* if TRUE, the we have the new form of sync request counter which
-   * also handles application frames */
-  guint extended_sync_request_counter : 1;
-  guint disabled : 1;
   /* If set, the client needs to be sent a _NET_WM_FRAME_DRAWN
    * client message for one or more messages in ->frames */
   guint needs_frame_drawn : 1;
@@ -68,7 +62,9 @@ void meta_sync_counter_destroy_sync_alarm (MetaSyncCounter *sync_counter);
 void meta_sync_counter_send_request (MetaSyncCounter *sync_counter);
 
 void meta_sync_counter_update (MetaSyncCounter *sync_counter,
-                               int64_t          new_counter_value);
+                               XSyncValue        counter_value);
+
+gboolean meta_sync_counter_is_extended (MetaSyncCounter *sync_counter);
 
 gboolean meta_sync_counter_is_waiting (MetaSyncCounter *sync_counter);
 

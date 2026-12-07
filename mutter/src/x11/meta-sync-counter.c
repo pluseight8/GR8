@@ -34,12 +34,43 @@ typedef enum
   GR8_X11_SYNC_RETIRED,
 } Gr8X11SyncCompletion;
 
+typedef enum
+{
+  GR8_X11_SYNC_NO_FRAME,
+  GR8_X11_SYNC_DRAW_FRAME,
+  GR8_X11_SYNC_DRAW_FRAME_IMMEDIATELY,
+} Gr8X11FrameFeedback;
+
+typedef struct
+{
+  guint32 low;
+  gint32 high;
+  gboolean extended;
+} Gr8X11SyncWire;
+
 #pragma GCC visibility push(hidden)
 Gr8X11SyncRequest *gr8_x11_sync_request_new (void);
 Gr8X11SyncRequest *gr8_x11_sync_request_ref (Gr8X11SyncRequest *request);
 void gr8_x11_sync_request_unref (Gr8X11SyncRequest *request);
 gboolean gr8_x11_sync_request_has_timeout (Gr8X11SyncRequest *request);
 gboolean gr8_x11_sync_request_is_live (Gr8X11SyncRequest *request);
+void gr8_x11_sync_request_set_extended (Gr8X11SyncRequest *request,
+                                        gboolean           extended);
+void gr8_x11_sync_request_seed (Gr8X11SyncRequest *request,
+                                gint32             high,
+                                guint32            low);
+gboolean gr8_x11_sync_request_is_extended (Gr8X11SyncRequest *request);
+gint64 gr8_x11_sync_request_serial (Gr8X11SyncRequest *request);
+gboolean gr8_x11_sync_request_is_waiting (Gr8X11SyncRequest *request);
+gboolean gr8_x11_sync_request_prepare (Gr8X11SyncRequest *request,
+                                       Gr8X11SyncWire    *wire);
+Gr8X11FrameFeedback gr8_x11_sync_request_begin_update (Gr8X11SyncRequest *request,
+                                                       gint32             high,
+                                                       guint32            low,
+                                                       gint64            *serial);
+void gr8_x11_sync_request_end_update (Gr8X11SyncRequest *request,
+                                      gint64             serial,
+                                      gboolean         (* remove) (guint));
 void gr8_x11_sync_request_arm (Gr8X11SyncRequest *request,
                                MetaSyncCounter   *sync_counter,
                                guint            (* schedule) (MetaSyncCounter *));
@@ -99,17 +130,17 @@ meta_sync_counter_set_counter (MetaSyncCounter *sync_counter,
   sync_counter->sync_request_counter = None;
 
   sync_counter->sync_request_counter = counter;
-  sync_counter->extended_sync_request_counter = extended;
+  gr8_x11_sync_request_set_extended (sync_counter->pending_request, extended);
 
   if (sync_counter->sync_request_counter != None)
     {
       meta_topic (META_DEBUG_X11,
                   "Window has _NET_WM_SYNC_REQUEST_COUNTER 0x%lx (extended=%s)",
                   sync_counter->sync_request_counter,
-                  sync_counter->extended_sync_request_counter ? "true" : "false");
+                  meta_sync_counter_is_extended (sync_counter) ? "true" : "false");
     }
 
-  if (sync_counter->extended_sync_request_counter)
+  if (meta_sync_counter_is_extended (sync_counter))
     meta_sync_counter_create_sync_alarm (sync_counter);
 }
 
@@ -131,7 +162,7 @@ meta_sync_counter_create_sync_alarm (MetaSyncCounter *sync_counter)
    * the client before mapping the window. In the old style, we're
    * responsible for setting the initial value of the counter.
    */
-  if (sync_counter->extended_sync_request_counter)
+  if (meta_sync_counter_is_extended (sync_counter))
     {
       if (!XSyncQueryCounter (x11_display->xdisplay,
                               sync_counter->sync_request_counter,
@@ -142,15 +173,16 @@ meta_sync_counter_create_sync_alarm (MetaSyncCounter *sync_counter)
           return;
         }
 
-      sync_counter->sync_request_serial =
-        XSyncValueLow32 (init) + ((gint64) XSyncValueHigh32 (init) << 32);
+      gr8_x11_sync_request_seed (sync_counter->pending_request,
+                                 XSyncValueHigh32 (init),
+                                 XSyncValueLow32 (init));
     }
   else
     {
       XSyncIntToValue (&init, 0);
       XSyncSetCounter (x11_display->xdisplay,
                        sync_counter->sync_request_counter, init);
-      sync_counter->sync_request_serial = 0;
+      gr8_x11_sync_request_seed (sync_counter->pending_request, 0, 0);
     }
 
   values.trigger.counter = sync_counter->sync_request_counter;
@@ -220,10 +252,6 @@ sync_request_timeout (gpointer data)
   window = g_object_ref (sync_counter->window);
   display = g_object_ref (window->display);
 
-  /* We have waited more than a second for the client. Allow unsynchronized
-   * updates and clear the wait serial before publishing the thaw. */
-  sync_counter->disabled = TRUE;
-  sync_counter->sync_request_wait_serial = 0;
   meta_compositor_sync_updates_frozen (display->compositor, window);
 
   if (!window->unmanaging && !display->closing)
@@ -256,24 +284,12 @@ meta_sync_counter_send_request (MetaSyncCounter *sync_counter)
   MetaWindow *window = sync_counter->window;
   MetaX11Display *x11_display = window->display->x11_display;
   XClientMessageEvent ev = { 0, };
-  gint64 wait_serial;
+  Gr8X11SyncWire wire;
 
   if (sync_counter->sync_request_counter == None ||
       sync_counter->sync_request_alarm == None ||
-      meta_sync_counter_is_waiting_response (sync_counter) ||
-      sync_counter->disabled)
+      !gr8_x11_sync_request_prepare (sync_counter->pending_request, &wire))
     return;
-
-  /* For the old style of _NET_WM_SYNC_REQUEST_COUNTER, we just have to
-   * increase the value, but for the new "extended" style we need to
-   * pick an even (unfrozen) value sufficiently ahead of the last serial
-   * that we received from the client; the same code still works
-   * for the old style. The increment of 240 is specified by the EWMH
-   * and is (1 second) * (60fps) * (an increment of 4 per frame).
-   */
-  wait_serial = sync_counter->sync_request_serial + 240;
-
-  sync_counter->sync_request_wait_serial = wait_serial;
 
   ev.type = ClientMessage;
   ev.window = sync_counter->xwindow;
@@ -286,9 +302,9 @@ meta_sync_counter_send_request (MetaSyncCounter *sync_counter)
    * want to use _roundtrip, though?
    */
   ev.data.l[1] = meta_display_get_current_time (window->display);
-  ev.data.l[2] = wait_serial & G_GUINT64_CONSTANT (0xffffffff);
-  ev.data.l[3] = wait_serial >> 32;
-  ev.data.l[4] = sync_counter->extended_sync_request_counter ? 1 : 0;
+  ev.data.l[2] = wire.low;
+  ev.data.l[3] = wire.high;
+  ev.data.l[4] = wire.extended;
 
   /* We don't need to trap errors here as we are already
    * inside an error_trap_push()/pop() pair.
@@ -298,7 +314,7 @@ meta_sync_counter_send_request (MetaSyncCounter *sync_counter)
 
   /* We give the window 1 sec to respond to _NET_WM_SYNC_REQUEST;
    * if this time expires, we consider the window unresponsive
-   * and resize it unsynchonized.
+   * and resize it unsynchronized.
    */
   gr8_x11_sync_request_arm (sync_counter->pending_request,
                             sync_counter, schedule_sync_request_timeout);
@@ -308,23 +324,20 @@ meta_sync_counter_send_request (MetaSyncCounter *sync_counter)
 
 void
 meta_sync_counter_update (MetaSyncCounter *sync_counter,
-                          int64_t          new_counter_value)
+                          XSyncValue        counter_value)
 {
   g_autoptr (MetaWindow) window = g_object_ref (sync_counter->window);
   g_autoptr (Gr8X11SyncRequest) request =
     gr8_x11_sync_request_ref (sync_counter->pending_request);
-  gboolean needs_frame_drawn = FALSE;
-  gboolean no_delay_frame = FALSE;
+  Gr8X11FrameFeedback feedback;
+  gint64 serial;
 
   COGL_TRACE_BEGIN_SCOPED (MetaWindowSyncRequestCounter, "Meta::SyncCounter::update()");
 
-  if (sync_counter->extended_sync_request_counter && new_counter_value % 2 == 0)
-    {
-      needs_frame_drawn = TRUE;
-      no_delay_frame = new_counter_value == sync_counter->sync_request_serial + 1;
-    }
-
-  sync_counter->sync_request_serial = new_counter_value;
+  feedback = gr8_x11_sync_request_begin_update (request,
+                                              XSyncValueHigh32 (counter_value),
+                                              XSyncValueLow32 (counter_value),
+                                              &serial);
   meta_compositor_sync_updates_frozen (window->display->compositor, window);
 
   /* Thaw emits signals that can unmanage the window or free its frame.
@@ -332,25 +345,13 @@ meta_sync_counter_update (MetaSyncCounter *sync_counter,
   if (!gr8_x11_sync_request_is_live (request) || window->unmanaging)
     return;
 
-  if (new_counter_value >= sync_counter->sync_request_wait_serial &&
-      (!sync_counter->extended_sync_request_counter ||
-       new_counter_value % 2 == 0))
-    {
-      gr8_x11_sync_request_finish (request,
-                                   GR8_X11_SYNC_ACKNOWLEDGED, mtk_source_remove);
-    }
+  gr8_x11_sync_request_end_update (request, serial, mtk_source_remove);
 
-  /* If sync was previously disabled, turn it back on and hope
-   * the application has come to its senses (maybe it was just
-   * busy with a pagefault or a long computation).
-   */
-  sync_counter->disabled = FALSE;
-
-  if (needs_frame_drawn)
+  if (feedback != GR8_X11_SYNC_NO_FRAME)
     {
       meta_sync_counter_queue_frame_drawn (sync_counter);
       meta_compositor_queue_frame_drawn (window->display->compositor, window,
-                                         no_delay_frame);
+                                         feedback == GR8_X11_SYNC_DRAW_FRAME_IMMEDIATELY);
     }
 
 #ifdef HAVE_PROFILER
@@ -361,24 +362,23 @@ meta_sync_counter_update (MetaSyncCounter *sync_counter,
       description =
         g_strdup_printf ("sync request serial: %" G_GINT64_FORMAT ", "
                          "needs frame drawn: %s",
-                         new_counter_value,
-                         needs_frame_drawn ? "yes" : "no");
+                         serial,
+                         feedback != GR8_X11_SYNC_NO_FRAME ? "yes" : "no");
       COGL_TRACE_DESCRIBE (MetaWindowSyncRequestCounter, description);
     }
 #endif
 }
 
 gboolean
+meta_sync_counter_is_extended (MetaSyncCounter *sync_counter)
+{
+  return gr8_x11_sync_request_is_extended (sync_counter->pending_request);
+}
+
+gboolean
 meta_sync_counter_is_waiting (MetaSyncCounter *sync_counter)
 {
-  if (sync_counter->extended_sync_request_counter &&
-      sync_counter->sync_request_serial % 2 == 1)
-    return TRUE;
-
-  if (sync_counter->sync_request_serial < sync_counter->sync_request_wait_serial)
-    return TRUE;
-
-  return FALSE;
+  return gr8_x11_sync_request_is_waiting (sync_counter->pending_request);
 }
 
 gboolean
@@ -525,7 +525,7 @@ meta_sync_counter_queue_frame_drawn (MetaSyncCounter *sync_counter)
 
   frame = g_new0 (FrameData, 1);
   frame->frame_counter = -1;
-  frame->sync_request_serial = sync_counter->sync_request_serial;
+  frame->sync_request_serial = gr8_x11_sync_request_serial (sync_counter->pending_request);
 
   sync_counter->frames = g_list_prepend (sync_counter->frames, frame);
 

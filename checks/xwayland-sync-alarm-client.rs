@@ -148,6 +148,8 @@ pub(super) fn run_resize(connection: Connection) {
     let mut sync_request = connection.atom(c"_NET_WM_SYNC_REQUEST");
     let wm_protocols = connection.atom(c"WM_PROTOCOLS");
     let motifs = connection.atom(c"_MOTIF_WM_HINTS");
+    let frame_drawn = connection.atom(c"_NET_WM_FRAME_DRAWN");
+    const INITIAL_SERIAL: u64 = 0x1_0000_0000;
 
     // SAFETY: Each window, counter and initialized argument belongs to the
     // private test connection. Set the counter before making the window live.
@@ -155,7 +157,7 @@ pub(super) fn run_resize(connection: Connection) {
         let mut major = 0;
         let mut minor = 0;
         assert_ne!(XSyncInitialize(display, &mut major, &mut minor), 0);
-        let counter = XSyncCreateCounter(display, SyncValue::from_serial(0));
+        let counter = XSyncCreateCounter(display, SyncValue::from_serial(INITIAL_SERIAL));
         assert_ne!(counter, 0);
         let root = XDefaultRootWindow(display);
         let id = XCreateSimpleWindow(display, root, 120, 120, 300, 240, 0, 0, 0);
@@ -185,9 +187,9 @@ pub(super) fn run_resize(connection: Connection) {
         (client, counter)
     };
 
-    let next_request = || {
+    let next_serial = |label, message_type, matches: fn(&[c_long; 5], c_ulong) -> Option<u64>| {
         let mut serial = None;
-        until("_NET_WM_SYNC_REQUEST", || {
+        until(label, || {
             // SAFETY: Xlib fills an initialized private event buffer. Its
             // ClientMessage tag selects the matching member before reading.
             unsafe {
@@ -200,15 +202,12 @@ pub(super) fn run_resize(connection: Connection) {
                     let message = event.client_message;
                     if message.window == client.id
                         && message.format == 32
-                        && message.message_type == wm_protocols
-                        && message.data[0] == sync_request as c_long
+                        && message.message_type == message_type
                     {
-                        assert_eq!(message.data[4], 1); // extended counter
-                        serial = Some(
-                            ((message.data[3] as u32 as u64) << 32)
-                                | (message.data[2] as u32 as u64),
-                        );
-                        return true;
+                        serial = matches(&message.data, sync_request);
+                        if serial.is_some() {
+                            return true;
+                        }
                     }
                 }
             }
@@ -216,20 +215,44 @@ pub(super) fn run_resize(connection: Connection) {
         });
         serial.unwrap()
     };
+    let next_request = || {
+        next_serial("_NET_WM_SYNC_REQUEST", wm_protocols, |data, protocol| {
+            if data[0] != protocol as c_long {
+                return None;
+            }
+            assert_eq!(data[4], 1); // extended counter
+            Some(serial_words(data[2], data[3]))
+        })
+    };
+
+    fn serial_words(low: c_long, high: c_long) -> u64 {
+        (u64::from(high as u32) << 32) | u64::from(low as u32)
+    }
 
     let first = next_request();
-    assert_eq!(first, 240);
+    assert_eq!(first, INITIAL_SERIAL + 240);
     set_counter(&connection, counter, first);
     mark("ack");
+    let drawn = next_serial(
+        "_NET_WM_FRAME_DRAWN for the first resize",
+        frame_drawn,
+        |data, _| {
+            let serial = serial_words(data[0], data[1]);
+            (serial == INITIAL_SERIAL + 240).then_some(serial)
+        },
+    );
+    assert_eq!(drawn, first);
+    println!("XSync frame feedback retained the high serial word");
+    mark("frame-drawn");
 
     let second = next_request();
-    assert_eq!(second, 480);
+    assert_eq!(second, INITIAL_SERIAL + 480);
     mark("timeout-pending");
     wait("expired");
     set_counter(&connection, counter, second);
     mark("late-ack");
 
-    assert_eq!(next_request(), 720);
+    assert_eq!(next_request(), INITIAL_SERIAL + 720);
     drop(client);
     // SAFETY: The live connection flushes the normal client window teardown.
     unsafe { XSync(display, 0) };
