@@ -872,6 +872,8 @@ and immediate and deferred focus. Directed reentry checks consume the
 first-show request once and skip focus if the native roundtrip loses
 the target. On both Wayland and XWayland the signal observer checks
 focus, nested raise and shown in that order.
+The XWayland observer waits for an actual hidden visibility pass before
+releasing the first show and checking those same signals.
 
 ## Transient window relationships
 

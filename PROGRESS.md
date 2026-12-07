@@ -313,7 +313,9 @@
   passed 12 times on each build with all assertions retained.
   Their hosted run passed the stacking tests. A separate XWayland
   first-show observer saw focus and raise without a shown signal.
-  Its initial visibility synchronization is being checked separately.
+  The fixture now waits for an actual hidden pass before releasing
+  first show. The unchanged signal checks passed 12 XWayland repeats
+  on each build and paired Wayland and XWayland workflow commands.
   The [Wayland size-hint cleanup rerun](https://github.com/pluseight8/GR8/actions/runs/47881762604/attempts/2)
   passed its Rust, ABI and native size-hint assertions. Its wire comparator
   found two extra GR8 configuration pairs after the final client commit.
@@ -366,7 +368,7 @@
   4,096 transactions. Six live XWayland sessions and five additional
   native cases per build passed. Four ELF/GIR comparisons matched.
   The workspace passed 153 Rust tests and the isolated Shell checks matched.
-- Next action: publish the first-show fixture fix, then move X11 group lookup.
+- Next action: move X11 group lookup and frame transitions.
 
 ## Rust inventory for this tree
 
