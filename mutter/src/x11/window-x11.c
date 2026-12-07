@@ -2099,135 +2099,159 @@ meta_window_x11_class_init (MetaWindowX11Class *klass)
   g_object_class_install_properties (object_class, PROP_LAST, obj_props);
 }
 
+typedef struct
+{
+  Atom modal;
+  Atom skip_pager;
+  Atom skip_taskbar;
+  Atom maximized_horz;
+  Atom maximized_vert;
+  Atom fullscreen;
+  Atom hidden;
+  Atom above;
+  Atom below;
+  Atom demands_attention;
+  Atom sticky;
+  Atom focused;
+} Gr8X11StateAtoms;
+
+typedef enum
+{
+  GR8_X11_STATE_PUBLISH,
+  GR8_X11_STATE_READ_FULLSCREEN,
+  GR8_X11_STATE_PUBLISH_FULLSCREEN_MONITORS,
+  GR8_X11_STATE_CLEAR_FULLSCREEN_MONITORS,
+  GR8_X11_STATE_UPDATE_EDGES,
+} Gr8X11StateEffect;
+
+enum
+{
+  GR8_X11_FULLSCREEN = 1 << 0,
+  GR8_X11_REAL_FULLSCREEN_MONITORS = 1 << 1,
+};
+
+__attribute__ ((visibility ("hidden")))
+void gr8_x11_publish_net_wm_state (MetaWindow             *window,
+                                  guint                   state,
+                                  const Gr8X11StateAtoms *atoms,
+                                  guint                 (* apply) (MetaWindow *,
+                                                                   Gr8X11StateEffect,
+                                                                   const Atom *,
+                                                                   int));
+
+static void
+publish_atom_list (MetaWindow     *window,
+                   MetaX11Display *x11_display,
+                   Atom            property,
+                   const Atom     *data,
+                   int             n_atoms)
+{
+  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (META_WINDOW_X11 (window));
+  Display *xdisplay = x11_display->xdisplay;
+
+  mtk_x11_error_trap_push (xdisplay);
+  XChangeProperty (xdisplay, priv->xwindow, property, XA_ATOM, 32,
+                   PropModeReplace, (const guchar *) data, n_atoms);
+
+  if (priv->frame)
+    XChangeProperty (xdisplay, priv->frame->xwindow, property, XA_ATOM, 32,
+                     PropModeReplace, (const guchar *) data, n_atoms);
+
+  mtk_x11_error_trap_pop (xdisplay);
+}
+
+static guint
+apply_net_wm_state (MetaWindow       *window,
+                    Gr8X11StateEffect effect,
+                    const Atom       *data,
+                    int               n_atoms)
+{
+  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (META_WINDOW_X11 (window));
+  MetaX11Display *x11_display = window->display->x11_display;
+
+  switch (effect)
+    {
+    case GR8_X11_STATE_PUBLISH:
+      meta_topic (META_DEBUG_X11, "Setting _NET_WM_STATE with %d atoms", n_atoms);
+      publish_atom_list (window, x11_display,
+                         x11_display->atom__NET_WM_STATE, data, n_atoms);
+      break;
+    case GR8_X11_STATE_READ_FULLSCREEN:
+      if (!meta_window_is_fullscreen (window))
+        return 0;
+      return GR8_X11_FULLSCREEN |
+             (meta_window_has_fullscreen_monitors (window) ? GR8_X11_REAL_FULLSCREEN_MONITORS : 0);
+    case GR8_X11_STATE_PUBLISH_FULLSCREEN_MONITORS:
+      {
+        unsigned long monitors[4];
+
+        monitors[0] = meta_x11_display_logical_monitor_to_xinerama_index (x11_display,
+                                                                        window->fullscreen_monitors.top);
+        monitors[1] = meta_x11_display_logical_monitor_to_xinerama_index (x11_display,
+                                                                        window->fullscreen_monitors.bottom);
+        monitors[2] = meta_x11_display_logical_monitor_to_xinerama_index (x11_display,
+                                                                        window->fullscreen_monitors.left);
+        monitors[3] = meta_x11_display_logical_monitor_to_xinerama_index (x11_display,
+                                                                        window->fullscreen_monitors.right);
+
+        meta_topic (META_DEBUG_X11, "Setting _NET_WM_FULLSCREEN_MONITORS");
+        mtk_x11_error_trap_push (x11_display->xdisplay);
+        XChangeProperty (x11_display->xdisplay, priv->xwindow,
+                         x11_display->atom__NET_WM_FULLSCREEN_MONITORS,
+                         XA_CARDINAL, 32, PropModeReplace,
+                         (const guchar *) monitors, G_N_ELEMENTS (monitors));
+        mtk_x11_error_trap_pop (x11_display->xdisplay);
+        break;
+      }
+    case GR8_X11_STATE_CLEAR_FULLSCREEN_MONITORS:
+      meta_topic (META_DEBUG_X11, "Clearing _NET_WM_FULLSCREEN_MONITORS");
+      mtk_x11_error_trap_push (x11_display->xdisplay);
+      XDeleteProperty (x11_display->xdisplay, priv->xwindow,
+                       x11_display->atom__NET_WM_FULLSCREEN_MONITORS);
+      mtk_x11_error_trap_pop (x11_display->xdisplay);
+      break;
+    case GR8_X11_STATE_UPDATE_EDGES:
+      update_gtk_edge_constraints (window);
+      break;
+    }
+  return 0;
+}
+
 void
 meta_window_x11_set_net_wm_state (MetaWindow *window)
 {
   MetaX11Display *x11_display = window->display->x11_display;
-  MetaWindowX11 *window_x11 = META_WINDOW_X11 (window);
-  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (window_x11);
-  int i;
-  unsigned long data[13];
+  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (META_WINDOW_X11 (window));
+  const Gr8X11StateAtoms atoms = {
+    .modal = x11_display->atom__NET_WM_STATE_MODAL,
+    .skip_pager = x11_display->atom__NET_WM_STATE_SKIP_PAGER,
+    .skip_taskbar = x11_display->atom__NET_WM_STATE_SKIP_TASKBAR,
+    .maximized_horz = x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ,
+    .maximized_vert = x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT,
+    .fullscreen = x11_display->atom__NET_WM_STATE_FULLSCREEN,
+    .hidden = x11_display->atom__NET_WM_STATE_HIDDEN,
+    .above = x11_display->atom__NET_WM_STATE_ABOVE,
+    .below = x11_display->atom__NET_WM_STATE_BELOW,
+    .demands_attention = x11_display->atom__NET_WM_STATE_DEMANDS_ATTENTION,
+    .sticky = x11_display->atom__NET_WM_STATE_STICKY,
+    .focused = x11_display->atom__NET_WM_STATE_FOCUSED,
+  };
+  guint state = 0;
 
-  i = 0;
-  if (priv->wm_state_modal)
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_MODAL;
-      ++i;
-    }
-  if (window->skip_pager)
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_SKIP_PAGER;
-      ++i;
-    }
-  if (window->skip_taskbar)
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_SKIP_TASKBAR;
-      ++i;
-    }
-  if (meta_window_config_is_maximized_horizontally (window->config))
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ;
-      ++i;
-    }
-  if (meta_window_config_is_maximized_vertically (window->config))
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT;
-      ++i;
-    }
-  if (meta_window_is_fullscreen (window))
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_FULLSCREEN;
-      ++i;
-    }
-  if (!meta_window_showing_on_its_workspace (window))
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_HIDDEN;
-      ++i;
-    }
-  if (window->wm_state_above)
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_ABOVE;
-      ++i;
-    }
-  if (window->wm_state_below)
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_BELOW;
-      ++i;
-    }
-  if (window->wm_state_demands_attention)
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_DEMANDS_ATTENTION;
-      ++i;
-    }
-  if (window->on_all_workspaces_requested)
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_STICKY;
-      ++i;
-    }
-  if (meta_window_appears_focused (window))
-    {
-      data[i] = x11_display->atom__NET_WM_STATE_FOCUSED;
-      ++i;
-    }
+  state |= priv->wm_state_modal                                  ? 1u << 0 : 0;
+  state |= window->skip_pager                                    ? 1u << 1 : 0;
+  state |= window->skip_taskbar                                  ? 1u << 2 : 0;
+  state |= meta_window_config_is_maximized_horizontally (window->config) ? 1u << 3 : 0;
+  state |= meta_window_config_is_maximized_vertically (window->config)   ? 1u << 4 : 0;
+  state |= meta_window_is_fullscreen (window)                    ? 1u << 5 : 0;
+  state |= meta_window_showing_on_its_workspace (window)         ? 1u << 6 : 0;
+  state |= window->wm_state_above                                ? 1u << 7 : 0;
+  state |= window->wm_state_below                                ? 1u << 8 : 0;
+  state |= window->wm_state_demands_attention                    ? 1u << 9 : 0;
+  state |= window->on_all_workspaces_requested                   ? 1u << 10 : 0;
+  state |= meta_window_appears_focused (window)                  ? 1u << 11 : 0;
 
-  meta_topic (META_DEBUG_X11, "Setting _NET_WM_STATE with %d atoms", i);
-
-  mtk_x11_error_trap_push (x11_display->xdisplay);
-  XChangeProperty (x11_display->xdisplay, priv->xwindow,
-                   x11_display->atom__NET_WM_STATE,
-                   XA_ATOM,
-                   32, PropModeReplace, (guchar*) data, i);
-
-  if (priv->frame)
-    {
-      XChangeProperty (x11_display->xdisplay,
-                       priv->frame->xwindow,
-                       x11_display->atom__NET_WM_STATE,
-                       XA_ATOM,
-                       32, PropModeReplace, (guchar*) data, i);
-    }
-
-  mtk_x11_error_trap_pop (x11_display->xdisplay);
-
-  if (meta_window_is_fullscreen (window))
-    {
-      if (meta_window_has_fullscreen_monitors (window))
-        {
-          data[0] =
-            meta_x11_display_logical_monitor_to_xinerama_index (window->display->x11_display,
-                                                                window->fullscreen_monitors.top);
-          data[1] =
-            meta_x11_display_logical_monitor_to_xinerama_index (window->display->x11_display,
-                                                                window->fullscreen_monitors.bottom);
-          data[2] =
-            meta_x11_display_logical_monitor_to_xinerama_index (window->display->x11_display,
-                                                                window->fullscreen_monitors.left);
-          data[3] =
-            meta_x11_display_logical_monitor_to_xinerama_index (window->display->x11_display,
-                                                                window->fullscreen_monitors.right);
-
-          meta_topic (META_DEBUG_X11, "Setting _NET_WM_FULLSCREEN_MONITORS");
-          mtk_x11_error_trap_push (x11_display->xdisplay);
-          XChangeProperty (x11_display->xdisplay,
-                           priv->xwindow,
-                           x11_display->atom__NET_WM_FULLSCREEN_MONITORS,
-                           XA_CARDINAL, 32, PropModeReplace,
-                           (guchar*) data, 4);
-          mtk_x11_error_trap_pop (x11_display->xdisplay);
-        }
-      else
-        {
-          meta_topic (META_DEBUG_X11, "Clearing _NET_WM_FULLSCREEN_MONITORS");
-          mtk_x11_error_trap_push (x11_display->xdisplay);
-          XDeleteProperty (x11_display->xdisplay,
-                           priv->xwindow,
-                           x11_display->atom__NET_WM_FULLSCREEN_MONITORS);
-          mtk_x11_error_trap_pop (x11_display->xdisplay);
-        }
-    }
-
-  /* Edge constraints */
-  update_gtk_edge_constraints (window);
+  gr8_x11_publish_net_wm_state (window, state, &atoms, apply_net_wm_state);
 }
 
 static void
@@ -3500,21 +3524,18 @@ set_wm_state_on_xwindow (MetaDisplay *display,
   mtk_x11_error_trap_pop (display->x11_display->xdisplay);
 }
 
+__attribute__ ((visibility ("hidden")))
+int gr8_x11_wm_state_value (gboolean withdrawn,
+                           gboolean iconic);
+
 void
 meta_window_x11_set_wm_state (MetaWindow *window)
 {
-  int state;
-
-  if (window->withdrawn)
-    state = WithdrawnState;
-  else if (window->iconic)
-    state = IconicState;
-  else
-    state = NormalState;
+  G_STATIC_ASSERT (WithdrawnState == 0 && NormalState == 1 && IconicState == 3);
 
   set_wm_state_on_xwindow (window->display,
                            meta_window_x11_get_xwindow (window),
-                           state);
+                           gr8_x11_wm_state_value (window->withdrawn, window->iconic));
 }
 
 /* The MUTTER_WM_CLASS_FILTER environment variable is designed for
@@ -3990,85 +4011,53 @@ meta_window_x11_configure_notify (MetaWindow      *window,
   meta_compositor_sync_window_geometry (window->display->compositor, window, FALSE);
 }
 
+typedef struct
+{
+  Atom move_window;
+  Atom resize;
+  Atom fullscreen;
+  Atom minimize;
+  Atom maximize_horz;
+  Atom maximize_vert;
+  Atom change_desktop;
+  Atom close;
+  Atom above;
+  Atom below;
+} Gr8X11ActionAtoms;
+
+__attribute__ ((visibility ("hidden")))
+int gr8_x11_allowed_action_atoms (guint                    state,
+                                  const Gr8X11ActionAtoms *atoms,
+                                  Atom                     output[10]);
+
 void
 meta_window_x11_set_allowed_actions_hint (MetaWindow *window)
 {
-  MetaWindowX11 *window_x11 = META_WINDOW_X11 (window);
-  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (window_x11);
   MetaX11Display *x11_display = window->display->x11_display;
-#define MAX_N_ACTIONS 12
-  unsigned long data[MAX_N_ACTIONS];
-  int i;
+  const Gr8X11ActionAtoms atoms = {
+    .move_window = x11_display->atom__NET_WM_ACTION_MOVE,
+    .resize = x11_display->atom__NET_WM_ACTION_RESIZE,
+    .fullscreen = x11_display->atom__NET_WM_ACTION_FULLSCREEN,
+    .minimize = x11_display->atom__NET_WM_ACTION_MINIMIZE,
+    .maximize_horz = x11_display->atom__NET_WM_ACTION_MAXIMIZE_HORZ,
+    .maximize_vert = x11_display->atom__NET_WM_ACTION_MAXIMIZE_VERT,
+    .change_desktop = x11_display->atom__NET_WM_ACTION_CHANGE_DESKTOP,
+    .close = x11_display->atom__NET_WM_ACTION_CLOSE,
+    .above = x11_display->atom__NET_WM_ACTION_ABOVE,
+    .below = x11_display->atom__NET_WM_ACTION_BELOW,
+  };
+  guint state = (window->has_move_func << 0) |
+                (window->has_resize_func << 1) |
+                (window->has_fullscreen_func << 2) |
+                (window->has_minimize_func << 3) |
+                (window->has_maximize_func << 4) |
+                (window->has_close_func << 5);
+  Atom data[10];
+  int n_atoms = gr8_x11_allowed_action_atoms (state, &atoms, data);
 
-  i = 0;
-  if (window->has_move_func)
-    {
-      data[i] = x11_display->atom__NET_WM_ACTION_MOVE;
-      ++i;
-    }
-  if (window->has_resize_func)
-    {
-      data[i] = x11_display->atom__NET_WM_ACTION_RESIZE;
-      ++i;
-    }
-  if (window->has_fullscreen_func)
-    {
-      data[i] = x11_display->atom__NET_WM_ACTION_FULLSCREEN;
-      ++i;
-    }
-  if (window->has_minimize_func)
-    {
-      data[i] = x11_display->atom__NET_WM_ACTION_MINIMIZE;
-      ++i;
-    }
-  /* sticky according to EWMH is different from mutter's sticky;
-   * mutter doesn't support EWMH sticky
-   */
-  if (window->has_maximize_func)
-    {
-      data[i] = x11_display->atom__NET_WM_ACTION_MAXIMIZE_HORZ;
-      ++i;
-      data[i] = x11_display->atom__NET_WM_ACTION_MAXIMIZE_VERT;
-      ++i;
-    }
-  /* We always allow this */
-  data[i] = x11_display->atom__NET_WM_ACTION_CHANGE_DESKTOP;
-  ++i;
-  if (window->has_close_func)
-    {
-      data[i] = x11_display->atom__NET_WM_ACTION_CLOSE;
-      ++i;
-    }
-
-  /* I guess we always allow above/below operations */
-  data[i] = x11_display->atom__NET_WM_ACTION_ABOVE;
-  ++i;
-  data[i] = x11_display->atom__NET_WM_ACTION_BELOW;
-  ++i;
-
-  g_assert (i <= MAX_N_ACTIONS);
-
-  meta_topic (META_DEBUG_X11,
-              "Setting _NET_WM_ALLOWED_ACTIONS with %d atoms", i);
-
-  mtk_x11_error_trap_push (x11_display->xdisplay);
-  XChangeProperty (x11_display->xdisplay,
-                   meta_window_x11_get_xwindow (window),
-                   x11_display->atom__NET_WM_ALLOWED_ACTIONS,
-                   XA_ATOM,
-                   32, PropModeReplace, (guchar*) data, i);
-
-  if (priv->frame)
-    {
-      XChangeProperty (x11_display->xdisplay,
-                       priv->frame->xwindow,
-                       x11_display->atom__NET_WM_ALLOWED_ACTIONS,
-                       XA_ATOM,
-                       32, PropModeReplace, (guchar*) data, i);
-    }
-
-  mtk_x11_error_trap_pop (x11_display->xdisplay);
-#undef MAX_N_ACTIONS
+  meta_topic (META_DEBUG_X11, "Setting _NET_WM_ALLOWED_ACTIONS with %d atoms", n_atoms);
+  publish_atom_list (window, x11_display,
+                     x11_display->atom__NET_WM_ALLOWED_ACTIONS, data, n_atoms);
 }
 
 void
