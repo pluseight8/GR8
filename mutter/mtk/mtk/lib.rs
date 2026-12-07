@@ -98,6 +98,10 @@ mod deferred_state_change;
 mod suspend_observation;
 
 #[cfg(test)]
+#[path = "../../src/wayland/xdg-surface-geometry.rs"]
+mod xdg_surface_geometry;
+
+#[cfg(test)]
 #[path = "../../src/wayland/pending-configurations.rs"]
 mod pending_configurations;
 

@@ -55,3 +55,5 @@ mod configure_snapshots;
 mod deferred_state_change;
 #[path = "../wayland/suspend-observation.rs"]
 mod suspend_observation;
+#[path = "../wayland/xdg-surface-geometry.rs"]
+mod xdg_surface_geometry;
