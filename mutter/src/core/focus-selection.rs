@@ -5,6 +5,9 @@
 use crate::geometry::Rectangle;
 use core::ffi::{c_int, c_uint, c_void};
 
+#[path = "display-autoraise.rs"]
+mod display_autoraise;
+
 #[repr(C)]
 struct ListNode {
     data: *mut c_void,

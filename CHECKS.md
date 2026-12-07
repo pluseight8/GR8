@@ -450,6 +450,15 @@ pointer adapter preserves a replacement timeout queued by a focus
 callback. Ten strict native focus cases passed with the pointer port,
 and exported ELF symbols and metadata matched for all four libraries.
 
+The autoraise owner tests check cancellation before attaching a replacement,
+the same target with a new source ID, and rejection of an old source or
+target. The native comparisons include sloppy focus with autoraise, pointer
+rest, click-to-focus, workspace unmanage and XWayland. Native scheduling still
+uses the compositor's thread-default Mtk context. A separate disposable
+test replaces the pending target and destroys its window before the timeout
+on both Wayland and XWayland. Both reference sessions and both GR8 sessions
+completed with the same outcome.
+
 The Rust observer and clients run a normal transition and four synchronous
 reentry probes in both native compositors with Wayland and XWayland. The
 validator checks the display and window notification order, all three

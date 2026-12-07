@@ -159,6 +159,28 @@ __attribute__ ((visibility ("hidden")))
 void gr8_display_timestamps_note_user (Gr8DisplayTimestamps *times,
                                        guint32               timestamp);
 
+/* Rust initializes and drops the opaque state in this aligned storage. */
+typedef struct
+{
+  gpointer storage[2];
+} Gr8DisplayAutoraise;
+
+#pragma GCC visibility push(hidden)
+void gr8_display_autoraise_init (Gr8DisplayAutoraise *state);
+void gr8_display_autoraise_finalize (Gr8DisplayAutoraise *state);
+void gr8_display_autoraise_replace (const Gr8DisplayAutoraise *state,
+                                   gpointer                    target,
+                                   guint                     (* schedule) (gpointer),
+                                   gboolean                  (* remove) (guint));
+void gr8_display_autoraise_cancel (const Gr8DisplayAutoraise *state,
+                                  gboolean                  (* remove) (guint));
+gboolean gr8_display_autoraise_matches (const Gr8DisplayAutoraise *state,
+                                       gpointer                    target);
+gboolean gr8_display_autoraise_consume (const Gr8DisplayAutoraise *state,
+                                       guint                       id,
+                                       gpointer                    target);
+#pragma GCC visibility pop
+
 typedef struct _MetaDisplayPrivate
 {
   MetaContext *context;
@@ -170,6 +192,8 @@ typedef struct _MetaDisplayPrivate
 
   Gr8DisplayFocusState focus_state;
   Gr8DisplayTimestamps timestamps;
+
+  Gr8DisplayAutoraise autoraise;
 
   MetaWindow *pointer_window;
   gulong pointer_window_unmanaging_handler_id;
@@ -319,8 +343,11 @@ meta_display_set_property(GObject         *object,
 static void
 meta_display_finalize (GObject *object)
 {
-  MetaDisplayPrivate *priv = meta_display_get_instance_private (META_DISPLAY (object));
+  MetaDisplay *display = META_DISPLAY (object);
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
+  meta_display_remove_autoraise_callback (display);
+  gr8_display_autoraise_finalize (&priv->autoraise);
   gr8_display_focus_state_finalize (&priv->focus_state);
   G_OBJECT_CLASS (meta_display_parent_class)->finalize (object);
 }
@@ -644,6 +671,7 @@ meta_display_init (MetaDisplay *display)
 
   gr8_display_focus_state_init (&priv->focus_state);
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
+  gr8_display_autoraise_init (&priv->autoraise);
 }
 
 static void
@@ -851,8 +879,6 @@ meta_display_new (MetaContext  *context,
   display->display_opening = TRUE;
 
   display->pending_pings = NULL;
-  display->autoraise_timeout_id = 0;
-  display->autoraise_window = NULL;
   display->focus_window = NULL;
   display->workspace_manager = NULL;
 #ifdef HAVE_XWAYLAND
@@ -1306,9 +1332,11 @@ window_raise_with_delay_callback (void *data)
 {
   g_autoptr (MetaWindow) window = g_object_ref (data);
   MetaDisplay *display = window->display;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+  guint source_id = g_source_get_id (g_main_current_source ());
 
-  display->autoraise_timeout_id = 0;
-  display->autoraise_window = NULL;
+  if (!gr8_display_autoraise_consume (&priv->autoraise, source_id, window))
+    return G_SOURCE_REMOVE;
 
   switch (gr8_pointer_autoraise (meta_stack_get_top (display->stack) == window,
                                  autoraise_target_has_pointer, window))
@@ -1328,25 +1356,30 @@ window_raise_with_delay_callback (void *data)
   return G_SOURCE_REMOVE;
 }
 
+static guint
+schedule_autoraise (gpointer window)
+{
+  guint id = mtk_timeout_add_full (G_PRIORITY_DEFAULT,
+                                  meta_prefs_get_auto_raise_delay (),
+                                  window_raise_with_delay_callback,
+                                  window, NULL);
+  mtk_source_set_name_by_id (id, "[mutter] window_raise_with_delay_callback");
+  return id;
+}
+
 void
 meta_display_queue_autoraise_callback (MetaDisplay *display,
                                        MetaWindow  *window)
 {
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
   meta_topic (META_DEBUG_FOCUS,
               "Queuing an autoraise timeout for %s with delay %d",
               window->desc,
               meta_prefs_get_auto_raise_delay ());
 
-  g_clear_handle_id (&display->autoraise_timeout_id, mtk_source_remove);
-
-  display->autoraise_timeout_id =
-    mtk_timeout_add_full (G_PRIORITY_DEFAULT,
-                          meta_prefs_get_auto_raise_delay (),
-                          window_raise_with_delay_callback,
-                          window, NULL);
-  mtk_source_set_name_by_id (display->autoraise_timeout_id,
-                             "[mutter] window_raise_with_delay_callback");
-  display->autoraise_window = window;
+  gr8_display_autoraise_replace (&priv->autoraise, window,
+                                 schedule_autoraise, mtk_source_remove);
 }
 
 static void
@@ -1554,7 +1587,7 @@ apply_display_focus_effect (gpointer              data,
         }
       break;
     case GR8_DISPLAY_FOCUS_COMPLETE:
-      if (!target || target != display->autoraise_window)
+      if (!target || !meta_display_is_autoraise_target (display, target))
         meta_display_remove_autoraise_callback (display);
       break;
     case GR8_DISPLAY_FOCUS_RECOVER:
@@ -2432,11 +2465,21 @@ meta_display_sanity_check_timestamps (MetaDisplay *display,
     }
 }
 
+gboolean
+meta_display_is_autoraise_target (MetaDisplay *display,
+                                 MetaWindow  *window)
+{
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  return gr8_display_autoraise_matches (&priv->autoraise, window);
+}
+
 void
 meta_display_remove_autoraise_callback (MetaDisplay *display)
 {
-  g_clear_handle_id (&display->autoraise_timeout_id, mtk_source_remove);
-  display->autoraise_window = NULL;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  gr8_display_autoraise_cancel (&priv->autoraise, mtk_source_remove);
 }
 
 void

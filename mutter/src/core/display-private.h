@@ -108,10 +108,6 @@ struct _MetaDisplay
   /* Pending focus change */
   guint focus_timeout_id;
 
-  /* Pending autoraise */
-  guint autoraise_timeout_id;
-  MetaWindow *autoraise_window;
-
   MetaKeyBindingManager key_binding_manager;
 
   /* Opening the display */
@@ -222,6 +218,8 @@ gboolean meta_grab_op_is_mouse    (MetaGrabOp op);
 
 void meta_display_queue_autoraise_callback  (MetaDisplay *display,
                                              MetaWindow  *window);
+gboolean meta_display_is_autoraise_target (MetaDisplay *display,
+                                          MetaWindow  *window);
 void meta_display_remove_autoraise_callback (MetaDisplay *display);
 
 void meta_display_overlay_key_activate (MetaDisplay *display);

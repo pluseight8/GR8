@@ -656,7 +656,7 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | `focus_window` and backend focus | [MetaDisplay](mutter/src/core/display-private.h) observes a managed window identity. Dispatch holds temporary references to old and new targets. Backend handoff uses the Wayland seat or X11 focus and can synchronously reenter. |
 | `last_focus_time`, `last_user_time` | [DisplayTimestamps](mutter/src/core/focus-activation.rs) owns both values, replaces their C fields, and handles focus timestamp selection and advancing user time. [Wayland activation](mutter/src/wayland/meta-wayland-activation.c) still compares the user timestamp as an unsigned value. X11 policy retains its distinct wraparound comparison. |
 | `focus_timeout_id`, pointer-window identity and `mouse_focus` | The GLib source owns the pointer-rest payload and its optional strong window reference. Display state watches pointer and sticky-focus targets through unmanaging handlers, position samples and an idle source. Move each source ID with its payload and cancel only that source after reentry. |
-| `autoraise_timeout_id`, `autoraise_window` | The display owns the timer registration. Window unmanage clears the observed target and its timer. Transfer the timer and target together while keeping the stack and pointer checks at the backend boundary. |
+| Pending autoraise source and target | [AutoraiseState](mutter/src/core/display-autoraise.rs) owns the source ID and observed window together. The former C fields were removed. The display binds the native Mtk timer and window unmanage cancels it. Only the matching source and target can consume a registration before any stack or pointer effects. |
 | `focus_on_grab_dismissed` and X11 deferred handoff | The display observes the deferred grab target through an unmanaging signal. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. Transfer the display slot independently of that protocol state. |
 
 The display still owns the focused window identity and GObject effects.
@@ -698,7 +698,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 6599 | 218535 | 2.93% |
+| Mutter core and backends | 6737 | 218570 | 2.99% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

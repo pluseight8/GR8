@@ -1514,7 +1514,7 @@ workspace_focus_preferences (gpointer data)
     .mouse_mode = display->mouse_mode,
     .raise_on_click = meta_prefs_get_raise_on_click (),
     .auto_raise = meta_prefs_get_auto_raise (),
-    .is_autoraise_target = display->autoraise_window == focus->candidate,
+    .is_autoraise_target = meta_display_is_autoraise_target (display, focus->candidate),
   };
 }
 
