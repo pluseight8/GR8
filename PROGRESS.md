@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `761c9fc273752b830de9fd05f318b79a48a595f9`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47892679927)
-  passed both jobs for first-show focus routing. The earlier
+- Latest hosted-green revision: `d0ad5c39551af25ff1088c917b800bad515b3147`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47895346584)
+  passed both jobs for transient window relationships. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -342,14 +342,18 @@
   replacement, dispatch and retirement. Both builds passed six native
   scenarios and four ELF/GIR comparisons. The workspace passed 143
   Rust tests and the isolated Shell checks matched.
-- Next action: move delayed X11 focus and window identities.
+- Rust owns delayed X11 default focus. Five native cases passed on
+  each build. Twenty Wayland and XWayland focus sessions and four
+  ELF/GIR comparisons matched. The workspace passed 145 Rust tests.
+  The isolated Shell Super and swipe checks matched.
+- Next action: move the window identity allocators and display pings.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.61% |
+| Mutter core and backends | 4.71% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

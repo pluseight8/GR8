@@ -904,6 +904,12 @@ The differential probe compares 16,384 archived index operations.
 The live XWayland test replaces a synchronization counter, verifies
 alarm dispatch for both registrations and observes each retirement once.
 
+## Delayed X11 default focus
+
+The focus comparisons cover ICCCM activation and target replacement.
+Native cases exercise a closed target, cancellation when default focus
+changes, and focus handoff to the next managed candidate.
+
 ## Managed window stamps
 
 The stamp registry probe drives 64 sequences of 512 operations through

@@ -86,11 +86,6 @@ enum
 static GParamSpec *obj_props[PROP_LAST];
 
 static void
-meta_window_x11_maybe_focus_delayed (MetaWindow *window,
-                                     GQueue     *other_focus_candidates,
-                                     guint32     timestamp);
-
-static void
 meta_window_x11_impl_process_property_notify (MetaWindow     *window,
                                               XPropertyEvent *event);
 
@@ -694,119 +689,73 @@ request_take_focus (MetaWindow *window,
   send_icccm_message (window, display->x11_display->atom_WM_TAKE_FOCUS, timestamp);
 }
 
+typedef enum
+{
+  GR8_CANDIDATE_UNMANAGED,
+  GR8_ACTIVE_UNMANAGED,
+  GR8_DELAYED_FOCUS_CHANGED,
+} Gr8DelayedFocusSignal;
+
 typedef struct
 {
   MetaWindow *window;
-  GQueue *pending_focus_candidates;
-  guint32 timestamp;
-  guint timeout_id;
-  gulong unmanaged_id;
-  gulong focused_changed_id;
-} MetaWindowX11DelayedFocusData;
+  gboolean x11;
+  gboolean input;
+} Gr8DelayedFocusCandidate;
 
-static void
-disconnect_pending_focus_window_signals (MetaWindow *window,
-                                         GQueue     *focus_candidates)
+typedef struct
 {
-  g_signal_handlers_disconnect_by_func (window, g_queue_remove,
-                                        focus_candidates);
+  gulong (* watch) (gpointer, Gr8DelayedFocusSignal, const void *, gpointer);
+  void (* disconnect) (gpointer, gulong);
+  guint (* schedule) (GSourceOnceFunc, gpointer);
+  gboolean (* remove) (guint);
+  gpointer (* retain) (gpointer);
+  void (* release) (gpointer);
+  void (* focus) (MetaWindow *, guint32);
+} Gr8DelayedFocusServices;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_x11_delayed_focus_start (MetaDisplay                   *display,
+                                  MetaWindow                    *excluded,
+                                  const Gr8DelayedFocusCandidate *candidates,
+                                  gsize                          count,
+                                  guint32                        timestamp,
+                                  const Gr8DelayedFocusServices  *services);
+
+static gulong
+watch_delayed_focus (gpointer               object,
+                     Gr8DelayedFocusSignal  signal,
+                     const void            *callback,
+                     gpointer               data)
+{
+  const char *name = signal == GR8_DELAYED_FOCUS_CHANGED ? "notify::focus-window" : "unmanaged";
+
+  if (signal == GR8_ACTIVE_UNMANAGED)
+    meta_topic (META_DEBUG_FOCUS,
+                "Requesting delayed focus to %s", META_WINDOW (object)->desc);
+
+  return g_signal_connect_swapped (object, name, G_CALLBACK (callback), data);
 }
 
-static void
-meta_window_x11_delayed_focus_data_free (MetaWindowX11DelayedFocusData *data)
+static guint
+schedule_delayed_focus (GSourceOnceFunc callback,
+                         gpointer        data)
 {
-  g_clear_signal_handler (&data->unmanaged_id, data->window);
-  g_clear_signal_handler (&data->focused_changed_id, data->window->display);
+  guint id = mtk_timeout_add_once (TAKE_FOCUS_FALLBACK_DELAY_MS, callback, data);
 
-  if (data->pending_focus_candidates)
-    {
-      g_queue_foreach (data->pending_focus_candidates,
-                       (GFunc) disconnect_pending_focus_window_signals,
-                       data->pending_focus_candidates);
-      g_queue_free (data->pending_focus_candidates);
-    }
-
-  g_clear_handle_id (&data->timeout_id, mtk_source_remove);
-  g_free (data);
+  mtk_source_set_name_by_id (id, "[mutter] focus_window_delayed_timeout");
+  return id;
 }
 
-static void
-focus_candidates_maybe_take_and_focus_next (GQueue  **focus_candidates_ptr,
-                                            guint32   timestamp)
-{
-  MetaWindow *focus_window;
-  GQueue *focus_candidates;
-
-  g_assert (*focus_candidates_ptr);
-
-  if (g_queue_is_empty (*focus_candidates_ptr))
-    return;
-
-  focus_candidates = g_steal_pointer (focus_candidates_ptr);
-  focus_window = g_queue_pop_head (focus_candidates);
-
-  disconnect_pending_focus_window_signals (focus_window, focus_candidates);
-  meta_window_x11_maybe_focus_delayed (focus_window, focus_candidates, timestamp);
-}
-
-static void
-focus_window_delayed_unmanaged (gpointer user_data)
-{
-  MetaWindowX11DelayedFocusData *data = user_data;
-  uint32_t timestamp = data->timestamp;
-
-  focus_candidates_maybe_take_and_focus_next (&data->pending_focus_candidates,
-                                              timestamp);
-
-  meta_window_x11_delayed_focus_data_free (data);
-}
-
-static void
-focus_window_delayed_timeout (gpointer user_data)
-{
-  MetaWindowX11DelayedFocusData *data = user_data;
-  MetaWindow *window = data->window;
-  guint32 timestamp = data->timestamp;
-
-  focus_candidates_maybe_take_and_focus_next (&data->pending_focus_candidates,
-                                              timestamp);
-
-  data->timeout_id = 0;
-  meta_window_x11_delayed_focus_data_free (data);
-
-  meta_window_focus (window, timestamp);
-}
-
-static void
-meta_window_x11_maybe_focus_delayed (MetaWindow *window,
-                                     GQueue     *other_focus_candidates,
-                                     guint32     timestamp)
-{
-  MetaWindowX11DelayedFocusData *data;
-
-  data = g_new0 (MetaWindowX11DelayedFocusData, 1);
-  data->window = window;
-  data->timestamp = timestamp;
-  data->pending_focus_candidates = other_focus_candidates;
-
-  meta_topic (META_DEBUG_FOCUS,
-              "Requesting delayed focus to %s", window->desc);
-
-  data->unmanaged_id =
-    g_signal_connect_swapped (window, "unmanaged",
-                              G_CALLBACK (focus_window_delayed_unmanaged),
-                              data);
-
-  data->focused_changed_id =
-    g_signal_connect_swapped (window->display, "notify::focus-window",
-                              G_CALLBACK (meta_window_x11_delayed_focus_data_free),
-                              data);
-
-  data->timeout_id = mtk_timeout_add_once (TAKE_FOCUS_FALLBACK_DELAY_MS,
-                                           focus_window_delayed_timeout, data);
-  mtk_source_set_name_by_id (data->timeout_id,
-                             "[mutter] focus_window_delayed_timeout");
-}
+static const Gr8DelayedFocusServices delayed_focus_services = {
+  .watch = watch_delayed_focus,
+  .disconnect = g_signal_handler_disconnect,
+  .schedule = schedule_delayed_focus,
+  .remove = mtk_source_remove,
+  .retain = g_object_ref,
+  .release = g_object_unref,
+  .focus = meta_window_focus,
+};
 
 static void
 maybe_focus_default_window (MetaDisplay *display,
@@ -815,43 +764,29 @@ maybe_focus_default_window (MetaDisplay *display,
 {
   MetaWorkspace *workspace;
   g_autoptr (GList) focusable_windows = NULL;
-  g_autoptr (GQueue) focus_candidates = NULL;
-  GList *l;
+  g_autofree Gr8DelayedFocusCandidate *candidates = NULL;
+  guint count = 0;
 
   if (not_this_one && not_this_one->workspace)
     workspace = not_this_one->workspace;
   else
     workspace = meta_workspace_manager_get_active_workspace (display->workspace_manager);
 
-   /* Go through all the focusable windows and try to focus them
-    * in order, waiting for a delay. The first one that replies to
-    * the request (in case of take focus windows) changing the display
-    * focused window, will stop the chained requests.
-    */
-  focusable_windows =
-    meta_workspace_get_default_focus_candidates (workspace);
-  focus_candidates = g_queue_new ();
-
-  for (l = g_list_last (focusable_windows); l; l = l->prev)
+  focusable_windows = meta_workspace_get_default_focus_candidates (workspace);
+  candidates = g_new (Gr8DelayedFocusCandidate, g_list_length (focusable_windows));
+  for (GList *l = g_list_last (focusable_windows); l; l = l->prev)
     {
-      MetaWindow *focus_window = l->data;
+      MetaWindow *window = l->data;
 
-      if (focus_window == not_this_one)
-        continue;
-
-      g_queue_push_tail (focus_candidates, focus_window);
-      g_signal_connect_swapped (focus_window, "unmanaged",
-                                G_CALLBACK (g_queue_remove),
-                                focus_candidates);
-
-      if (!META_IS_WINDOW_X11 (focus_window))
-        break;
-
-      if (focus_window->input)
-        break;
+      candidates[count++] = (Gr8DelayedFocusCandidate) {
+        .window = window,
+        .x11 = META_IS_WINDOW_X11 (window),
+        .input = window->input,
+      };
     }
 
-  focus_candidates_maybe_take_and_focus_next (&focus_candidates, timestamp);
+  gr8_x11_delayed_focus_start (display, not_this_one, candidates, count,
+                               timestamp, &delayed_focus_services);
 }
 
 static void

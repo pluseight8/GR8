@@ -39,6 +39,10 @@ mod display_window_stamps;
 mod sync_alarms;
 
 #[cfg(test)]
+#[path = "../../src/x11/delayed-focus.rs"]
+mod delayed_focus;
+
+#[cfg(test)]
 #[path = "../../src/core/observed-window.rs"]
 mod observed_window;
 

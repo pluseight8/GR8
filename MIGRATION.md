@@ -893,6 +893,11 @@ it. The release callback still clears the live slot after the native focus
 effect. Replacing the slot synchronously inside that focus effect is outside
 the tested transition sequence.
 
+Rust owns the delayed X11 default-focus chain, its managed candidates,
+signal handlers and timeout identity. The native adapter still sends
+`WM_TAKE_FOCUS` and supplies the backend timestamp. The chain retires
+its handlers and timeout when focus changes or its owner closes.
+
 Rust owns the X11 Sync alarm index. The index copies the XID and borrows
 the native counter until unregister. Xlib still creates and destroys the
 alarms, and native code dispatches the counter callbacks.
@@ -925,7 +930,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 10599 | 219178 | 4.61% |
+| Mutter core and backends | 10833 | 219131 | 4.71% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
