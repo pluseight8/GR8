@@ -484,8 +484,7 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
       frame_rect = meta_window_config_get_rect (window->config);
       gr8_convert_frame_geometry (&frame_rect, &window->custom_frame_extents,
                                   GR8_FRAME_TO_BUFFER, FALSE, &buffer_rect);
-      window->buffer_rect.width = buffer_rect.width;
-      window->buffer_rect.height = buffer_rect.height;
+      meta_window_update_buffer_rect (window, buffer_rect, META_WINDOW_BUFFER_SIZE);
 
       /* This is a commit of an attach. We should move the window to match the
        * new position the client wants. */
@@ -641,13 +640,9 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
   gr8_convert_frame_geometry (&buffer_origin, &window->custom_frame_extents,
                               GR8_FRAME_TO_BUFFER, FALSE, &buffer_origin);
 
-  if (buffer_origin.x != window->buffer_rect.x ||
-      buffer_origin.y != window->buffer_rect.y)
-    {
-      *result |= META_MOVE_RESIZE_RESULT_MOVED;
-      window->buffer_rect.x = buffer_origin.x;
-      window->buffer_rect.y = buffer_origin.y;
-    }
+  if (meta_window_update_buffer_rect (window, buffer_origin,
+                                      META_WINDOW_BUFFER_ORIGIN))
+    *result |= META_MOVE_RESIZE_RESULT_MOVED;
 
   if (can_move_now &&
       flags & META_MOVE_RESIZE_WAYLAND_STATE_CHANGED)
@@ -836,7 +831,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
   int old_geometry_scale = wl_window->geometry_scale;
   int geometry_scale;
   float scale_factor;
-  MtkRectangle frame_rect, unconstrained_rect;
+  MtkRectangle frame_rect, unconstrained_rect, buffer_rect;
 
   if (window->unmanaging || !window->monitor)
     return;
@@ -884,11 +879,11 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
     (int)(scale_factor * window->custom_frame_extents.bottom);
 
   /* Buffer rect. */
-  scale_rect_size (&window->buffer_rect, scale_factor);
-  window->buffer_rect.x =
-    frame_rect.x - window->custom_frame_extents.left;
-  window->buffer_rect.y =
-    frame_rect.y - window->custom_frame_extents.top;
+  meta_window_get_buffer_rect (window, &buffer_rect);
+  scale_rect_size (&buffer_rect, scale_factor);
+  buffer_rect.x = frame_rect.x - window->custom_frame_extents.left;
+  buffer_rect.y = frame_rect.y - window->custom_frame_extents.top;
+  meta_window_update_buffer_rect (window, buffer_rect, META_WINDOW_BUFFER_RECT);
 
   meta_compositor_sync_window_geometry (window->display->compositor,
                                         window,

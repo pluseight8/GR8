@@ -303,6 +303,7 @@ xdg_toplevel_show_window_menu (struct wl_client   *client,
   MetaWaylandSeat *seat = wl_resource_get_user_data (seat_resource);
   MetaWaylandSurface *surface = surface_from_xdg_toplevel_resource (resource);
   MetaWindow *window;
+  MtkRectangle buffer_rect;
   int monitor_scale;
 
   window = meta_wayland_surface_get_window (surface);
@@ -314,9 +315,10 @@ xdg_toplevel_show_window_menu (struct wl_client   *client,
     return;
 
   monitor_scale = meta_window_wayland_get_geometry_scale (window);
+  meta_window_get_buffer_rect (window, &buffer_rect);
   meta_window_show_menu (window, META_WINDOW_MENU_WM,
-                         window->buffer_rect.x + (x * monitor_scale),
-                         window->buffer_rect.y + (y * monitor_scale));
+                         buffer_rect.x + (x * monitor_scale),
+                         buffer_rect.y + (y * monitor_scale));
 }
 
 static void

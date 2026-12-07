@@ -333,17 +333,6 @@ struct _MetaWindow
   /* The current configuration of the window. */
   MetaWindowConfig *config;
 
-  /* The rectangle of the "server-side" geometry of the buffer,
-   * in root coordinates.
-   *
-   * For X11 windows, this matches XGetGeometry of the toplevel.
-   *
-   * For Wayland windows, the position matches the position of the
-   * surface associated with shell surface (xdg_surface, etc.)
-   * The size matches the size surface size as displayed in the stage.
-   */
-  MtkRectangle buffer_rect;
-
   /* Cached net_wm_icon_geometry */
   MtkRectangle icon_geometry;
 
@@ -644,6 +633,17 @@ void meta_window_update_maximize_restore_rect (MetaWindow              *window,
                                                MetaWindowRestoreFields  fields);
 void meta_window_scale_maximize_restore_size (MetaWindow *window,
                                               float       scale);
+
+typedef enum
+{
+  META_WINDOW_BUFFER_ORIGIN = 1 << 0,
+  META_WINDOW_BUFFER_SIZE = 1 << 1,
+  META_WINDOW_BUFFER_RECT = META_WINDOW_BUFFER_ORIGIN | META_WINDOW_BUFFER_SIZE,
+} MetaWindowBufferFields;
+
+gboolean meta_window_update_buffer_rect (MetaWindow             *window,
+                                         MtkRectangle            rect,
+                                         MetaWindowBufferFields  fields);
 
 void        meta_window_unmanage           (MetaWindow  *window,
                                             guint32      timestamp);

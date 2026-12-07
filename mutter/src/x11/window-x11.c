@@ -474,7 +474,8 @@ meta_window_x11_initialize_state (MetaWindow *window)
   if (window->override_redirect)
     {
       priv->client_rect = meta_window_config_get_rect (config);
-      window->buffer_rect = meta_window_config_get_rect (config);
+      meta_window_update_buffer_rect (window, priv->client_rect,
+                                       META_WINDOW_BUFFER_RECT);
 
       meta_window_x11_update_shape_region (window);
       meta_window_x11_update_input_region (window);
@@ -1422,10 +1423,9 @@ meta_window_x11_move_resize_internal (MetaWindow                *window,
 
   mtk_x11_error_trap_pop (window->display->x11_display->xdisplay);
 
-  if (priv->frame)
-    window->buffer_rect = priv->frame->rect;
-  else
-    window->buffer_rect = client_rect;
+  meta_window_update_buffer_rect (window,
+                                   priv->frame ? priv->frame->rect : client_rect,
+                                   META_WINDOW_BUFFER_RECT);
 
   if (need_configure_notify)
     send_configure_notify (window);
@@ -2352,9 +2352,12 @@ meta_window_x11_update_input_region (MetaWindow *window)
             meta_window_set_input_region (window, NULL);
           return;
         }
+      MtkRectangle buffer_rect;
+
       xwindow = priv->frame->xwindow;
-      bounding_rect.width = window->buffer_rect.width;
-      bounding_rect.height = window->buffer_rect.height;
+      meta_window_get_buffer_rect (window, &buffer_rect);
+      bounding_rect.width = buffer_rect.width;
+      bounding_rect.height = buffer_rect.height;
     }
   else
     {
@@ -4055,7 +4058,7 @@ meta_window_x11_configure_notify (MetaWindow      *window,
   meta_window_config_set_rect (window->config, rect);
 
   priv->client_rect = rect;
-  window->buffer_rect = rect;
+  meta_window_update_buffer_rect (window, rect, META_WINDOW_BUFFER_RECT);
 
   meta_window_update_monitor (window, META_WINDOW_UPDATE_MONITOR_FLAGS_NONE);
 
