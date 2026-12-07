@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `376e50e48fcf0b448fd9ae65ce386d1e673aa0d3`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47888444843)
-  passed both jobs for the pending Wayland acknowledgment. The earlier
+- Latest hosted-green revision: `74ebfb5be0839a81201102b6535c47fa7595a9c2`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47889040355)
+  passed both jobs for the Wayland window configure queue. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -267,6 +267,15 @@
   workspace passed 136 Rust tests. The isolated Shell Super and swipe
   checks matched the reference. The privileged KMS cursor test compiled
   on both builds, with runtime coverage still pending.
+- Rust owns first-show eligibility, the launch timestamp and immediate
+  or deferred focus routing. The timestamp keeps explicit zero distinct
+  from an absent hint. A target that disappears during the native time
+  roundtrip receives no superseded focus request. The source probe
+  matched 8,192 operations. Four native sessions matched the focus,
+  nested raise and shown signals, including under the hosted workflow's
+  first-show commands. Both builds passed 15 selected native scenarios,
+  the mixed queue trace and four ELF/GIR comparisons. The workspace passed
+  137 Rust tests. The isolated Shell Super and swipe checks matched.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -280,7 +289,7 @@
   two following revisions, and the same scenario passed six local repeats
   per build. The test can observe the managed-window list before the X11
   property update settles. The exact event ordering in the failed run is
-  unknown. The next hosted attempt has been requested.
+  unknown. The hosted rerun passed with the assertion intact.
   The [Wayland size-hint cleanup rerun](https://github.com/pluseight8/GR8/actions/runs/47881762604/attempts/2)
   passed its Rust, ABI and native size-hint assertions. Its wire comparator
   found two extra GR8 configuration pairs after the final client commit.
@@ -294,15 +303,15 @@
   comparator tests passed.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move first-show focus state and transient family ownership.
-  Follow with the X11 display protocol owners.
+- Next action: move transient family ownership. Follow with the
+  Wayland suspension observation and X11 display protocol owners.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.40% |
+| Mutter core and backends | 4.45% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

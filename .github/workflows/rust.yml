@@ -82,6 +82,7 @@ jobs:
             checks/window-dispatch-parity.rs \
             checks/sticky-focus-parity.rs \
             checks/window-frame-extents-parity.rs checks/window-geometry-parity.rs \
+            checks/window-first-show-parity.rs checks/window-first-show-signals.rs \
             checks/window-geometry-scale-parity.rs checks/workspace-layout-parity.rs \
             checks/window-auto-maximize-parity.rs checks/window-icon-geometry-parity.rs \
             checks/window-mapped-inhibition-parity.rs checks/window-presentation-parity.rs \
@@ -210,7 +211,7 @@ jobs:
             modal-focus monitor-selection pending-configure-ack placement pointer-rest sticky-focus \
             wayland-configure-queue wayland-configure-snapshots \
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
-            window-auto-maximize window-icon-geometry window-mapped-inhibition window-presentation \
+            window-auto-maximize window-first-show window-icon-geometry window-mapped-inhibition window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-suspend-state \
             workspace-layout workspace-lifecycle xdg-toplevel-size-hints; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
@@ -440,6 +441,8 @@ jobs:
             checks/window-suspend-signals.rs -o build/window-suspend-signals.so
           rustc --edition 2024 -D warnings --crate-type cdylib \
             checks/window-queue-signals.rs -o build/window-queue-signals.so
+          rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/window-first-show-signals.rs -o build/window-first-show-signals.so
           rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
           rustc --edition 2024 -D warnings checks/workspace-switch-parity.rs -o build/probe-workspace-switch
           rustc --edition 2024 -D warnings checks/workspace-membership-parity.rs -o build/probe-workspace-membership
@@ -457,11 +460,11 @@ jobs:
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
                 tile-partner window-stamps window-registry-mixed visibility-queue visibility-queue-mixed \
-                icon-geometry requested-geometry x11-edges x11-suspend; do
+                first-show icon-geometry requested-geometry x11-edges x11-suspend; do
                 case "$mode:$backend" in
                   *-geometry:wayland|x11-*:wayland|*-mixed:wayland) continue ;;
                 esac
-                rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
+                rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished /run/test/gr8-first-show-armed
                 rm -f /run/test/gr8-icon-ready-*
                 rm -f /run/test/gr8-suspend-*
                 rm -f /run/test/gr8-mixed-queue-start
@@ -488,6 +491,10 @@ jobs:
             observer="$workspace/build/window-queue-signals.so"
             export GR8_FOCUS_TRACE=visibility-queue GR8_WINDOW_QUEUE_TEST=mixed
           fi
+          if [[ "$2" == first-show ]]; then
+            observer="$workspace/build/window-first-show-signals.so"
+            if [[ "$3" == xwayland ]]; then export GR8_FIRST_SHOW_X11=1; fi
+          fi
           (
             cd "$native_build"
             if "$reproduce_removal"; then export G_DEBUG=fatal-criticals; fi
@@ -511,7 +518,7 @@ jobs:
             sleep .1
           done
           test -S /run/test/wayland-0
-          if [[ "$2" == *-geometry || "$2" == x11-* || "$2" == visibility-queue* ]]; then
+          if [[ "$2" == *-geometry || "$2" == x11-* || "$2" == visibility-queue* || "$2" == first-show ]]; then
             gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
           fi
           if [[ "$3" == wayland ]]; then
@@ -591,6 +598,10 @@ jobs:
             grep '^icon geometry ' "$log-observer.log" > "$log-icon.log"
             test "$(wc -l < "$log-icon.log")" -eq 4
           fi
+          if [[ "$2" == first-show ]]; then
+            grep '^first show ' "$log-observer.log" > "$log-first-show.log"
+            test "$(wc -l < "$log-first-show.log")" -eq 3
+          fi
           SESSION
               done
             done
@@ -603,6 +614,9 @@ jobs:
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-edges-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-suspend-suspend.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-visibility-queue-mixed-queue.log || status=1
+          for backend in wayland xwayland; do
+            diff -u build/focus-reentry/{original,mutter}/"$backend"-first-show-first-show.log || status=1
+          done
           exit "$status"
       - name: Validate constraint freshness across workspace changes
         env:

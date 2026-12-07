@@ -3226,15 +3226,14 @@ meta_display_apply_startup_properties (MetaDisplay *display,
             }
         }
 
-      if (!window->initial_timestamp_set)
+      if (!meta_window_get_startup_time (window).present)
         {
           guint32 timestamp = meta_startup_sequence_get_timestamp (sequence);
           meta_topic (META_DEBUG_STARTUP,
                       "Setting initial window timestamp to %u based on startup info",
                       timestamp);
 
-          window->initial_timestamp_set = TRUE;
-          window->initial_timestamp = timestamp;
+          meta_window_set_startup_time (window, timestamp);
           changed_something = TRUE;
         }
 

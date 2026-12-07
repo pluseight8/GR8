@@ -24,9 +24,10 @@ inventory and evidence.
    lifecycle port and validate physical input and outputs.
 4. **Window lifecycle.** Rust owns mapping inhibition, first-show
    maximization, suspension, pending visibility and geometry work, and
-   compositor presentation. Move first-show focus state, registration
-   and teardown in stages that preserve object lifetimes and focus
-   handoff on both backends.
+   compositor presentation. The startup timestamp and first-show focus
+   routing also belong to Rust. Move transient relationships,
+   registration and teardown in stages that preserve object lifetimes
+   and focus handoff on both backends.
 
 ## Remaining compositor and desktop
 

@@ -846,6 +846,16 @@ fixture observes the same hide and restore batches through native actors.
 The privileged KMS cursor-hotplug test was built on both trees. Its
 runtime requires a disposable KMS environment.
 
+## First-show focus and startup time
+
+The first-show probe compares 512 seeded sequences of 16 operations
+against archived startup and first-show code. It covers an explicit
+zero timestamp, clearing hints, adopting an already-mapped window
+and immediate and deferred focus. Directed reentry checks consume the
+first-show request once and skip focus if the native roundtrip loses
+the target. On both Wayland and XWayland the signal observer checks
+focus, nested raise and shown in that order.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions
