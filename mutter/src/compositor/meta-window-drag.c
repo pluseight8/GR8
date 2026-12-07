@@ -1419,7 +1419,7 @@ update_move (MetaWindowDrag          *window_drag,
         ((double) window_drag->initial_window_pos.width);
 
       window_drag->initial_window_pos.x =
-        (int) (x - window->saved_rect.width * prop);
+        (int) (x - meta_window_get_maximize_restore_rect (window).width * prop);
 
       /* If we started dragging the window from above the top of the window,
        * pretend like we started dragging from the middle of the titlebar
@@ -1469,8 +1469,10 @@ update_move (MetaWindowDrag          *window_drag,
               if (wmonitor->number != monitor &&
                   monitor != window_drag->target_monitor_number)
                 {
-                  window->saved_rect.x = work_area.x;
-                  window->saved_rect.y = work_area.y;
+                  MtkRectangle restore_origin = {
+                    .x = work_area.x,
+                    .y = work_area.y,
+                  };
 
 #ifdef HAVE_XXWAYLAND
                   if (META_IS_WINDOW_X11 (window))
@@ -1480,11 +1482,15 @@ update_move (MetaWindowDrag          *window_drag,
                       frame = meta_window_x11_get_frame (window);
                       if (frame)
                         {
-                          window->saved_rect.x += frame->child_x;
-                          window->saved_rect.y += frame->child_y;
+                          restore_origin.x += frame->child_x;
+                          restore_origin.y += frame->child_y;
                         }
                     }
 #endif
+
+                  meta_window_update_maximize_restore_rect (window, restore_origin,
+                                                             META_MAXIMIZE_BOTH,
+                                                             META_WINDOW_RESTORE_POSITION);
 
                   window_drag->initial_window_pos = work_area;
                   window_drag->anchor_root_x = x;

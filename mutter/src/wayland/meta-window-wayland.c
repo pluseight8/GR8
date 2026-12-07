@@ -868,7 +868,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
   unconstrained_rect = meta_window_get_unconstrained_rect (window);
   scale_rect_size (&unconstrained_rect, scale_factor);
   meta_window_update_unconstrained_rect (window, unconstrained_rect);
-  scale_rect_size (&window->saved_rect, scale_factor);
+  meta_window_scale_maximize_restore_size (window, scale_factor);
   scale_size (&window->size_hints.min_width, &window->size_hints.min_height, scale_factor);
   scale_size (&window->size_hints.max_width, &window->size_hints.max_height, scale_factor);
 
@@ -1146,8 +1146,10 @@ maybe_save_rect (MetaWindow                     *window,
                  MetaWindowConfig               *config,
                  MetaWaylandWindowConfiguration *configuration)
 {
-  MtkRectangle frame_rect;
+  MtkRectangle rect = { 0 };
   MetaWindowDrag *window_drag;
+  MetaMaximizeFlags axes;
+  MetaWindowRestoreFields fields = 0;
 
   if (!meta_window_config_is_floating (config))
     return FALSE;
@@ -1158,49 +1160,29 @@ maybe_save_rect (MetaWindow                     *window,
       meta_window_drag_get_window (window_drag) == window)
     return FALSE;
 
-  frame_rect = meta_window_config_get_rect (config);
-  if (!meta_window_config_is_maximized_horizontally (config))
+  axes = META_MAXIMIZE_BOTH & ~meta_window_config_get_maximize_flags (config);
+  if (configuration)
     {
-      if (configuration)
+      if (configuration->has_position)
         {
-          if (configuration->has_position)
-            window->saved_rect.x = configuration->x;
+          rect.x = configuration->x;
+          rect.y = configuration->y;
+          fields |= META_WINDOW_RESTORE_POSITION;
         }
-      else
+      if (configuration->has_size)
         {
-          window->saved_rect.x = frame_rect.x;
-        }
-      if (configuration)
-        {
-          if (configuration->has_size)
-            window->saved_rect.width = configuration->width;
-        }
-      else
-        {
-          window->saved_rect.width = frame_rect.width;
+          rect.width = configuration->width;
+          rect.height = configuration->height;
+          fields |= META_WINDOW_RESTORE_SIZE;
         }
     }
-  if (!meta_window_config_is_maximized_vertically (config))
+  else
     {
-      if (configuration)
-        {
-          if (configuration->has_position)
-            window->saved_rect.y = configuration->y;
-        }
-      else
-        {
-          window->saved_rect.y = frame_rect.y;
-        }
-      if (configuration)
-        {
-          if (configuration->has_size)
-            window->saved_rect.height = configuration->height;
-        }
-      else
-        {
-          window->saved_rect.height = frame_rect.height;
-        }
+      rect = meta_window_config_get_rect (config);
+      fields = META_WINDOW_RESTORE_POSITION | META_WINDOW_RESTORE_SIZE;
     }
+
+  meta_window_update_maximize_restore_rect (window, rect, axes, fields);
 
   return TRUE;
 }

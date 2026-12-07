@@ -1975,6 +1975,7 @@ meta_window_x11_save_rect (MetaWindow *window)
 {
   MtkRectangle rect;
   MetaWindowDrag *window_drag;
+  MetaMaximizeFlags axes;
 
   if (!meta_window_config_is_floating (window->config))
     return;
@@ -1987,16 +1988,10 @@ meta_window_x11_save_rect (MetaWindow *window)
 
   rect = meta_window_config_get_rect (window->config);
 
-  if (!meta_window_config_is_maximized_horizontally (window->config))
-    {
-      window->saved_rect.x = rect.x;
-      window->saved_rect.width = rect.width;
-    }
-  if (!meta_window_config_is_maximized_vertically (window->config))
-    {
-      window->saved_rect.y = rect.y;
-      window->saved_rect.height = rect.height;
-    }
+  axes = META_MAXIMIZE_BOTH & ~meta_window_config_get_maximize_flags (window->config);
+  meta_window_update_maximize_restore_rect (window, rect, axes,
+                                             META_WINDOW_RESTORE_POSITION |
+                                             META_WINDOW_RESTORE_SIZE);
 }
 
 gboolean
