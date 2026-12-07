@@ -362,14 +362,18 @@
   The archive probe matched 2,048 dispatches. Eight native sessions,
   five additional cases per build and four ELF/GIR comparisons passed.
   The workspace passed 151 Rust tests and the isolated Shell checks matched.
-- Next action: move X11 server focus and group lookup.
+- Rust owns X11 server focus state. The archive probe matched
+  4,096 transactions. Six live XWayland sessions and five additional
+  native cases per build passed. Four ELF/GIR comparisons matched.
+  The workspace passed 153 Rust tests and the isolated Shell checks matched.
+- Next action: publish the first-show fixture fix, then move X11 group lookup.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.86% |
+| Mutter core and backends | 4.92% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

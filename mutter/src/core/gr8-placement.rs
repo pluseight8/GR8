@@ -27,6 +27,8 @@ mod observed_window;
 mod placement;
 #[path = "sticky-mouse-focus.rs"]
 mod sticky_mouse_focus;
+#[path = "../x11/server-focus.rs"]
+mod server_focus;
 #[path = "window-dispatch.rs"]
 mod window_dispatch;
 #[path = "window-frame-extents.rs"]

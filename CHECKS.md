@@ -922,6 +922,12 @@ The focus comparisons cover ICCCM activation and target replacement.
 Native cases exercise a closed target, cancellation when default focus
 changes, and focus handoff to the next managed candidate.
 
+## X11 server focus
+
+The archive probe compares 4,096 transactions. Native XWayland checks
+cover external focus changes, EWMH publication, and a focused child
+retaining its top-level active-window hint.
+
 ## Managed window stamps
 
 The identity allocator probe compares 4,096 archived operations,

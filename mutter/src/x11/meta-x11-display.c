@@ -398,6 +398,9 @@ meta_x11_display_class_init (MetaX11DisplayClass *klass)
 static void
 meta_x11_display_init (MetaX11Display *x11_display)
 {
+  G_STATIC_ASSERT (None == 0);
+  gr8_x11_focus_init (&x11_display->focus);
+
   quark_x11_display_logical_monitor_data =
     g_quark_from_static_string ("-meta-x11-display-logical-monitor-data");
 }
@@ -1343,9 +1346,6 @@ meta_x11_display_new (MetaDisplay  *display,
   x11_display->xselectionclear_timestamp = 0;
 
   x11_display->last_bell_time = 0;
-  x11_display->focus_serial = 0;
-  x11_display->server_focus_window = None;
-  x11_display->server_focus_serial = 0;
 
   x11_display->prop_hooks = NULL;
   meta_x11_display_init_window_prop_hooks (x11_display);
@@ -1947,17 +1947,18 @@ static void
 meta_x11_display_update_active_window_hint (MetaX11Display *x11_display)
 {
   MetaWindow *focus_window;
+  Window xwindow;
   gulong data[1];
 
   if (x11_display->display->closing)
     return; /* Leave old value for a replacement */
 
-  focus_window = meta_x11_display_lookup_x_window (x11_display,
-                                                   x11_display->focus_xwindow);
+  xwindow = gr8_x11_focus_window (&x11_display->focus);
+  focus_window = meta_x11_display_lookup_x_window (x11_display, xwindow);
 
   if (focus_window)
     data[0] = meta_window_x11_get_xwindow (focus_window);
-  else if (x11_display->focus_xwindow)
+  else if (xwindow)
     /* On Wayland, when a Wayland window is focused, indicate that an
      * actual window is focused rather than None, as None is otherwise
      * also used during transient focus changes.
@@ -1975,30 +1976,13 @@ meta_x11_display_update_active_window_hint (MetaX11Display *x11_display)
   mtk_x11_error_trap_pop (x11_display->xdisplay);
 }
 
-void
-meta_x11_display_update_focus_window (MetaX11Display *x11_display,
-                                      Window          xwindow,
-                                      gulong          serial,
-                                      gboolean        focused_by_us)
-{
-  x11_display->focus_serial = serial;
-  x11_display->focused_by_us = !!focused_by_us;
-
-  if (x11_display->focus_xwindow == xwindow)
-    return;
-
-  meta_topic (META_DEBUG_FOCUS, "Updating X11 focus window from 0x%lx to 0x%lx",
-              x11_display->focus_xwindow, xwindow);
-
-  x11_display->focus_xwindow = xwindow;
-  meta_x11_display_update_active_window_hint (x11_display);
-}
-
-static void
+static gulong
 meta_x11_display_set_input_focus_internal (MetaX11Display *x11_display,
                                            Window          xwindow,
                                            uint32_t        timestamp)
 {
+  gulong serial;
+
   mtk_x11_error_trap_push (x11_display->xdisplay);
 
   /* In order for mutter to know that the focus request succeeded, we track
@@ -2025,6 +2009,12 @@ meta_x11_display_set_input_focus_internal (MetaX11Display *x11_display,
   XFlush (x11_display->xdisplay);
 
   mtk_x11_error_trap_pop (x11_display->xdisplay);
+
+  mtk_x11_error_trap_push (x11_display->xdisplay);
+  serial = XNextRequest (x11_display->xdisplay);
+  mtk_x11_error_trap_pop (x11_display->xdisplay);
+
+  return serial;
 }
 
 static void
@@ -2033,7 +2023,7 @@ meta_x11_display_set_input_focus (MetaX11Display *x11_display,
                                   uint32_t        timestamp)
 {
   Window xwindow = x11_display->no_focus_window;
-  gulong serial;
+  Window previous;
   MetaFrame *frame;
 
   if (window && META_IS_WINDOW_X11 (window))
@@ -2054,20 +2044,16 @@ meta_x11_display_set_input_focus (MetaX11Display *x11_display,
   meta_topic (META_DEBUG_FOCUS, "Setting X11 input focus for window %s to 0x%lx",
               window ? window->desc : "none", xwindow);
 
-  if (x11_display->is_server_focus)
+  previous = gr8_x11_focus_request (&x11_display->focus, x11_display,
+                                    xwindow, timestamp,
+                                    meta_x11_display_set_input_focus_internal);
+  if (previous != xwindow)
     {
-      serial = x11_display->server_focus_serial;
+      meta_topic (META_DEBUG_FOCUS,
+                  "Updating X11 focus window from 0x%lx to 0x%lx",
+                  previous, xwindow);
+      meta_x11_display_update_active_window_hint (x11_display);
     }
-  else
-    {
-      meta_x11_display_set_input_focus_internal (x11_display, xwindow, timestamp);
-      mtk_x11_error_trap_push (x11_display->xdisplay);
-      serial = XNextRequest (x11_display->xdisplay);
-      mtk_x11_error_trap_pop (x11_display->xdisplay);
-    }
-
-  meta_x11_display_update_focus_window (x11_display, xwindow, serial,
-                                        !x11_display->is_server_focus);
 }
 
 static MetaX11DisplayLogicalMonitorData *

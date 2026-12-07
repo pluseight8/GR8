@@ -790,13 +790,36 @@ meta_spew_event_print (MetaX11Display *x11_display,
   g_free (event_str);
 }
 
+static void
+set_input_focus_from_server (MetaX11Display *x11_display,
+                             MetaWindow     *window)
+{
+  MetaDisplay *display = x11_display->display;
+  guint32 timestamp = meta_display_get_current_time_roundtrip (display);
+
+  if (!display->closing && (!window || !window->unmanaging))
+    meta_display_set_input_focus (display, window, timestamp);
+}
+
+static void
+publish_observed_focus (MetaX11Display *x11_display,
+                        MetaWindow     *window)
+{
+  g_autoptr (MetaX11Display) held_x11 = g_object_ref (x11_display);
+  g_autoptr (GObject) held_display = g_object_ref (G_OBJECT (x11_display->display));
+  g_autoptr (MetaWindow) held_window = window ? g_object_ref (window) : NULL;
+
+  gr8_x11_focus_apply_observed (&held_x11->focus, held_x11, held_window,
+                                set_input_focus_from_server);
+}
+
 static gboolean
 handle_window_focus_event (MetaX11Display *x11_display,
                            MetaWindow     *window,
                            XIEnterEvent   *event,
                            unsigned long   serial)
 {
-  MetaDisplay *display = x11_display->display;
+  Window focus_xwindow;
   MetaWindow *focus_window;
 #ifdef WITH_VERBOSE_MODE
   const char *window_type;
@@ -877,8 +900,7 @@ handle_window_focus_event (MetaX11Display *x11_display,
 
   if (event->evtype == XI_FocusIn)
     {
-      x11_display->server_focus_window = event->event;
-      x11_display->server_focus_serial = serial;
+      focus_xwindow = event->event;
       focus_window = window;
     }
   else if (event->evtype == XI_FocusOut)
@@ -891,33 +913,18 @@ handle_window_focus_event (MetaX11Display *x11_display,
           return FALSE;
         }
 
-      x11_display->server_focus_window = None;
-      x11_display->server_focus_serial = serial;
+      focus_xwindow = None;
       focus_window = NULL;
     }
   else
     g_assert_not_reached ();
 
-  /* If display->focused_by_us, then the focus_serial will be used only
-   * for a focus change we made and have already accounted for.
-   * (See request_xserver_input_focus_change().) Otherwise, we can get
-   * multiple focus events with the same serial.
-   */
-  if (x11_display->server_focus_serial > x11_display->focus_serial ||
-      (!x11_display->focused_by_us &&
-       x11_display->server_focus_serial == x11_display->focus_serial))
-    {
-      x11_display->is_server_focus = TRUE;
-      meta_display_set_input_focus (display, focus_window,
-                                    meta_display_get_current_time_roundtrip (display));
-      x11_display->is_server_focus = FALSE;
+  if (!gr8_x11_focus_observe (&x11_display->focus, focus_xwindow, serial))
+    return FALSE;
 
-      return TRUE;
-    }
-  else
-    {
-      return FALSE;
-    }
+  publish_observed_focus (x11_display, focus_window);
+
+  return TRUE;
 }
 
 static gboolean
@@ -1828,6 +1835,7 @@ meta_x11_display_handle_xevent (MetaX11Display *x11_display,
   MetaContext *context = meta_display_get_context (display);
   gboolean bypass_compositor G_GNUC_UNUSED = FALSE;
   XIEvent *input_event;
+  Window observed_window;
   MetaWaylandCompositor *wayland_compositor;
   MetaWindow *focused;
 
@@ -1867,19 +1875,17 @@ meta_x11_display_handle_xevent (MetaX11Display *x11_display,
   gr8_display_event_time_set (&display->event_state,
                              event_get_time (x11_display, event));
 
-  if (x11_display->focused_by_us &&
-      event->xany.serial > x11_display->focus_serial &&
+  if (gr8_x11_focus_try_recovery (&x11_display->focus,
+                                 event->xany.serial,
+                                 &observed_window) &&
       (focused = meta_display_get_focus_window (display)) &&
       focused->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
-      !window_has_xwindow (focused, x11_display->server_focus_window))
+      !window_has_xwindow (focused, observed_window))
     {
       meta_topic (META_DEBUG_FOCUS, "Earlier attempt to focus %s failed",
                   focused->desc);
 
-      x11_display->is_server_focus = TRUE;
-      meta_display_set_input_focus (display, meta_display_get_focus_window (display),
-                                    meta_display_get_current_time_roundtrip (display));
-      x11_display->is_server_focus = FALSE;
+      publish_observed_focus (x11_display, meta_display_get_focus_window (display));
     }
 
   input_event = get_input_event (x11_display, event);
@@ -1916,7 +1922,7 @@ static gboolean
 xevent_func (XEvent   *xevent,
              gpointer  data)
 {
-  MetaX11Display *x11_display = data;
+  g_autoptr (MetaX11Display) x11_display = g_object_ref (data);
 
   meta_x11_display_handle_xevent (x11_display, xevent);
 
