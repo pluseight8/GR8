@@ -107,6 +107,12 @@
   sessions in total with four ELF/GIR comparisons. The lifecycle and
   work-area observers also exercised virtual output scale and reentry.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- Rust owns the optional window icon rectangle. The workspace passed
+  110 Rust tests. The exact-source probe matched 2,048 generated sequences,
+  and a real XWayland client set, replaced and deleted the property on both
+  builds. The observer checked the public getter with and without an output.
+  Five native scenarios passed on each build with four ELF/GIR comparisons.
+  The isolated Shell Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -116,15 +122,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move optional window icon geometry, then split the window
-  visibility and registration owners into verified increments.
+- Next action: move the nested window mapping inhibition counter together
+  with its two visibility queue transitions.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.55% |
+| Mutter core and backends | 3.58% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

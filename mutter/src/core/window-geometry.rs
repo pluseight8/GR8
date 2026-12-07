@@ -9,6 +9,9 @@ use core::ffi::{c_int, c_uint};
 #[path = "window-buffer-geometry.rs"]
 mod window_buffer_geometry;
 
+#[path = "window-icon-geometry.rs"]
+mod window_icon_geometry;
+
 #[path = "window-unconstrained.rs"]
 mod window_unconstrained;
 

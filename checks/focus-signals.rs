@@ -92,6 +92,7 @@ api! {
     display_get_tab_list(Object, c_int, Object) -> *mut List;
     display_get_current_time_roundtrip(Object) -> u32;
     window_get_title(Object) -> *const c_char;
+    window_get_icon_geometry(Object, *mut [c_int; 4]) -> c_int;
     window_has_focus(Object) -> c_int;
     window_focus(Object, u32);
     window_activate(Object, u32);
@@ -101,6 +102,41 @@ api! {
 
 static API: OnceLock<Api> = OnceLock::new();
 static MODE: OnceLock<String> = OnceLock::new();
+
+thread_local! {
+    static ICON_GEOMETRY_STEP: Cell<usize> = const { Cell::new(0) };
+}
+
+unsafe extern "C" fn observe_icon_geometry(display: Object) -> c_int {
+    const EXPECTED: [Option<[c_int; 4]>; 4] =
+        [None, Some([12, 34, 56, 78]), Some([300, 240, 15, 16]), None];
+    const SENTINEL: [c_int; 4] = [-29, -31, -37, -41];
+    let step = ICON_GEOMETRY_STEP.get();
+    // SAFETY: The timeout runs on the live compositor's main thread. The
+    // borrowed windows and titles are used only during this callback.
+    unsafe {
+        for window in read_list((api().display_list_all_windows)(display)) {
+            let title = (api().window_get_title)(window);
+            if title.is_null() || CStr::from_ptr(title) != c"GR8 icon geometry" {
+                continue;
+            }
+            let mut rectangle = SENTINEL;
+            let present = (api().window_get_icon_geometry)(window, &mut rectangle) != 0;
+            let query = (api().window_get_icon_geometry)(window, ptr::null_mut()) != 0;
+            assert_eq!(present, query);
+            assert!(present || rectangle == SENTINEL);
+            let observed = present.then_some(rectangle);
+            if observed == EXPECTED[step] {
+                println!("icon geometry {observed:?} null-query={query} output={rectangle:?}");
+                fs::write(format!("/run/test/gr8-icon-ready-{step}"), []).unwrap();
+                ICON_GEOMETRY_STEP.set(step + 1);
+                return c_int::from(step + 1 < EXPECTED.len());
+            }
+            break;
+        }
+    }
+    1
+}
 
 #[derive(Clone, Copy)]
 struct Probe {
@@ -332,6 +368,11 @@ pub unsafe extern "C" fn meta_context_start(context: Object, error: *mut Object)
             && let Ok(mode) = env::var("GR8_FOCUS_TRACE")
         {
             API.get_or_init(|| Api::load());
+            if mode == "icon-geometry" {
+                let display = (api().context_get_display)(context);
+                g_timeout_add(20, observe_icon_geometry, display);
+                return started;
+            }
             MODE.get_or_init(|| mode);
             let backend = (api().context_get_backend)(context);
             let seat = (api().backend_get_default_seat)(backend);

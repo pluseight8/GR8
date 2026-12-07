@@ -159,6 +159,7 @@ unsafe extern "C" {
         data: *const c_uchar,
         count: c_int,
     ) -> c_int;
+    fn XDeleteProperty(display: *mut Display, window: Window, property: c_ulong) -> c_int;
     fn XCheckWindowEvent(
         display: *mut Display,
         window: Window,
@@ -1151,6 +1152,46 @@ fn check_focus_reentry(connection: &Connection) {
     }
 }
 
+fn check_icon_geometry(connection: &Connection) {
+    let window = Client::open(connection, SizeHints::default(), 180, 160);
+    let icon = connection.atom(c"_NET_WM_ICON_GEOMETRY");
+    let cardinal = connection.atom(c"CARDINAL");
+    let wait = |step| {
+        let marker = format!("/run/test/gr8-icon-ready-{step}");
+        until("icon geometry published by Mutter", || {
+            Path::new(&marker).exists()
+        });
+    };
+    // SAFETY: The display and window belong to the isolated XWayland
+    // client. Xlib copies the title and format-32 property words.
+    unsafe {
+        XStoreName(connection.0, window.id, c"GR8 icon geometry".as_ptr());
+        XSync(connection.0, 0);
+        wait(0);
+        for (index, rectangle) in [[12, 34, 56, 78], [300, 240, 15, 16]]
+            .into_iter()
+            .enumerate()
+        {
+            let values = rectangle.map(|value| value as c_ulong);
+            XChangeProperty(
+                connection.0,
+                window.id,
+                icon,
+                cardinal,
+                32,
+                0,
+                values.as_ptr().cast(),
+                4,
+            );
+            XSync(connection.0, 0);
+            wait(index + 1);
+        }
+        XDeleteProperty(connection.0, window.id, icon);
+        XSync(connection.0, 0);
+        wait(3);
+    }
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -1179,8 +1220,12 @@ fn main() {
     assert!(!display.is_null(), "cannot open private XWayland display");
     let connection = Connection(display);
 
-    if std::env::var_os("GR8_FOCUS_TRACE").is_some() {
-        check_focus_reentry(&connection);
+    if let Ok(mode) = std::env::var("GR8_FOCUS_TRACE") {
+        if mode == "icon-geometry" {
+            check_icon_geometry(&connection);
+        } else {
+            check_focus_reentry(&connection);
+        }
         return;
     }
 

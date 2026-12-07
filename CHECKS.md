@@ -687,6 +687,16 @@ viewport tests, fractional scale, pointer confinement, and XWayland frame
 and resize behavior. The exact-source frame/client/buffer comparison
 continues to exercise the coordinate conversions.
 
+## Icon geometry ownership
+
+The icon probe compares 2,048 generated sequences against the public
+getter and setter extracted from pinned Mutter 51.1. It checks setting
+and clearing values, null queries, untouched outputs and override-redirect.
+A live XWayland client sets, replaces and deletes `_NET_WM_ICON_GEOMETRY`.
+The compositor observer reads the public getter after each PropertyNotify
+update, and the native job compares the four client-visible states and
+null-output query results with the reference.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered
