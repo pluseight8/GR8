@@ -38,6 +38,7 @@ jobs:
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
                 src/core/workspace-private.h src/core/workspace.c \
                 src/tests/test-client.c src/tests/test-runner.c \
+                src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-surface.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-window-wayland.c src/x11/meta-x11-display.c \
                 src/x11/meta-x11-frame.c src/x11/window-props.c src/x11/window-x11.c) -
@@ -255,7 +256,7 @@ jobs:
               xwayland-resize-work-area restore-cross-monitor \
               client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding \
-              wayland-xdg-shell wayland-x11-interop xwayland || status=1
+              wayland-xdg-shell wayland-subsurface viewport-tests wayland-x11-interop xwayland || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase geometry-map-after-headless map-after-headless || status=1
             meson test --no-rebuild -C "build/$tree" --print-errorlogs \

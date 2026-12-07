@@ -2,11 +2,11 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `fb407ce509070ae10c6772b0118a7474cc3198de`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47866136246)
-  passed both jobs for the window geometry generation increment.
-- Active stage: Window Geometry Ownership. The next slice covers the
-  canonical buffer rectangle.
+- Latest hosted-green revision: `8e5b9356b43e69ac159e682d2c1f1fb811519bd3`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47867487938)
+  passed both jobs for the unconstrained rectangle ownership increment.
+- Active stages: Window Geometry Ownership and the remaining display focus
+  owners. Sticky mouse focus is the next display state to move.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -63,6 +63,12 @@
   scaling and preservation of the fullscreen rectangle. Both builds passed
   15 native scenarios, including drag, resize and restore across outputs.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- The canonical buffer rectangle now belongs to Rust. The public getter
+  still returns a rectangle by value through its native out parameter.
+  The workspace passed 103 Rust tests. The native suite passed 17 selected
+  scenarios per build, including subsurface, viewport and confinement.
+  All five Shell buffer and scale cases passed, and the Super and workspace
+  swipe checks matched the reference.
 - Pointer-window observation now uses the same Rust owner type as deferred
   grab focus in a separate slot. The native fixture checks replacement and
   removal of an old observer target on Wayland and XWayland. Six selected
@@ -79,16 +85,16 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the canonical buffer rectangle into Rust behind its
-  existing public getter. Check whole and partial updates at the Wayland
-  commit, XWayland frame, viewport and pointer-constraint boundaries.
+- Next action: move sticky mouse focus samples, target and idle source
+  together. Compare cancellation, replacement and display shutdown with
+  a real GLib source, then replay native pointer and workspace focus cases.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.27% |
+| Mutter core and backends | 3.30% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

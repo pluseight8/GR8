@@ -653,14 +653,14 @@ meta_wayland_pointer_constraint_calculate_effective_region (MetaWaylandPointerCo
       frame = meta_window_x11_get_frame (window);
       if (frame)
         {
+          MtkRectangle buffer_rect;
           int actual_width, actual_height;
 
           g_assert (meta_wayland_surface_is_xwayland (constraint->surface));
 
-          actual_width = window->buffer_rect.width - (frame->child_x +
-                                                      frame->right_width);
-          actual_height = window->buffer_rect.height - (frame->child_y +
-                                                        frame->bottom_height);
+          meta_window_get_buffer_rect (window, &buffer_rect);
+          actual_width = buffer_rect.width - (frame->child_x + frame->right_width);
+          actual_height = buffer_rect.height - (frame->child_y + frame->bottom_height);
           if (actual_width > 0 && actual_height > 0)
             {
               mtk_region_intersect_rectangle (region, &MTK_RECTANGLE_INIT (frame->child_x,

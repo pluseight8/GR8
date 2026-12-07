@@ -264,6 +264,13 @@ typedef struct
   int storage[8];
 } Gr8WindowRestoreGeometry;
 
+typedef struct
+{
+  int storage[4];
+} Gr8WindowBufferGeometry;
+
+G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
+G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
 G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
 G_STATIC_ASSERT (META_MAXIMIZE_VERTICAL == 2);
 G_STATIC_ASSERT (META_WINDOW_RESTORE_POSITION == 1);
@@ -294,6 +301,12 @@ void gr8_window_restore_geometry_update_maximize (const Gr8WindowRestoreGeometry
                                                    guint                           fields);
 void gr8_window_restore_geometry_scale_maximize (const Gr8WindowRestoreGeometry *state,
                                                   float                           scale);
+void gr8_window_buffer_geometry_init (Gr8WindowBufferGeometry *state);
+void gr8_window_buffer_geometry_finalize (Gr8WindowBufferGeometry *state);
+MtkRectangle gr8_window_buffer_geometry_read (const Gr8WindowBufferGeometry *state);
+gboolean gr8_window_buffer_geometry_update (const Gr8WindowBufferGeometry *state,
+                                             MtkRectangle                   rect,
+                                             guint                          fields);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -324,6 +337,7 @@ typedef struct _MetaWindowPrivate
   /* Requested geometry before constraints, in stage coordinates. */
   Gr8WindowUnconstrained unconstrained;
   Gr8WindowRestoreGeometry restore_geometry;
+  Gr8WindowBufferGeometry buffer_geometry;
 } MetaWindowPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (MetaWindow, meta_window, G_TYPE_OBJECT,
@@ -529,6 +543,7 @@ meta_window_finalize (GObject *object)
   gr8_window_geometry_finalize (&priv->geometry_state);
   gr8_window_unconstrained_finalize (&priv->unconstrained);
   gr8_window_restore_geometry_finalize (&priv->restore_geometry);
+  gr8_window_buffer_geometry_finalize (&priv->buffer_geometry);
 
   if (priv->transient_children)
     {
@@ -996,6 +1011,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_geometry_init (&priv->geometry_state);
   gr8_window_unconstrained_init (&priv->unconstrained);
   gr8_window_restore_geometry_init (&priv->restore_geometry);
+  gr8_window_buffer_geometry_init (&priv->buffer_geometry);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -4742,16 +4758,18 @@ gr8_notify_geometry (MetaWindow *window,
   if (meta_is_topic_enabled (META_DEBUG_WINDOW_STATE))
     {
       MtkRectangle rect = meta_window_config_get_rect (window->config);
+      MtkRectangle buffer_rect;
 
+      meta_window_get_buffer_rect (window, &buffer_rect);
       if (resized)
         meta_topic (META_DEBUG_WINDOW_STATE,
                     "Moved window %s resized: frame size=%dx%d, buffer size=%dx%d",
                     window->desc, rect.width, rect.height,
-                    window->buffer_rect.width, window->buffer_rect.height);
+                    buffer_rect.width, buffer_rect.height);
       else
         meta_topic (META_DEBUG_WINDOW_STATE,
                     "Moved window %s moved: frame position=%d, %d, buffer position=%d, %d",
-                    window->desc, rect.x, rect.y, window->buffer_rect.x, window->buffer_rect.y);
+                    window->desc, rect.x, rect.y, buffer_rect.x, buffer_rect.y);
     }
 
   g_signal_emit (window, window_signals[resized ? SIZE_CHANGED : POSITION_CHANGED], 0);
@@ -5218,7 +5236,20 @@ void
 meta_window_get_buffer_rect (const MetaWindow *window,
                              MtkRectangle     *rect)
 {
-  *rect = window->buffer_rect;
+  const MetaWindowPrivate *priv =
+    meta_window_get_instance_private ((MetaWindow *) window);
+
+  *rect = gr8_window_buffer_geometry_read (&priv->buffer_geometry);
+}
+
+gboolean
+meta_window_update_buffer_rect (MetaWindow             *window,
+                                 MtkRectangle            rect,
+                                 MetaWindowBufferFields  fields)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_buffer_geometry_update (&priv->buffer_geometry, rect, fields);
 }
 
 G_STATIC_ASSERT (sizeof (MetaFrameBorder) == 8);
@@ -5321,12 +5352,14 @@ meta_window_get_client_area_rect (MetaWindow   *window,
                                   MtkRectangle *rect)
 {
   MetaFrameBorders borders = { 0, };
+  MtkRectangle buffer_rect;
 #ifdef HAVE_XWAYLAND
   if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
     meta_window_x11_get_frame_borders (window, &borders);
 #endif
 
-  gr8_convert_frame_geometry (&window->buffer_rect, &borders.total,
+  meta_window_get_buffer_rect (window, &buffer_rect);
+  gr8_convert_frame_geometry (&buffer_rect, &borders.total,
                               GR8_BUFFER_TO_CLIENT_AREA, FALSE, rect);
 }
 

@@ -6,6 +6,9 @@ use crate::constraint_geometry::resize_with_gravity;
 use crate::geometry::Rectangle;
 use core::ffi::{c_int, c_uint};
 
+#[path = "window-buffer-geometry.rs"]
+mod window_buffer_geometry;
+
 #[path = "window-unconstrained.rs"]
 mod window_unconstrained;
 

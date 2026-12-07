@@ -651,6 +651,14 @@ other output while it remains maximized and restores its original size
 and the new position. It runs with real Wayland and XWayland clients on
 both Mutter builds.
 
+## Buffer geometry ownership
+
+The buffer owner tests check whole, size-only and origin-only updates and
+their change results. The native suite includes Wayland subsurfaces and
+viewport tests, fractional scale, pointer confinement, and XWayland frame
+and resize behavior. The exact-source frame/client/buffer comparison
+continues to exercise the coordinate conversions.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered

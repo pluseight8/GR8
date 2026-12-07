@@ -604,6 +604,13 @@ Scaling preserves the unbounded `INT_MAX` sentinel. Finite results use the
 original float precision and truncation, with saturation for values outside
 the C integer conversion range.
 
+[BufferGeometry](mutter/src/core/window-buffer-geometry.rs) owns the
+canonical window buffer rectangle in stage coordinates. Wayland updates the
+size and origin as pairs at their existing commit and placement points.
+X11 configuration and viewport rescaling replace the rectangle as a value.
+The public `meta_window_get_buffer_rect` still returns a copy. Wayland and
+X11 protocol-local state remains with its existing owners.
+
 These process-local counters have separate lifetimes from the Wayland
 configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -660,7 +667,7 @@ traces show the client buffer scale sequence 1, 2 and 1.
 
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
-| [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns the geometry generations, unconstrained rectangle and saved restore rectangles. Buffer geometry, placement state, size hints, edge constraints, visibility, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the buffer rectangle and the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
+| [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns the geometry generations, unconstrained and buffer rectangles, and saved restore rectangles. Placement state, size hints, edge constraints, visibility, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
 | [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Its focused and pointer-target windows are observed identities with unmanage handling. Rust owns the bounded focus transaction and both display timestamps. | Move the related source and target owners in separate slices. Reuse managed window identities and the backend handoffs. Move display registration and session teardown later. |
 | [MetaWorkspace](mutter/src/core/workspace-private.h) | Owns membership and MRU list nodes with borrowed windows. Rust owns the immutable work-area snapshots and builtin struts. The workspace borrows its manager and display. | Move membership and MRU with a single transaction across the affected workspace and window. |
 | [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | The final GObject owns the workspace collection and the scoped activation adapter. The active pointer identifies a workspace in the collection. Rust owns layout and independent activation, lifecycle and work-area generations. | Port the collection and active identity together after the workspace APIs can publish membership and notifications without exposing list links. |
@@ -736,7 +743,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 7384 | 218696 | 3.27% |
+| Mutter core and backends | 7456 | 218723 | 3.30% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -827,8 +827,8 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
 
   if (update_xwayland)
     {
-      meta_window_stage_to_protocol_rect (window, &window->buffer_rect,
-                                          &buffer_rect);
+      meta_window_get_buffer_rect (window, &buffer_rect);
+      meta_window_stage_to_protocol_rect (window, &buffer_rect, &buffer_rect);
       unconstrained_rect = meta_window_get_unconstrained_rect (window);
       meta_window_stage_to_protocol_rect (window, &unconstrained_rect,
                                           &unconstrained_rect);
@@ -873,8 +873,8 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
           meta_window_x11_set_client_rect (window_x11, &client_rect);
         }
 
-      meta_window_protocol_to_stage_rect (window, &buffer_rect,
-                                          &window->buffer_rect);
+      meta_window_protocol_to_stage_rect (window, &buffer_rect, &buffer_rect);
+      meta_window_update_buffer_rect (window, buffer_rect, META_WINDOW_BUFFER_RECT);
       meta_window_protocol_to_stage_rect (window, &unconstrained_rect,
                                           &unconstrained_rect);
       meta_window_update_unconstrained_rect (window, unconstrained_rect);
