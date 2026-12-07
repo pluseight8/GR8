@@ -702,6 +702,11 @@ only marks geometry dirty. The pending and applied owners exchange
 rectangle values inside Rust. Protocol validation and warnings retain
 their native order.
 
+Rust owns the pending XDG popup positioner and token and the
+receipt after application. Merging transfers the pending request.
+The native adapter keeps the `repositioned`, popup configure and
+surface configure wire order.
+
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -963,7 +968,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 11828 | 219232 | 5.12% |
+| Mutter core and backends | 11969 | 219255 | 5.18% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -65,3 +65,5 @@ mod deferred_state_change;
 mod suspend_observation;
 #[path = "../wayland/xdg-surface-geometry.rs"]
 mod xdg_surface_geometry;
+#[path = "../wayland/popup-reposition.rs"]
+mod popup_reposition;

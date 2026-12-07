@@ -852,6 +852,12 @@ The same probe covers pending request, reset, merge, derived dirty
 state and applied geometry. The size-hint probe checks the pending
 geometry used for bounds validation.
 
+## XDG popup reposition
+
+The archive probe compares 16,384 operations. The native Rust client
+checks zero and repeated tokens, queued requests, and closing with a
+request outstanding at 1× and 1.25×.
+
 ## Window compositor presentation
 
 The presentation probe compares 12,288 generated operations with the

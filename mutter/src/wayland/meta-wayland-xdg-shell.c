@@ -167,6 +167,21 @@ G_DEFINE_TYPE (MetaWaylandXdgToplevel,
                meta_wayland_xdg_toplevel,
                META_TYPE_WAYLAND_XDG_SURFACE);
 
+/* Rust popup reposition receipt boundary. */
+typedef struct
+{
+  uint32_t storage[2];
+} Gr8PopupRepositionReceipt;
+
+#pragma GCC visibility push(hidden)
+void gr8_popup_reposition_receipt_init (Gr8PopupRepositionReceipt *state);
+void gr8_popup_reposition_receipt_store (Gr8PopupRepositionReceipt *state,
+                                         uint32_t                   token);
+gboolean gr8_popup_reposition_receipt_get (const Gr8PopupRepositionReceipt *state,
+                                            uint32_t                       *token);
+void gr8_popup_reposition_receipt_clear (Gr8PopupRepositionReceipt *state);
+#pragma GCC visibility pop
+
 struct _MetaWaylandXdgPopup
 {
   MetaWaylandXdgSurface parent;
@@ -176,8 +191,7 @@ struct _MetaWaylandXdgPopup
   MetaWaylandSurface *parent_surface;
   gulong parent_surface_unmapped_handler_id;
 
-  uint32_t pending_reposition_token;
-  gboolean pending_repositioned;
+  Gr8PopupRepositionReceipt reposition_receipt;
 
   MetaWaylandPopup *popup;
 
@@ -1505,6 +1519,8 @@ meta_wayland_xdg_popup_apply_state (MetaWaylandSurfaceRole  *surface_role,
   MetaWaylandSurface *surface =
     meta_wayland_surface_role_get_surface (surface_role);
   MetaWindow *window = meta_wayland_surface_get_window (surface);
+  MetaWaylandXdgPositioner *requested_positioner;
+  uint32_t reposition_token;
 
   if (xdg_popup->setup.parent_surface)
     finish_popup_setup (xdg_popup);
@@ -1515,18 +1531,19 @@ meta_wayland_xdg_popup_apply_state (MetaWaylandSurfaceRole  *surface_role,
       return;
     }
 
-  if (pending->xdg_positioner)
+  if (gr8_pending_popup_reposition_get (&pending->popup_reposition,
+                                        &requested_positioner, &reposition_token))
     {
+      MetaWaylandXdgPositioner positioner = *requested_positioner;
       MetaWindow *parent_window;
       MetaPlacementRule placement_rule;
 
       parent_window = meta_wayland_surface_get_window (xdg_popup->parent_surface);
       placement_rule =
-        meta_wayland_xdg_positioner_to_placement (pending->xdg_positioner,
+        meta_wayland_xdg_positioner_to_placement (&positioner,
                                                   parent_window);
 
-      xdg_popup->pending_reposition_token = pending->xdg_popup_reposition_token;
-      xdg_popup->pending_repositioned = TRUE;
+      gr8_popup_reposition_receipt_store (&xdg_popup->reposition_receipt, reposition_token);
 
       scale_placement_rule (&placement_rule, surface);
 
@@ -1642,6 +1659,7 @@ meta_wayland_xdg_popup_configure (MetaWaylandShellSurface        *shell_surface,
     meta_wayland_surface_role_get_surface (surface_role);
   int geometry_scale;
   int x, y;
+  uint32_t reposition_token;
 
   if (!xdg_popup->resource)
     return;
@@ -1670,17 +1688,16 @@ meta_wayland_xdg_popup_configure (MetaWaylandShellSurface        *shell_surface,
                   configuration->serial,
                   configuration->width, configuration->height,
                   configuration->rel_x, configuration->rel_y,
-                  xdg_popup->pending_repositioned ? "yes" : "no");
+                  gr8_popup_reposition_receipt_get (&xdg_popup->reposition_receipt, NULL) ? "yes" : "no");
     }
 
   geometry_scale = meta_window_wayland_get_geometry_scale (parent_window);
   x = configuration->rel_x / geometry_scale;
   y = configuration->rel_y / geometry_scale;
-  if (xdg_popup->pending_repositioned)
+  if (gr8_popup_reposition_receipt_get (&xdg_popup->reposition_receipt, &reposition_token))
     {
-      xdg_popup_send_repositioned (xdg_popup->resource,
-                                   xdg_popup->pending_reposition_token);
-      xdg_popup->pending_repositioned = FALSE;
+      xdg_popup_send_repositioned (xdg_popup->resource, reposition_token);
+      gr8_popup_reposition_receipt_clear (&xdg_popup->reposition_receipt);
     }
   xdg_popup_send_configure (xdg_popup->resource,
                             x, y,
@@ -1809,6 +1826,7 @@ meta_wayland_xdg_popup_finalize (GObject *object)
 static void
 meta_wayland_xdg_popup_init (MetaWaylandXdgPopup *role)
 {
+  gr8_popup_reposition_receipt_init (&role->reposition_receipt);
 }
 
 static void

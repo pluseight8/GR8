@@ -42,7 +42,7 @@ jobs:
                 src/tests/native-kms-cursor-hotplug.c src/tests/test-client.c src/tests/test-runner.c \
                 src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
-                src/wayland/meta-wayland-xdg-shell.c \
+                src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
                 src/wayland/meta-xwayland-dnd.c \
                 src/x11/events.c src/x11/meta-sync-counter.c src/x11/meta-sync-counter.h \
@@ -82,6 +82,7 @@ jobs:
             checks/work-area-cache-parity.rs checks/workspace-work-area.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/pending-configure-ack-parity.rs checks/placement-parity.rs checks/pointer-rest-parity.rs \
+            checks/popup-reposition-parity.rs \
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
             checks/wayland-suspend-observation-parity.rs \
             checks/window-dispatch-parity.rs \
@@ -220,7 +221,7 @@ jobs:
           for probe in click-focus constraint constraint-geometry display-event-state display-ping display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp \
             focus-activation focus-appearance focus-selection \
-            modal-focus monitor-selection pending-configure-ack placement pointer-rest sticky-focus \
+            modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition sticky-focus \
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-first-show window-icon-geometry window-identity window-mapped-inhibition window-presentation \

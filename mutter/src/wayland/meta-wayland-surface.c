@@ -458,8 +458,6 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
 
   wl_list_init (&state->presentation_feedback_list);
 
-  state->xdg_popup_reposition_token = 0;
-
   state->drm_syncobj.acquire = NULL;
   state->drm_syncobj.release = NULL;
 
@@ -497,7 +495,7 @@ meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
   g_clear_pointer (&state->input_region, mtk_region_unref);
   g_clear_pointer (&state->opaque_region, mtk_region_unref);
   g_clear_pointer (&state->background_blur_region, mtk_region_unref);
-  g_clear_pointer (&state->xdg_positioner, g_free);
+  gr8_pending_popup_reposition_clear (&state->popup_reposition);
 
   g_clear_signal_handler (&state->buffer_destroy_handler_id, state->buffer);
   g_clear_object (&state->buffer);
@@ -656,12 +654,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
                        &from->presentation_feedback_list);
   wl_list_init (&from->presentation_feedback_list);
 
-  if (from->xdg_positioner)
-    {
-      g_clear_pointer (&to->xdg_positioner, g_free);
-      to->xdg_positioner = g_steal_pointer (&from->xdg_positioner);
-      to->xdg_popup_reposition_token = from->xdg_popup_reposition_token;
-    }
+  gr8_pending_popup_reposition_merge (&from->popup_reposition, &to->popup_reposition);
 
   g_set_object (&to->drm_syncobj.acquire, from->drm_syncobj.acquire);
   g_clear_object (&from->drm_syncobj.acquire);
@@ -691,6 +684,7 @@ static void
 meta_wayland_surface_state_init (MetaWaylandSurfaceState *state)
 {
   gr8_pending_xdg_geometry_init (&state->xdg_geometry);
+  gr8_pending_popup_reposition_init (&state->popup_reposition);
   meta_wayland_surface_state_set_default (state);
 }
 

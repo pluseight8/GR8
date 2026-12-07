@@ -70,6 +70,25 @@ struct _MetaWaylandSurfaceRoleClass
   MetaLogicalMonitor * (*get_preferred_scale_monitor) (MetaWaylandSurfaceRole *surface_role);
 };
 
+/* Rust pending popup reposition boundary. */
+typedef struct
+{
+  uintptr_t storage[2];
+} Gr8PendingPopupReposition;
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_popup_reposition_init (Gr8PendingPopupReposition *state);
+void gr8_pending_popup_reposition_clear (Gr8PendingPopupReposition *state);
+void gr8_pending_popup_reposition_store (Gr8PendingPopupReposition *state,
+                                         gpointer                   positioner,
+                                         uint32_t                   token);
+void gr8_pending_popup_reposition_merge (Gr8PendingPopupReposition *from,
+                                         Gr8PendingPopupReposition *to);
+gboolean gr8_pending_popup_reposition_get (const Gr8PendingPopupReposition *state,
+                                           MetaWaylandXdgPositioner      **positioner,
+                                           uint32_t                      *token);
+#pragma GCC visibility pop
+
 /* Rust pending xdg_toplevel size hints boundary. */
 typedef struct
 {
@@ -183,8 +202,7 @@ struct _MetaWaylandSurfaceState
   } derived;
 
   /* xdg_popup */
-  MetaWaylandXdgPositioner *xdg_positioner;
-  uint32_t xdg_popup_reposition_token;
+  Gr8PendingPopupReposition popup_reposition;
 
   /* Explicit Synchronization */
   struct {
