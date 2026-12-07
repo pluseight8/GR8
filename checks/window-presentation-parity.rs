@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Compare the exact Mutter 51.1 compositor publication branches.
+
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+const REFERENCE: &str = "9134e3a5869ce232bf95b77519005865747ba603:src/core/window.c";
+const STEPS: usize = 24;
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Operation {
+    action: c_uint,
+    pending: c_int,
+    buffer: c_int,
+    tied: c_int,
+    replacement: c_int,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+struct Observation {
+    trace: u64,
+    pending: c_int,
+    visible: c_int,
+}
+
+// SAFETY: Linux dynamic loader functions.
+unsafe extern "C" {
+    fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+fn section<'a>(source: &'a str, header: &str, end: &str) -> &'a str {
+    let tail = &source[source.find(header).expect("find pinned presentation block")..];
+    &tail[..tail.find(end).expect("find presentation block end")]
+}
+
+fn reference_wrappers(source: &str) -> String {
+    let show = section(
+        source,
+        "  if (!window->visible_to_compositor && window_has_buffer (window))",
+        "\n\n  /* We don't want to worry",
+    );
+    let hide = section(
+        &source[source.find("\nmeta_window_hide (").unwrap()..],
+        "  if (window->visible_to_compositor)",
+        "\n\n  did_hide",
+    );
+    let destroy = section(
+        &source[source.find("\nmeta_window_unmanage (").unwrap()..],
+        "  if (window->visible_to_compositor)",
+        "\n\n  meta_compositor_remove_window",
+    );
+    format!(
+        "static void reference_show (MetaWindow *window) {{\n{show}\n}}\n\
+         static void reference_hide (MetaWindow *window) {{\n{hide}\n}}\n\
+         static void reference_destroy (MetaWindow *window) {{\n{destroy}\n}}\n"
+    )
+}
+
+fn compare_library() -> CString {
+    let output = Command::new("git")
+        .args(["show", REFERENCE])
+        .output()
+        .expect("read pinned source");
+    assert!(output.status.success());
+    let original = String::from_utf8(output.stdout).expect("reference source UTF-8");
+    let port = fs::read_to_string("mutter/src/core/window.c").expect("read Rust-backed wrappers");
+    let wrappers = section(
+        &port,
+        "\nstatic void\nwindow_apply_presentation (",
+        "\nstatic void\nmeta_window_show (",
+    );
+    let directory = Path::new("build/window-presentation-parity");
+    fs::create_dir_all(directory).expect("create fixture directory");
+    let fixture = directory.join("fixture.c");
+    let library = directory.join("fixture.so");
+    fs::write(
+        &fixture,
+        format!(
+            "{HEADER}{}{wrappers}{DRIVER}",
+            reference_wrappers(&original)
+        ),
+    )
+    .expect("write fixture");
+    let flags = Command::new("pkg-config")
+        .args(["--cflags", "--libs", "gobject-2.0"])
+        .output()
+        .expect("GLib flags");
+    assert!(flags.status.success());
+    let flags = String::from_utf8(flags.stdout).expect("GLib flags UTF-8");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let object = std::env::var_os("GR8_PLACEMENT_OBJECT")
+        .unwrap_or_else(|| "build/mutter/src/gr8-placement.o".into());
+    assert!(
+        Command::new(compiler)
+            .args([
+                "-std=c17",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-fPIC",
+                "-shared",
+                "-Wl,-z,defs"
+            ])
+            .arg(fixture)
+            .arg(object)
+            .args(flags.split_whitespace())
+            .arg("-lm")
+            .arg("-o")
+            .arg(&library)
+            .status()
+            .expect("compile window presentation fixture")
+            .success()
+    );
+    CString::new(library.as_os_str().as_encoded_bytes()).expect("fixture library path")
+}
+
+fn main() {
+    let path = compare_library();
+    // SAFETY: The produced library remains loaded throughout all fixture calls.
+    let library = unsafe { dlopen(path.as_ptr(), 2) };
+    assert!(!library.is_null());
+    let load = |name: &CStr| {
+        // SAFETY: The fixture defines each requested NUL-terminated symbol.
+        let symbol = unsafe { dlsym(library, name.as_ptr()) };
+        assert!(!symbol.is_null());
+        symbol
+    };
+    type Probe = unsafe extern "C" fn(c_int, *const Operation, c_uint, *mut Observation);
+    type Check = unsafe extern "C" fn();
+    // SAFETY: The fixture implements these exact function signatures.
+    let (probe, lifetime, superseded) = unsafe {
+        (
+            std::mem::transmute::<*mut c_void, Probe>(load(c"run_presentation_fixture")),
+            std::mem::transmute::<*mut c_void, Check>(load(c"check_presentation_lifetimes")),
+            std::mem::transmute::<*mut c_void, Check>(load(c"check_replaced_visibility")),
+        )
+    };
+    let run = |original, operations: &[Operation]| {
+        let mut output = vec![Observation::default(); operations.len()];
+        // SAFETY: Both slices remain live and contain the declared length.
+        unsafe {
+            probe(
+                original,
+                operations.as_ptr(),
+                operations.len() as c_uint,
+                output.as_mut_ptr(),
+            )
+        };
+        output
+    };
+    let mut random = 0xc98e_6918_b872_e369u64;
+    let mut step = |bound: u64| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random % bound) as c_int
+    };
+    const CASES: usize = 512;
+    for sequence in 0..CASES {
+        let operations: [Operation; STEPS] = std::array::from_fn(|_| Operation {
+            action: step(3) as c_uint,
+            pending: step(6) - 1,
+            buffer: step(2),
+            tied: step(2),
+            replacement: -1,
+        });
+        assert_eq!(
+            run(0, &operations),
+            run(1, &operations),
+            "presentation sequence {sequence}"
+        );
+    }
+
+    let replace_in_show = Operation {
+        action: 0,
+        pending: 0,
+        buffer: 1,
+        tied: 0,
+        replacement: 3,
+    };
+    let hide = Operation {
+        action: 1,
+        pending: -1,
+        replacement: -1,
+        ..replace_in_show
+    };
+    let reference = run(1, &[replace_in_show, hide]);
+    let candidate = run(0, &[replace_in_show, hide]);
+    assert_eq!(reference[0].trace, candidate[0].trace);
+    assert_eq!(reference[0].pending, 4);
+    assert_eq!(candidate[0].pending, 3);
+    assert_ne!(reference[1].trace, candidate[1].trace);
+    assert_eq!(candidate[1].pending, 4);
+    // SAFETY: The fixtures create and release all of their GObjects.
+    unsafe {
+        superseded();
+        lifetime();
+    }
+    // SAFETY: No fixture functions will be called after this point.
+    assert_eq!(unsafe { dlclose(library) }, 0);
+    println!("{CASES} sequences of {STEPS} window presentation operations matched Mutter 51.1");
+    println!("Current visibility and pending effect survived synchronous replacement");
+    println!("Window, compositor and actor survived their native effect callback");
+}
+
+const HEADER: &str = r#"
+#include <glib-object.h>
+typedef GObject MetaCompositor;
+typedef enum {
+  META_COMP_EFFECT_CREATE, META_COMP_EFFECT_UNMINIMIZE, META_COMP_EFFECT_DESTROY,
+  META_COMP_EFFECT_MINIMIZE, META_COMP_EFFECT_NONE
+} MetaCompEffect;
+typedef enum { GR8_PRESENT_SHOW, GR8_PRESENT_HIDE, GR8_PRESENT_DESTROY } Gr8PresentationAction;
+typedef struct { guint64 storage[3]; } Gr8WindowPresentation;
+typedef struct { Gr8WindowPresentation presentation; } MetaWindowPrivate;
+typedef struct { MetaCompositor *compositor; } MetaDisplay;
+typedef struct _MetaWindow MetaWindow;
+typedef struct {
+  MetaWindow *window;
+  MetaCompositor *compositor;
+  GObject *actor;
+  gboolean window_finalized, compositor_finalized, actor_finalized;
+} Owners;
+struct _MetaWindow {
+  GObject parent;
+  MetaWindowPrivate priv;
+  MetaDisplay *display;
+  GObject *actor;
+  gboolean original, visible_to_compositor, buffer, tied, replace_before;
+  int pending_compositor_effect, replacement;
+  guint64 trace;
+  guint applied;
+  Owners *release;
+};
+typedef GObjectClass MetaWindowClass;
+G_DEFINE_TYPE (MetaWindow, meta_window, G_TYPE_OBJECT)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaWindow, g_object_unref)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaCompositor, g_object_unref)
+static void meta_window_class_init (MetaWindowClass *klass) { (void) klass; }
+static void meta_window_init (MetaWindow *window) { (void) window; }
+
+typedef struct { guint action; int pending, buffer, tied, replacement; } Operation;
+typedef struct { guint64 trace; int pending; gboolean visible; } Observation;
+
+void gr8_window_presentation_init (Gr8WindowPresentation *);
+gboolean gr8_window_presentation_visible (const Gr8WindowPresentation *);
+int gr8_window_presentation_pending (const Gr8WindowPresentation *);
+void gr8_window_presentation_set_pending (const Gr8WindowPresentation *, int);
+void gr8_window_presentation_publish (const Gr8WindowPresentation *, MetaWindow *, guint,
+                                      gboolean (*) (MetaWindow *), gboolean (*) (MetaWindow *),
+                                      void (*) (MetaWindow *, gboolean, int));
+
+static void window_publish_to_compositor (MetaWindow *, Gr8PresentationAction);
+#define meta_window_get_instance_private(window) (&(window)->priv)
+static GObject *meta_window_get_compositor_private (MetaWindow *window) { return window->actor; }
+static gboolean visible (MetaWindow *window) {
+  return window->original ? window->visible_to_compositor : gr8_window_presentation_visible (&window->priv.presentation);
+}
+static int pending (MetaWindow *window) {
+  return window->original ? window->pending_compositor_effect : gr8_window_presentation_pending (&window->priv.presentation);
+}
+static void set_pending (MetaWindow *window, int effect) {
+  if (window->original)
+    window->pending_compositor_effect = effect;
+  else
+    gr8_window_presentation_set_pending (&window->priv.presentation, effect);
+}
+static void record (MetaWindow *window, guint event) {
+  window->trace = (window->trace << 8) | event | (visible (window) ? 8 : 0) | pending (window);
+}
+static gboolean window_has_buffer (MetaWindow *window) {
+  record (window, 0x10);
+  return window->buffer;
+}
+static gboolean meta_window_is_tied_to_drag (MetaWindow *window) {
+  record (window, 0x20);
+  if (window->replace_before) {
+    window->replace_before = FALSE;
+    window_publish_to_compositor (window, GR8_PRESENT_HIDE);
+  }
+  return window->tied;
+}
+static void emit_effect (MetaWindow *window, guint code, MetaCompEffect effect) {
+  record (window, code + effect * 0x10);
+  window->applied++;
+  if (window->replacement >= 0)
+    set_pending (window, window->replacement);
+  if (window->release) {
+    Owners *owners = window->release;
+    g_clear_object (&owners->window);
+    g_clear_object (&owners->compositor);
+    g_clear_object (&owners->actor);
+    g_assert_false (owners->window_finalized);
+    g_assert_false (owners->compositor_finalized);
+    g_assert_false (owners->actor_finalized);
+  }
+}
+static void meta_compositor_show_window (MetaCompositor *compositor, MetaWindow *window,
+                                         MetaCompEffect effect) {
+  g_assert_true (compositor == window->display->compositor);
+  emit_effect (window, 0x30, effect);
+}
+static void meta_compositor_hide_window (MetaCompositor *compositor, MetaWindow *window,
+                                         MetaCompEffect effect) {
+  g_assert_true (compositor == window->display->compositor);
+  emit_effect (window, 0x80, effect);
+}
+"#;
+
+const DRIVER: &str = r#"
+static MetaWindow *new_window (MetaDisplay *display, GObject *actor, gboolean original) {
+  MetaWindow *window = g_object_new (meta_window_get_type (), NULL);
+  window->display = display;
+  window->actor = actor;
+  window->original = original;
+  window->replacement = -1;
+  gr8_window_presentation_init (&window->priv.presentation);
+  set_pending (window, META_COMP_EFFECT_NONE);
+  return window;
+}
+
+void run_presentation_fixture (gboolean original, const Operation *operations, guint len,
+                                Observation *observations) {
+  g_autoptr (MetaCompositor) compositor = g_object_new (G_TYPE_OBJECT, NULL);
+  g_autoptr (GObject) actor = g_object_new (G_TYPE_OBJECT, NULL);
+  MetaDisplay display = { compositor };
+  g_autoptr (MetaWindow) window = new_window (&display, actor, original);
+  for (guint i = 0; i < len; i++) {
+    const Operation *operation = &operations[i];
+    window->trace = 0;
+    window->buffer = operation->buffer;
+    window->tied = operation->tied;
+    window->replacement = operation->replacement;
+    if (operation->pending >= 0)
+      set_pending (window, operation->pending);
+    if (!original) {
+      window_publish_to_compositor (window, operation->action);
+    } else {
+      switch (operation->action) {
+        case GR8_PRESENT_SHOW: reference_show (window); break;
+        case GR8_PRESENT_HIDE: reference_hide (window); break;
+        case GR8_PRESENT_DESTROY: reference_destroy (window); break;
+        default: g_assert_not_reached ();
+      }
+    }
+    observations[i] = (Observation) { window->trace, pending (window), visible (window) };
+  }
+}
+
+static void finalized (gpointer data, GObject *object) {
+  (void) object;
+  *(gboolean *) data = TRUE;
+}
+
+void check_presentation_lifetimes (void) {
+  Owners owners = { 0 };
+  owners.actor = g_object_new (G_TYPE_OBJECT, NULL);
+  owners.compositor = g_object_new (G_TYPE_OBJECT, NULL);
+  MetaDisplay display = { owners.compositor };
+  owners.window = new_window (&display, owners.actor, FALSE);
+  owners.window->buffer = TRUE;
+  owners.window->release = &owners;
+  g_object_weak_ref (owners.actor, finalized, &owners.actor_finalized);
+  g_object_weak_ref (G_OBJECT (owners.compositor), finalized, &owners.compositor_finalized);
+  g_object_weak_ref (G_OBJECT (owners.window), finalized, &owners.window_finalized);
+  window_publish_to_compositor (owners.window, GR8_PRESENT_SHOW);
+  g_assert_true (owners.window_finalized);
+  g_assert_true (owners.compositor_finalized);
+  g_assert_true (owners.actor_finalized);
+}
+
+void check_replaced_visibility (void) {
+  g_autoptr (MetaCompositor) compositor = g_object_new (G_TYPE_OBJECT, NULL);
+  g_autoptr (GObject) actor = g_object_new (G_TYPE_OBJECT, NULL);
+  MetaDisplay display = { compositor };
+  g_autoptr (MetaWindow) window = new_window (&display, actor, FALSE);
+  window->buffer = TRUE;
+  window->replace_before = TRUE;
+  window_publish_to_compositor (window, GR8_PRESENT_SHOW);
+  g_assert_false (visible (window));
+  g_assert_cmpuint (window->applied, ==, 1);
+}
+"#;

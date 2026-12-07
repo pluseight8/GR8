@@ -835,6 +835,17 @@ operations for the deferred state-change marker. It compares geometry
 and move flags through immediate and deferred moves, matched and
 missing acknowledgments, repeated commits and unrelated flag changes.
 
+## Window compositor presentation
+
+The presentation probe compares 12,288 generated operations with the
+archived show, hide and unmanage code. It covers buffer readiness,
+drag-suppressed effects and pending effects. Directed tests retain native
+objects through the effect and check that a newer queued effect survives
+a nested publication. The mixed Wayland and XWayland window-queue
+fixture observes the same hide and restore batches through native actors.
+The privileged KMS cursor-hotplug test was built on both trees. Its
+runtime requires a disposable KMS environment.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions

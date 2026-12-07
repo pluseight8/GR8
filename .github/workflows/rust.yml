@@ -29,7 +29,7 @@ jobs:
             | diff -u <(printf '%s\n' mtk/mtk/mtk-rectangle.c \
                 src/backends/meta-logical-monitor-private.h src/backends/meta-logical-monitor.c \
                 src/backends/meta-monitor-manager.c \
-                src/compositor/compositor.c src/compositor/edge-resistance.c \
+                src/compositor/compositor.c src/compositor/edge-resistance.c src/compositor/meta-compositor-view.c \
                 src/compositor/meta-window-actor-x11.c src/compositor/meta-window-drag.c \
                 src/core/boxes-private.h src/core/boxes.c src/core/constraints.c src/core/constraints.h \
                 src/core/delete.c src/core/display-private.h src/core/display.c \
@@ -39,7 +39,7 @@ jobs:
                 src/core/place.c src/core/stack.c \
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
                 src/core/workspace-private.h src/core/workspace.c \
-                src/tests/test-client.c src/tests/test-runner.c \
+                src/tests/native-kms-cursor-hotplug.c src/tests/test-client.c src/tests/test-runner.c \
                 src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-xdg-shell.c \
@@ -84,7 +84,7 @@ jobs:
             checks/window-frame-extents-parity.rs checks/window-geometry-parity.rs \
             checks/window-geometry-scale-parity.rs checks/workspace-layout-parity.rs \
             checks/window-auto-maximize-parity.rs checks/window-icon-geometry-parity.rs \
-            checks/window-mapped-inhibition-parity.rs \
+            checks/window-mapped-inhibition-parity.rs checks/window-presentation-parity.rs \
             checks/window-requested-geometry-parity.rs \
             checks/window-restore-ownership-parity.rs \
             checks/window-queue-parity.rs checks/window-queue-signals.rs \
@@ -210,7 +210,7 @@ jobs:
             modal-focus monitor-selection pending-configure-ack placement pointer-rest sticky-focus \
             wayland-configure-queue wayland-configure-snapshots \
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
-            window-auto-maximize window-icon-geometry window-mapped-inhibition \
+            window-auto-maximize window-icon-geometry window-mapped-inhibition window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-suspend-state \
             workspace-layout workspace-lifecycle xdg-toplevel-size-hints; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"

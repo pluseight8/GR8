@@ -109,6 +109,13 @@
 
 #define SUSPEND_HIDDEN_TIMEOUT_S 3
 
+typedef enum
+{
+  GR8_PRESENT_SHOW,
+  GR8_PRESENT_HIDE,
+  GR8_PRESENT_DESTROY,
+} Gr8PresentationAction;
+
 /* Each window has a "stamp" which is a non-recycled 64-bit ID. They
  * start after the end of the XID space so that, for stacking
  * we can keep a guint64 that represents one or the other
@@ -124,6 +131,8 @@ static void     meta_window_set_above     (MetaWindow     *window,
 static void     meta_window_constructed   (GObject *object);
 static void     meta_window_show          (MetaWindow     *window);
 static void     meta_window_hide          (MetaWindow     *window);
+static void     window_publish_to_compositor (MetaWindow            *window,
+                                               Gr8PresentationAction action);
 
 static void     meta_window_save_rect         (MetaWindow    *window);
 
@@ -293,6 +302,11 @@ typedef struct
   guint storage;
 } Gr8WindowQueue;
 
+typedef struct
+{
+  guint64 storage[3];
+} Gr8WindowPresentation;
+
 typedef void (* Gr8QueueEffect) (MetaDisplay   *display,
                                   MetaWindow    *window,
                                   MetaQueueType  queue_types);
@@ -317,6 +331,22 @@ enum
 G_STATIC_ASSERT (META_WINDOW_SUSPEND_STATE_ACTIVE == 1);
 G_STATIC_ASSERT (META_WINDOW_SUSPEND_STATE_HIDDEN == 2);
 G_STATIC_ASSERT (META_WINDOW_SUSPEND_STATE_SUSPENDED == 3);
+G_STATIC_ASSERT (GR8_PRESENT_SHOW == 0);
+G_STATIC_ASSERT (GR8_PRESENT_HIDE == 1);
+G_STATIC_ASSERT (GR8_PRESENT_DESTROY == 2);
+G_STATIC_ASSERT (META_COMP_EFFECT_CREATE == 0);
+G_STATIC_ASSERT (META_COMP_EFFECT_UNMINIMIZE == 1);
+G_STATIC_ASSERT (META_COMP_EFFECT_DESTROY == 2);
+G_STATIC_ASSERT (META_COMP_EFFECT_MINIMIZE == 3);
+G_STATIC_ASSERT (META_COMP_EFFECT_NONE == 4);
+G_STATIC_ASSERT (sizeof (MetaQueueType) == sizeof (guint));
+G_STATIC_ASSERT (META_QUEUE_CALC_SHOWING == 1);
+G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
+G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
+G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
+G_STATIC_ASSERT (META_MAXIMIZE_VERTICAL == 2);
+G_STATIC_ASSERT (META_WINDOW_RESTORE_POSITION == 1);
+G_STATIC_ASSERT (META_WINDOW_RESTORE_SIZE == 2);
 
 typedef struct
 {
@@ -327,15 +357,6 @@ typedef struct
 {
   int16_t storage[5];
 } Gr8WindowFrameExtents;
-
-G_STATIC_ASSERT (sizeof (MetaQueueType) == sizeof (guint));
-G_STATIC_ASSERT (META_QUEUE_CALC_SHOWING == 1);
-G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
-G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
-G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
-G_STATIC_ASSERT (META_MAXIMIZE_VERTICAL == 2);
-G_STATIC_ASSERT (META_WINDOW_RESTORE_POSITION == 1);
-G_STATIC_ASSERT (META_WINDOW_RESTORE_SIZE == 2);
 
 #pragma GCC visibility push(hidden)
 void gr8_window_unconstrained_init (Gr8WindowUnconstrained *state);
@@ -440,11 +461,26 @@ void gr8_window_queue_flush_showing (const Gr8WindowQueue *state,
                                       MetaWindow          *window,
                                       Gr8QueueEffect       flush);
 void gr8_window_queue_complete_showing (const Gr8WindowQueue *state);
+void gr8_window_presentation_init (Gr8WindowPresentation *state);
+gboolean gr8_window_presentation_visible (const Gr8WindowPresentation *state);
+gboolean gr8_window_presentation_registered (const Gr8WindowPresentation *state);
+void gr8_window_presentation_set_registered (const Gr8WindowPresentation *state,
+                                               gboolean                     registered);
+int gr8_window_presentation_pending (const Gr8WindowPresentation *state);
+void gr8_window_presentation_set_pending (const Gr8WindowPresentation *state,
+                                            int                          effect);
+void gr8_window_presentation_publish (const Gr8WindowPresentation *state,
+                                       MetaWindow                  *window,
+                                       guint                        action,
+                                       gboolean                  (* has_buffer) (MetaWindow *),
+                                       gboolean                  (* tied_to_drag) (MetaWindow *),
+                                       void                      (* apply) (MetaWindow *, gboolean, int));
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
 {
   Gr8WindowQueue queue;
+  Gr8WindowPresentation presentation;
   Gr8WindowSuspend suspend;
 
   GPtrArray *transient_children;
@@ -798,7 +834,7 @@ meta_window_get_property (GObject         *object,
       g_value_set_object (value, window->display);
       break;
     case PROP_EFFECT:
-      g_value_set_int (value, window->pending_compositor_effect);
+      g_value_set_int (value, gr8_window_presentation_pending (&priv->presentation));
       break;
     case PROP_SUSPEND_STATE:
       g_value_set_enum (value, gr8_window_suspend_state (&priv->suspend));
@@ -831,6 +867,7 @@ meta_window_set_property (GObject         *object,
                           GParamSpec      *pspec)
 {
   MetaWindow *window = META_WINDOW (object);
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
   switch (prop_id)
     {
@@ -838,7 +875,8 @@ meta_window_set_property (GObject         *object,
       window->display = g_value_get_object (value);
       break;
     case PROP_EFFECT:
-      window->pending_compositor_effect = g_value_get_int (value);
+      gr8_window_presentation_set_pending (&priv->presentation,
+                                            g_value_get_int (value));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -1154,6 +1192,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_edge_constraints_init (&priv->edge_constraints);
   gr8_window_frame_extents_init (&priv->frame_extents);
   gr8_window_queue_init (&priv->queue);
+  gr8_window_presentation_init (&priv->presentation);
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
@@ -1436,6 +1475,7 @@ static void
 meta_window_constructed (GObject *object)
 {
   MetaWindow *window = META_WINDOW (object);
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
   MetaDisplay *display = window->display;
   MetaContext *context = meta_display_get_context (display);
   MetaBackend *backend = meta_context_get_backend (context);
@@ -1482,8 +1522,6 @@ meta_window_constructed (GObject *object)
   window->initially_iconic = FALSE;
   meta_window_set_minimized_state (window, FALSE);
   window->iconic = FALSE;
-  window->known_to_compositor = FALSE;
-  window->visible_to_compositor = FALSE;
   /* if already mapped, no need to worry about focus-on-first-time-showing */
   window->showing_for_first_time = !window->mapped;
   /* if already mapped we don't want to do the placement thing;
@@ -1754,7 +1792,7 @@ meta_window_constructed (GObject *object)
     }
 
   meta_compositor_add_window (display->compositor, window);
-  window->known_to_compositor = TRUE;
+  gr8_window_presentation_set_registered (&priv->presentation, TRUE);
 
   /* Sync stack changes */
   meta_stack_thaw (display->stack);
@@ -1847,15 +1885,9 @@ meta_window_unmanage (MetaWindow  *window,
 
   meta_window_free_delete_dialog (window);
 
-  if (window->visible_to_compositor)
-    {
-      window->visible_to_compositor = FALSE;
-      meta_compositor_hide_window (window->display->compositor, window,
-                                   META_COMP_EFFECT_DESTROY);
-    }
-
+  window_publish_to_compositor (window, GR8_PRESENT_DESTROY);
   meta_compositor_remove_window (window->display->compositor, window);
-  window->known_to_compositor = FALSE;
+  gr8_window_presentation_set_registered (&priv->presentation, FALSE);
 
   meta_display_unregister_stamp (window->display, window->stamp);
 
@@ -2713,6 +2745,41 @@ meta_window_is_tied_to_drag (MetaWindow *window)
   return window_actor && meta_window_actor_is_tied_to_drag (window_actor);
 }
 
+gboolean
+meta_window_is_visible_to_compositor (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_presentation_visible (&priv->presentation);
+}
+
+static void
+window_apply_presentation (MetaWindow *window,
+                            gboolean    visible,
+                            int         effect)
+{
+  g_autoptr (MetaCompositor) compositor = g_object_ref (window->display->compositor);
+  GObject *actor = meta_window_get_compositor_private (window);
+  g_autoptr (GObject) held_actor = actor ? g_object_ref (actor) : NULL;
+
+  if (visible)
+    meta_compositor_show_window (compositor, window, effect);
+  else
+    meta_compositor_hide_window (compositor, window, effect);
+}
+
+static void
+window_publish_to_compositor (MetaWindow            *window,
+                              Gr8PresentationAction action)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+
+  gr8_window_presentation_publish (&priv->presentation, held_window, action,
+                                    window_has_buffer, meta_window_is_tied_to_drag,
+                                    window_apply_presentation);
+}
+
 static void
 meta_window_show (MetaWindow *window)
 {
@@ -2841,31 +2908,9 @@ meta_window_show (MetaWindow *window)
       set_wm_state (window);
     }
 
-  if (!window->visible_to_compositor && window_has_buffer (window))
-    {
-      MetaCompEffect effect = META_COMP_EFFECT_NONE;
-
-      window->visible_to_compositor = TRUE;
-
-      switch (window->pending_compositor_effect)
-        {
-        case META_COMP_EFFECT_CREATE:
-        case META_COMP_EFFECT_UNMINIMIZE:
-          effect = window->pending_compositor_effect;
-          break;
-        case META_COMP_EFFECT_NONE:
-        case META_COMP_EFFECT_DESTROY:
-        case META_COMP_EFFECT_MINIMIZE:
-          break;
-        }
-
-      if (meta_window_is_tied_to_drag (window))
-        effect = META_COMP_EFFECT_NONE;
-
-      meta_compositor_show_window (window->display->compositor,
-                                   window, effect);
-      window->pending_compositor_effect = META_COMP_EFFECT_NONE;
-    }
+  window_publish_to_compositor (window, GR8_PRESENT_SHOW);
+  if (window->unmanaging)
+    return;
 
   /* We don't want to worry about all cases from inside
    * implement_showing(); we only want to worry about focus if this
@@ -2931,30 +2976,9 @@ meta_window_hide (MetaWindow *window)
   meta_topic (META_DEBUG_WINDOW_STATE,
               "Hiding window %s", window->desc);
 
-  if (window->visible_to_compositor)
-    {
-      MetaCompEffect effect = META_COMP_EFFECT_NONE;
-
-      window->visible_to_compositor = FALSE;
-
-      switch (window->pending_compositor_effect)
-        {
-        case META_COMP_EFFECT_CREATE:
-        case META_COMP_EFFECT_UNMINIMIZE:
-        case META_COMP_EFFECT_NONE:
-          break;
-        case META_COMP_EFFECT_DESTROY:
-        case META_COMP_EFFECT_MINIMIZE:
-          effect = window->pending_compositor_effect;
-          break;
-        }
-
-      if (meta_window_is_tied_to_drag (window))
-        effect = META_COMP_EFFECT_NONE;
-
-      meta_compositor_hide_window (window->display->compositor, window, effect);
-      window->pending_compositor_effect = META_COMP_EFFECT_NONE;
-    }
+  window_publish_to_compositor (window, GR8_PRESENT_HIDE);
+  if (window->unmanaging)
+    return;
 
   did_hide = FALSE;
 
@@ -3039,8 +3063,11 @@ meta_window_set_minimized_state (MetaWindow *window,
 void
 meta_window_minimize (MetaWindow  *window)
 {
+  MetaWindowPrivate *priv;
+
   g_return_if_fail (META_IS_WINDOW (window));
   g_return_if_fail (!window->override_redirect);
+  priv = meta_window_get_instance_private (window);
 
   if (!window->has_minimize_func)
     {
@@ -3051,7 +3078,8 @@ meta_window_minimize (MetaWindow  *window)
 
   if (meta_window_set_minimized_state (window, TRUE))
     {
-      window->pending_compositor_effect = META_COMP_EFFECT_MINIMIZE;
+      gr8_window_presentation_set_pending (&priv->presentation,
+                                            META_COMP_EFFECT_MINIMIZE);
       meta_window_queue (window, META_QUEUE_CALC_SHOWING);
 
       meta_window_foreach_transient (window,
@@ -3078,11 +3106,14 @@ meta_window_minimize (MetaWindow  *window)
 void
 meta_window_unminimize (MetaWindow  *window)
 {
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
   g_return_if_fail (!window->override_redirect);
 
   if (meta_window_set_minimized_state (window, FALSE))
     {
-      window->pending_compositor_effect = META_COMP_EFFECT_UNMINIMIZE;
+      gr8_window_presentation_set_pending (&priv->presentation,
+                                            META_COMP_EFFECT_UNMINIMIZE);
       meta_window_queue (window, META_QUEUE_CALC_SHOWING);
 
       meta_window_foreach_transient (window,
@@ -5043,9 +5074,13 @@ gr8_apply_geometry_effect (gpointer     context,
         break;
       }
     case GR8_GEOMETRY_SYNC_COMPOSITOR:
-      if (window->known_to_compositor)
-        meta_compositor_sync_window_geometry (window->display->compositor,
-                                              window, geometry->did_placement);
+      {
+        MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+        if (gr8_window_presentation_registered (&priv->presentation))
+          meta_compositor_sync_window_geometry (window->display->compositor,
+                                                window, geometry->did_placement);
+      }
       break;
     case GR8_GEOMETRY_REFRESH_MONITOR:
       gr8_refresh_geometry_monitor (operation, geometry->monitor_flags,

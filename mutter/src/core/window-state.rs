@@ -11,6 +11,9 @@ mod window_auto_maximize;
 #[path = "window-mapped-inhibition.rs"]
 mod window_mapped_inhibition;
 
+#[path = "window-presentation.rs"]
+mod window_presentation;
+
 #[path = "window-queue.rs"]
 mod window_queue;
 

@@ -94,9 +94,12 @@ meta_test_cursor_hotplug (void)
 
   while (TRUE)
     {
+      GObject *actor;
+
       window = meta_find_window_from_title (test_context,
                                             "kms-cursor-hotplug-helper");
-      if (window && window->visible_to_compositor)
+      actor = window ? meta_window_get_compositor_private (window) : NULL;
+      if (actor && clutter_actor_is_visible (CLUTTER_ACTOR (actor)))
         break;
       g_main_context_iteration (NULL, TRUE);
     }

@@ -23,9 +23,10 @@ inventory and evidence.
    cache, membership and MRU. Carry these ownership contracts through the
    lifecycle port and validate physical input and outputs.
 4. **Window lifecycle.** Rust owns mapping inhibition, first-show
-   maximization, suspension and pending visibility and geometry work.
-   Move presentation, registration and teardown in stages that preserve
-   object lifetimes and focus handoff on both backends.
+   maximization, suspension, pending visibility and geometry work, and
+   compositor presentation. Move first-show focus state, registration
+   and teardown in stages that preserve object lifetimes and focus
+   handoff on both backends.
 
 ## Remaining compositor and desktop
 

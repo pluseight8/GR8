@@ -2,10 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `f1372794cd32442998bf93229d475c584075eb96`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47886717434)
-  passed both jobs after adding a presentation barrier to the
-  XWayland unminimize test. The earlier
+- Latest hosted-green revision: `376e50e48fcf0b448fd9ae65ce386d1e673aa0d3`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47888444843)
+  passed both jobs for the pending Wayland acknowledgment. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -259,6 +258,15 @@
   comparisons and the 54-event wire comparison. The workspace passed
   134 Rust tests. The isolated Shell trace matched 73 events against
   the preceding GR8 revision, and Super and swipe checks matched the pin.
+- Rust owns compositor registration, visibility and pending presentation
+  effects. A newer reentrant effect remains queued after the outer
+  publication finishes. Native adapters retain the active objects for the
+  duration of the effect. The reference probe matched 12,288 generated
+  operations. Both builds passed 15 selected native scenarios, the mixed
+  Wayland and XWayland queue trace, and four ELF/GIR comparisons. The
+  workspace passed 136 Rust tests. The isolated Shell Super and swipe
+  checks matched the reference. The privileged KMS cursor test compiled
+  on both builds, with runtime coverage still pending.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -286,15 +294,15 @@
   comparator tests passed.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the compositor presentation owner and then the
-  first-show focus state. Follow with the X11 display protocol owners.
+- Next action: move first-show focus state and transient family ownership.
+  Follow with the X11 display protocol owners.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.32% |
+| Mutter core and backends | 4.40% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

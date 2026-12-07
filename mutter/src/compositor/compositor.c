@@ -692,7 +692,7 @@ update_top_window_actor (MetaCompositor *compositor)
       MtkRectangle buffer_rect;
       MtkRectangle display_rect = { 0 };
 
-      if (!window->visible_to_compositor)
+      if (!meta_window_is_visible_to_compositor (window))
         continue;
 
       meta_window_get_buffer_rect (window, &buffer_rect);
