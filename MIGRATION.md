@@ -924,6 +924,10 @@ Rust owns expected X11 unmaps, outstanding reparents and the
 focus-restoration latch. X11 still issues frame operations and applies
 focus, geometry and withdrawal effects in their original order.
 
+Rust owns per-window struts. It publishes the complete snapshot after
+the native property read and invalidates a superseded update during
+reentry or teardown. X11 decoding and work-area notifications stay native.
+
 The managed XID table also drives X11 display disposal. It captures
 references in GLib bucket iteration order, with a reference per client,
 frame or user-time alias. Window unmanage can emit synchronous callbacks
@@ -952,7 +956,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 11456 | 219152 | 4.97% |
+| Mutter core and backends | 11571 | 219197 | 5.01% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

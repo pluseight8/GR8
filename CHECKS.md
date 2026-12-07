@@ -943,6 +943,12 @@ unmap, reparent and map order through decoration changes, focus on
 detach and real withdrawal. Focus immediately after reattach varied
 on both builds and is recorded separately.
 
+## Per-window struts
+
+The archive probe compares 12,288 operations. The native XWayland dock
+exercises partial and legacy hints, fallback, removal and withdrawal on
+monitors at 1×, 1.25×, 1.5× and 2×.
+
 ## Managed window stamps
 
 The identity allocator probe compares 4,096 archived operations,

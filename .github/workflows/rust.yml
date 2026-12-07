@@ -93,7 +93,7 @@ jobs:
             checks/window-requested-geometry-parity.rs \
             checks/window-restore-ownership-parity.rs \
             checks/window-queue-parity.rs checks/window-queue-signals.rs \
-            checks/window-suspend-state-parity.rs checks/window-suspend-signals.rs \
+            checks/window-suspend-state-parity.rs checks/window-suspend-signals.rs checks/window-struts-parity.rs \
             checks/window-transient-parity.rs checks/window-transient-signals.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
@@ -222,7 +222,7 @@ jobs:
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-first-show window-icon-geometry window-identity window-mapped-inhibition window-presentation \
-            window-queue window-requested-geometry window-restore-ownership window-suspend-state window-transient \
+            window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
             x11-group-registry x11-server-focus x11-sync-alarms; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"

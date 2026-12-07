@@ -1386,20 +1386,21 @@ meta_window_x11_move_resize_internal (MetaWindow                *window,
 static gboolean
 meta_window_x11_update_struts (MetaWindow *window)
 {
-  g_autoslist (MetaStrut) old_struts = NULL;
-  GSList *new_struts;
-  GSList *old_iter, *new_iter;
+  MetaStrut new_struts[META_WINDOW_MAX_STRUTS] = { 0 };
+  gsize n_struts = 0;
   uint32_t *struts = NULL;
   int nitems;
-  gboolean changed;
+  guint64 ticket;
 
   g_return_val_if_fail (!window->override_redirect, FALSE);
 
   meta_topic (META_DEBUG_X11, "Updating struts for %s", window->desc);
 
+  if (window->unmanaging || window->display->closing)
+    return FALSE;
+
   Window xwindow = meta_window_x11_get_xwindow (window);
-  old_struts = g_steal_pointer (&window->struts);
-  new_struts = NULL;
+  ticket = meta_window_begin_struts (window);
 
   if (meta_prop_get_cardinal_list (window->display->x11_display,
                                    xwindow,
@@ -1438,7 +1439,7 @@ meta_window_x11_update_struts (MetaWindow *window)
                                                    &thickness,
                                                    MTK_ROUNDING_STRATEGY_GROW);
 
-              temp = g_new0 (MetaStrut, 1);
+              temp = &new_struts[n_struts++];
               temp->side = 1 << i; /* See MetaSide def.  Matches nicely, eh? */
               meta_display_get_size (window->display,
                                      &temp->rect.width, &temp->rect.height);
@@ -1463,8 +1464,6 @@ meta_window_x11_update_struts (MetaWindow *window)
                 default:
                   g_assert_not_reached ();
                 }
-
-              new_struts = g_slist_prepend (new_struts, temp);
             }
 
           meta_topic (META_DEBUG_X11,
@@ -1482,7 +1481,10 @@ meta_window_x11_update_struts (MetaWindow *window)
                   window->desc);
     }
 
-  if (!new_struts &&
+  if (window->unmanaging || window->display->closing)
+    return FALSE;
+
+  if (n_struts == 0 &&
       meta_prop_get_cardinal_list (window->display->x11_display,
                                    xwindow,
                                    window->display->x11_display->atom__NET_WM_STRUT,
@@ -1510,7 +1512,7 @@ meta_window_x11_update_struts (MetaWindow *window)
                                                    &thickness, NULL,
                                                    MTK_ROUNDING_STRATEGY_GROW);
 
-              temp = g_new0 (MetaStrut, 1);
+              temp = &new_struts[n_struts++];
               temp->side = 1 << i;
               meta_display_get_size (window->display,
                                      &temp->rect.width, &temp->rect.height);
@@ -1531,8 +1533,6 @@ meta_window_x11_update_struts (MetaWindow *window)
                 default:
                   g_assert_not_reached ();
                 }
-
-              new_struts = g_slist_prepend (new_struts, temp);
             }
 
           meta_topic (META_DEBUG_X11,
@@ -1542,32 +1542,13 @@ meta_window_x11_update_struts (MetaWindow *window)
         }
       g_free (struts);
     }
-  else if (!new_struts)
+  else if (n_struts == 0)
     {
       meta_topic (META_DEBUG_X11, "No _NET_WM_STRUT property for %s",
                   window->desc);
     }
 
-  /* Determine whether old_struts and new_struts are the same */
-  old_iter = old_struts;
-  new_iter = new_struts;
-  while (old_iter && new_iter)
-    {
-      MetaStrut *old_strut = (MetaStrut*) old_iter->data;
-      MetaStrut *new_strut = (MetaStrut*) new_iter->data;
-
-      if (old_strut->side != new_strut->side ||
-          !mtk_rectangle_equal (&old_strut->rect, &new_strut->rect))
-        break;
-
-      old_iter = old_iter->next;
-      new_iter = new_iter->next;
-    }
-  changed = (old_iter != NULL || new_iter != NULL);
-
-  /* Update appropriately */
-  window->struts = new_struts;
-  return changed;
+  return meta_window_finish_struts (window, ticket, new_struts, n_struts);
 }
 
 static void

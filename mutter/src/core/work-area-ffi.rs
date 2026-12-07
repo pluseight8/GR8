@@ -25,8 +25,11 @@ mod group_registry;
 mod sync_alarms;
 #[path = "window-identity.rs"]
 mod window_identity;
+#[path = "window-struts.rs"]
+mod window_struts;
 #[path = "workspace-members.rs"]
 mod workspace_members;
+use cache as work_area_cache;
 use cache::{Cache, Edge, Strut, Warning};
 use geometry::Rectangle as Rect;
 use std::{

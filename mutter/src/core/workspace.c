@@ -374,7 +374,7 @@ meta_workspace_membership_effect (MetaWorkspace       *workspace,
       gr8_workspace_members_prepend (workspace->members, window);
       break;
     case GR8_MEMBERSHIP_INVALIDATE:
-      if (window->struts)
+      if (meta_window_has_struts (window))
         meta_workspace_invalidate_work_area (workspace);
       break;
     case GR8_MEMBERSHIP_UPDATE_FOCUS:
@@ -1100,8 +1100,12 @@ meta_workspace_ref_work_area_snapshot (MetaWorkspace *workspace)
           g_array_append_val (inputs, input);
         }
       for (GList *l = windows; l; l = l->next)
-        for (GSList *s = ((MetaWindow *) l->data)->struts; s; s = s->next)
-          g_array_append_vals (struts, s->data, 1);
+        {
+          MetaStrut window_struts[META_WINDOW_MAX_STRUTS];
+          gsize n_struts = meta_window_copy_struts (l->data, window_struts);
+
+          g_array_append_vals (struts, window_struts, n_struts);
+        }
 
       snapshot = gr8_work_area_build (cache, screen,
                                      (Gr8MonitorInput *) inputs->data, inputs->len,

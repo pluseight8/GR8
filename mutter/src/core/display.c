@@ -3030,7 +3030,7 @@ static void
 meta_display_resize_func (MetaWindow *window,
                           gpointer    user_data)
 {
-  if (window->struts)
+  if (meta_window_has_struts (window))
     {
       meta_window_update_struts (window);
     }

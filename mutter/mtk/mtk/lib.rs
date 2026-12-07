@@ -15,6 +15,10 @@ mod display_window_queues;
 mod work_area_cache;
 
 #[cfg(test)]
+#[path = "../../src/core/window-struts.rs"]
+mod window_struts;
+
+#[cfg(test)]
 #[path = "../../src/core/workspace-members.rs"]
 mod workspace_members;
 

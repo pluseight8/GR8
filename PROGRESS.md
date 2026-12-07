@@ -316,6 +316,8 @@
   The fixture now waits for an actual hidden pass before releasing
   first show. The unchanged signal checks passed 12 XWayland repeats
   on each build and paired Wayland and XWayland workflow commands.
+  GitHub reported an [Actions disruption](https://stspg.io/cnznxb68y8n8).
+  Some published revisions have no hosted jobs yet.
   The [Wayland size-hint cleanup rerun](https://github.com/pluseight8/GR8/actions/runs/47881762604/attempts/2)
   passed its Rust, ABI and native size-hint assertions. Its wire comparator
   found two extra GR8 configuration pairs after the final client commit.
@@ -378,14 +380,19 @@
   The live XWayland clients matched frame event order and withdrawal.
   Five native cases per build and four ELF/GIR comparisons passed.
   The workspace passed 156 Rust tests and the isolated Shell checks matched.
-- Next action: move per-window struts and the XSync resize state.
+- Rust owns per-window struts. The archive probe matched 12,288
+  property operations. XWayland matched seven work-area observations
+  across four virtual monitor scales. Both builds passed five native
+  cases and four ELF/GIR comparisons. The workspace passed 158 Rust tests
+  and the isolated Shell checks matched.
+- Next action: publish the headless fixture repair and move XSync resize state.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.97% |
+| Mutter core and backends | 5.01% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
