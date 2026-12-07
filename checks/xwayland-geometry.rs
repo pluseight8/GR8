@@ -1264,4 +1264,39 @@ fn main() {
             bounds.width > 330 && error.abs() < 5
         });
     }
+    {
+        let client = Client::open(&connection, SizeHints::default(), 310, 225);
+        client.wait_for("request-hints mapped", size(310, 225));
+        client.move_to(120, 100);
+        // XMoveWindow positions the frame. The root-relative client origin
+        // includes the title bar and must remain stable during the hint reload.
+        let before = client.observe("request-hints before-property", |bounds| {
+            bounds.x == 120 && (100..180).contains(&bounds.y) && size(310, 225)(bounds)
+        });
+
+        let mut hints = SizeHints {
+            flags: MIN_SIZE,
+            obsolete: [-310, -260, 100, 90],
+            min: [475, 350],
+            ..SizeHints::default()
+        };
+        // SAFETY: Xlib copies the initialized hints for the live test window.
+        unsafe {
+            XSetWMNormalHints(connection.0, client.id, &mut hints);
+            XSync(connection.0, 0);
+        }
+        let resized = Bounds {
+            width: 475,
+            height: 350,
+            ..before
+        };
+        client.observe("request-hints after-property", |bounds| bounds == resized);
+        client.move_to(150, 125);
+        let moved = Bounds {
+            x: before.x + 30,
+            y: before.y + 25,
+            ..resized
+        };
+        client.observe("request-hints position-only", |bounds| bounds == moved);
+    }
 }

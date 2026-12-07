@@ -333,7 +333,8 @@ struct _MetaWindow
   /* The current configuration of the window. */
   MetaWindowConfig *config;
 
-  /* x/y/w/h here get filled with ConfigureRequest values */
+  /* Normalized constraints. The x/y/width/height members only exist in
+   * MetaSizeHints for compatibility with the native hints record. */
   MetaSizeHints size_hints;
 
   /* Managed by stack.c */
@@ -912,6 +913,9 @@ meta_window_should_attach_to_parent (MetaWindow *window);
  */
 void meta_window_set_normal_hints (MetaWindow    *window,
                                    MetaSizeHints *hints);
+MtkRectangle meta_window_get_requested_geometry (MetaWindow *window);
+void meta_window_set_requested_geometry (MetaWindow   *window,
+                                         MtkRectangle  rect);
 
 void meta_window_stage_to_protocol_point (MetaWindow *window,
                                           int         stage_x,
