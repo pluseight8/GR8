@@ -1748,7 +1748,7 @@ meta_window_unmanage (MetaWindow  *window,
    */
   meta_stack_tracker_queue_sync_stack (window->display->stack_tracker);
 
-  if (window->display->autoraise_window == window)
+  if (meta_display_is_autoraise_target (window->display, window))
     meta_display_remove_autoraise_callback (window->display);
 
   META_WINDOW_GET_CLASS (window)->unmanage (window);
