@@ -331,16 +331,34 @@ meta_wayland_shell_surface_destroy_window (MetaWaylandShellSurface *shell_surfac
 {
   MetaWaylandShellSurfacePrivate *priv =
     meta_wayland_shell_surface_get_instance_private (shell_surface);
-  MetaWindow *window;
-  MetaDisplay *display;
-  uint32_t timestamp;
+  g_autoptr (GObject) held_display = NULL;
+  g_autoptr (MetaWindow) held_window = NULL;
+  MetaWindow *window = priv->window;
+  uint32_t timestamp = META_CURRENT_TIME;
 
-  window = priv->window;
   if (!window)
     return;
 
-  display = meta_window_get_display (window);
-  timestamp = meta_display_get_current_time_roundtrip (display);
+  held_window = g_object_ref (window);
+  if (!held_window->unmanaging)
+    {
+      MetaDisplay *display = meta_window_get_display (held_window);
+
+      held_display = g_object_ref (G_OBJECT (display));
+      timestamp = meta_display_get_current_time_roundtrip (display);
+    }
+
+  if (priv->window != held_window)
+    return;
+
+  if (held_window->unmanaging)
+    {
+      /* The outer teardown still owns the managed-window reference. */
+      clear_window (shell_surface);
+      return;
+    }
+
+  g_clear_object (&held_window);
   meta_window_unmanage (window, timestamp);
   g_assert (!priv->window);
 }

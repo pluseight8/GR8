@@ -975,6 +975,26 @@ rustc --edition 2024 -D warnings checks/window-feature-policy-parity.rs -o build
 build/probe-window-features
 ```
 
+## Window teardown
+
+The [source probe](checks/window-unmanage-parity.rs) compares 65,536
+ordinary teardown traces from Mutter 51.1 and the production adapter.
+The traces include the focus handoff, workspace and backend retirement,
+both signals and the final managed-window release. A separate comparison
+changes the active workspace from the focus diagnostic and checks which
+workspace receives the handoff. GR8-only cases cover duplicate teardown
+from a diagnostic or the `unmanaging` signal and an attached
+dialog whose sibling closes before the next iteration.
+
+The paired native CI already exercises close with no output,
+workspace removal during unmanage, transient teardown, and stamp lookup
+across both lifecycle signals on Wayland and XWayland.
+
+```sh
+rustc --edition 2024 -D warnings checks/window-unmanage-parity.rs -o build/probe-window-unmanage
+build/probe-window-unmanage
+```
+
 ## X11 window property publication
 
 The [source probe](checks/x11-window-property-parity.rs) compares 4,164

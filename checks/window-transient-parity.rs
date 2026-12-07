@@ -41,10 +41,10 @@ fn block<'a>(source: &'a str, name: &str) -> &'a str {
     &tail[..tail.find("\n}\n").expect("find end of function") + 3]
 }
 
-fn retirement(source: &str) -> &str {
+fn retirement<'a>(source: &'a str, end: &str) -> &'a str {
     let start = "  g_signal_emit (window, window_signals[UNMANAGED], 0);";
     let tail = &source[source.find(start).expect("find UNMANAGED emission")..];
-    &tail[..tail.find("\n  g_object_unref (window);").unwrap()]
+    &tail[..tail.find(end).expect("find end of UNMANAGED retirement")]
 }
 
 fn prepare() -> CString {
@@ -107,9 +107,14 @@ fn prepare() -> CString {
             }
             source.push_str(&function);
         }
+        let retirement_end = if name == "reference" {
+            "\n  g_object_unref (window);"
+        } else {
+            "\n      break;\n\n    case GR8_UNMANAGE_RELEASE:"
+        };
         source.push_str(&format!(
             "static void {name}_retire (MetaWindow *window) {{\n{}\n}}\n",
-            retirement(variant)
+            retirement(variant, retirement_end)
         ));
     }
     source.push_str(DRIVER);

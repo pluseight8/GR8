@@ -41,6 +41,9 @@ pub(super) mod window_restore_geometry;
 #[path = "window-suspend-state.rs"]
 mod window_suspend_state;
 
+#[path = "window-unmanage.rs"]
+mod window_unmanage;
+
 const HORIZONTAL: c_uint = 1;
 const VERTICAL: c_uint = 2;
 const BOTH: c_uint = HORIZONTAL | VERTICAL;

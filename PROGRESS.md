@@ -470,14 +470,17 @@
   callbacks retain the existing Wayland and XWayland geometry boundaries.
 - Rust sequences construction publication and the post-signal attention
   check. CI exercises pinned source ordering and live first-show effects.
-- Next action: move the remaining window lifecycle policy.
+- Rust drives window teardown phases, including focus handoff and managed
+  reference release. The archive comparison and the paired native lifecycle
+  cases cover the ordering.
+- Next action: move remaining window metadata and native lifecycle ownership.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.09% |
+| Mutter core and backends | 6.12% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
