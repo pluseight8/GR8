@@ -126,6 +126,10 @@ mod window_geometry;
 mod window_pipeline;
 
 #[cfg(test)]
+#[path = "../../src/core/window-size-hints.rs"]
+mod window_size_hints;
+
+#[cfg(test)]
 #[path = "../../src/core/window-state.rs"]
 mod window_state;
 

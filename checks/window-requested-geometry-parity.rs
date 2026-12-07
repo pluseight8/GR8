@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Compare the X11 request rectangle and WM_NORMAL_HINTS copy from Mutter 51.1.
+//! Compare X11 and Wayland size hints with Mutter 51.1.
 
 use std::ffi::{CString, c_int, c_long, c_void};
 use std::fs;
@@ -18,26 +18,35 @@ struct Rect([c_int; 4]);
 struct Input {
     first: Rect,
     second: Rect,
-    property: Rect,
-    flags: c_long,
-    min_width: c_int,
-    min_height: c_int,
+    hints: Hints,
+    wayland_min: [c_int; 2],
+    wayland_max: [c_int; 2],
+    border: [i16; 4],
+    scale: c_int,
+    scale_change: f32,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
-struct Snapshot {
-    request: Rect,
+struct Hints {
     flags: c_long,
-    min_width: c_int,
-    min_height: c_int,
+    request: Rect,
+    min: [c_int; 2],
+    max: [c_int; 2],
+    increment: [c_int; 2],
+    min_aspect: [c_int; 2],
+    max_aspect: [c_int; 2],
+    base: [c_int; 2],
+    gravity: c_int,
 }
 
 #[derive(Debug, Default)]
 #[repr(C)]
 struct Trace {
-    observations: [Snapshot; 4],
+    observations: [Hints; 4],
     native_coordinates: Rect,
+    wayland: [Hints; 3],
+    diagnostics: u64,
 }
 
 // SAFETY: Linux dynamic loader functions.
@@ -56,14 +65,14 @@ fn archived(path: &str) -> String {
     String::from_utf8(output.stdout).expect("reference source UTF-8")
 }
 
-fn hint_copy(source: &str, name: &str) -> String {
+fn normalizer(source: &str, name: &str) -> String {
     let (_, tail) = source
         .split_once("void\nmeta_window_set_normal_hints (")
         .expect("normal hint adapter");
     let (body, _) = tail
-        .split_once("  /* Get base size hints */")
-        .expect("hint copy ends before normalization");
-    format!("static void\n{name} ({body}\n}}\n")
+        .split_once("\n/**\n * meta_window_stage_to_protocol_rect:")
+        .expect("end of normalization and its native adapters");
+    format!("static void\n{name} ({body}\n")
 }
 
 fn compare_library() -> CString {
@@ -72,6 +81,27 @@ fn compare_library() -> CString {
     let port = fs::read_to_string("mutter/src/core/window.c").expect("read GR8 wrappers");
     let port_x11 =
         fs::read_to_string("mutter/src/x11/window-props.c").expect("read GR8 X11 adapter");
+    let original_wayland = archived("src/wayland/meta-window-wayland.c");
+    let port_wayland = fs::read_to_string("mutter/src/wayland/meta-window-wayland.c")
+        .expect("read GR8 Wayland adapter");
+    let (_, scale) = original_wayland
+        .split_once("static void\nscale_size (")
+        .expect("original scaling helper");
+    let (scale, _) = scale
+        .split_once("\nstatic void\nscale_rect_size (")
+        .unwrap();
+    let (_, reference_limits) = original_wayland
+        .split_once("void\nmeta_window_wayland_set_min_size (")
+        .expect("original Wayland minimum setter");
+    let (reference_limits, _) = reference_limits
+        .split_once("\nvoid\nmeta_window_wayland_get_min_size (")
+        .unwrap();
+    let (_, port_limits) = port_wayland
+        .split_once("static void\nset_wayland_size_hint (")
+        .expect("GR8 Wayland hint adapter");
+    let (port_limits, _) = port_limits
+        .split_once("\nvoid\nmeta_window_wayland_get_min_size (")
+        .unwrap();
     let (_, original_request) = original_x11
         .split_once("  /* size_hints are the \"request\" */\n")
         .expect("original request copy");
@@ -84,6 +114,12 @@ fn compare_library() -> CString {
     let (port_accessors, _) = port_accessors
         .split_once("\nvoid\nmeta_window_set_normal_hints (")
         .expect("end of request accessors");
+    let (_, diagnostic) = port
+        .split_once("typedef enum\n{\n  GR8_SIZE_HINT_BASE,")
+        .expect("normal hint diagnostic type");
+    let (diagnostic, _) = diagnostic
+        .split_once("\ntypedef void (* Gr8DescribeSizeHints)")
+        .expect("end of normal hint diagnostic type");
     let (_, port_snapshot) = port_x11
         .split_once("static MetaSizeHints\nget_size_hints_snapshot (")
         .expect("normal hint snapshot");
@@ -98,11 +134,19 @@ fn compare_library() -> CString {
     fs::write(
         &fixture,
         format!(
-            "{HEADER}{}{}\nstatic void reference_request (MetaWindow *window, MtkRectangle rect)\n{{\n{original_request}\n}}\n\
+            "{HEADER}typedef enum\n{{\n  GR8_SIZE_HINT_BASE,{diagnostic}{}\nstatic void reference_request (MetaWindow *window, MtkRectangle rect)\n{{\n{original_request}\n}}\n\
              MtkRectangle\nmeta_window_get_requested_geometry ({port_accessors}\n\
-             static MetaSizeHints\nget_size_hints_snapshot ({port_snapshot}\n{DRIVER}",
-            hint_copy(&original, "reference_hints"),
-            hint_copy(&port, "port_hints"),
+             {}\n\
+             static MetaSizeHints\nget_size_hints_snapshot ({port_snapshot}\n\
+             static void\nscale_size ({scale}\n\
+             #define meta_window_wayland_set_min_size reference_min\n\
+             #define meta_window_wayland_set_max_size reference_max\n\
+             void\nmeta_window_wayland_set_min_size ({reference_limits}\n\
+             #undef meta_window_wayland_set_min_size\n\
+             #undef meta_window_wayland_set_max_size\n\
+             static void\nset_wayland_size_hint ({port_limits}\n{DRIVER}",
+            normalizer(&original, "reference_hints"),
+            normalizer(&port, "port_hints"),
         ),
     )
     .expect("write fixture");
@@ -171,88 +215,196 @@ fn main() {
         let first = Rect(std::array::from_fn(|_| next()));
         let second = Rect(std::array::from_fn(|_| next()));
         let property = Rect(std::array::from_fn(|_| next()));
+        let flags = c_long::from(next());
+        let mut size = || std::array::from_fn(|_| next() % 1600);
+        let mut hints = Hints {
+            flags,
+            request: property,
+            min: size(),
+            max: size(),
+            increment: size(),
+            min_aspect: size(),
+            max_aspect: size(),
+            base: size(),
+            gravity: next() % 11,
+        };
+        if sequence % 4 == 0 {
+            hints.max[sequence % 2] = c_int::MAX;
+        }
         let input = Input {
             first,
             second,
-            property,
-            flags: c_long::from(next()),
-            min_width: next(),
-            min_height: next(),
+            hints,
+            wayland_min: [next().rem_euclid(400), next().rem_euclid(320)],
+            wayland_max: [next().rem_euclid(640), 0],
+            border: std::array::from_fn(|_| (next() % 24) as i16),
+            scale: 1 + sequence as c_int % 3,
+            scale_change: [0.5, 1.25, 2.0][sequence % 3],
         };
         let reference = run(1, &input);
         assert_eq!(reference.observations[0].request, Rect::default());
         assert_eq!(reference.observations[1].request, first);
         assert_eq!(reference.observations[2].request, second);
         assert_eq!(reference.observations[3].request, second);
-        assert_eq!(reference.observations[1].flags, input.flags);
-        assert_eq!(reference.observations[3].flags, 0);
         let port = run(0, &input);
         assert_eq!(
             port.observations, reference.observations,
             "request sequence {sequence}"
         );
+        assert_eq!(
+            port.diagnostics, reference.diagnostics,
+            "diagnostic order {sequence}"
+        );
         assert_eq!(port.native_coordinates, Rect::default());
+        assert_eq!(port.wayland, reference.wayland, "Wayland limits {sequence}");
     }
 
     // SAFETY: All fixture calls have ended.
     assert_eq!(unsafe { dlclose(library) }, 0);
-    println!("{CASES} X11 request and normal-hint copy sequences matched Mutter 51.1");
+    println!(
+        "{CASES} X11 normalization, request and diagnostic sequences and {CASES} Wayland limits and scaling sequences matched Mutter 51.1"
+    );
 }
 
 const HEADER: &str = r#"
 #include <glib.h>
+#include <stdarg.h>
 typedef struct { int x, y, width, height; } MtkRectangle;
-typedef struct { long flags; int x, y, width, height; int min_width, min_height; } MetaSizeHints;
+typedef struct {
+  long flags;
+  int x, y, width, height, min_width, min_height, max_width, max_height, width_inc, height_inc;
+  struct { int x, y; } min_aspect, max_aspect;
+  int base_width, base_height, win_gravity;
+} MetaSizeHints;
+typedef struct { gint16 left, right, top, bottom; } MetaFrameBorder;
+typedef struct _Gr8SizeHintsDiagnostic Gr8SizeHintsDiagnostic;
+typedef struct { long alignment; int storage[17]; } Gr8WindowSizeHints;
 typedef struct { int storage[4]; } Gr8WindowRequestedGeometry;
-typedef struct { Gr8WindowRequestedGeometry requested_geometry; } MetaWindowPrivate;
-typedef struct { MetaSizeHints size_hints; MetaWindowPrivate priv; } MetaWindow;
+typedef struct {
+  Gr8WindowRequestedGeometry requested_geometry;
+  Gr8WindowSizeHints size_hints;
+} MetaWindowPrivate;
+typedef struct {
+  MetaSizeHints size_hints;
+  MetaWindowPrivate priv;
+  const char *desc;
+  MetaFrameBorder custom_frame_extents;
+  int scale;
+} MetaWindow;
+
+#define META_SIZE_HINTS_PROGRAM_MIN_SIZE (1L << 4)
+#define META_SIZE_HINTS_PROGRAM_MAX_SIZE (1L << 5)
+#define META_SIZE_HINTS_PROGRAM_RESIZE_INCREMENTS (1L << 6)
+#define META_SIZE_HINTS_PROGRAM_ASPECT (1L << 7)
+#define META_SIZE_HINTS_PROGRAM_BASE_SIZE (1L << 8)
+#define META_SIZE_HINTS_PROGRAM_WIN_GRAVITY (1L << 9)
+#define META_GRAVITY_NORTH_WEST 1
+#define WITH_VERBOSE_MODE 1
+#define meta_is_topic_enabled(topic) TRUE
+#define meta_topic(topic, ...) collect_diagnostic (__VA_ARGS__)
+
+static guint64 diagnostics;
+
+static void collect_diagnostic (const char *format, ...) {
+  va_list args;
+  va_start (args, format);
+  g_autofree char *message = g_strdup_vprintf (format, args);
+  va_end (args);
+  for (size_t i = 0; i <= strlen (message); i++)
+    diagnostics = (diagnostics ^ (guint8) message[i]) * G_GUINT64_CONSTANT (1099511628211);
+}
 
 void gr8_window_requested_geometry_init (Gr8WindowRequestedGeometry *);
 void gr8_window_requested_geometry_finalize (Gr8WindowRequestedGeometry *);
 MtkRectangle gr8_window_requested_geometry_read (const Gr8WindowRequestedGeometry *);
 void gr8_window_requested_geometry_store (Gr8WindowRequestedGeometry *, MtkRectangle);
+MetaSizeHints gr8_window_size_hints_read (const Gr8WindowSizeHints *);
+void gr8_window_size_hints_normalize (Gr8WindowSizeHints *, const MetaSizeHints *, const char *,
+                                      void (*)(const char *, const Gr8SizeHintsDiagnostic *));
+void gr8_window_size_hints_rescale (Gr8WindowSizeHints *, float);
+void gr8_window_size_hints_set_wayland (Gr8WindowSizeHints *, gboolean, int, int, float, MetaFrameBorder);
 
 static MetaWindowPrivate *meta_window_get_instance_private (MetaWindow *window) {
   return &window->priv;
 }
+
+static int meta_window_wayland_get_geometry_scale (MetaWindow *window) {
+  return window->scale;
+}
+
+static MetaFrameBorder meta_window_get_custom_frame_extents (MetaWindow *window) {
+  return window->custom_frame_extents;
+}
 "#;
 
 const DRIVER: &str = r#"
-typedef struct { MtkRectangle first, second, property; long flags; int min_width, min_height; } Input;
-typedef struct { MtkRectangle request; long flags; int min_width, min_height; } Snapshot;
-typedef struct { Snapshot observations[4]; MtkRectangle native_coordinates; } Trace;
+typedef struct {
+  MtkRectangle first, second;
+  MetaSizeHints hints;
+  int wayland_min[2], wayland_max[2];
+  MetaFrameBorder border;
+  int scale;
+  float scale_change;
+} Input;
+typedef struct {
+  MetaSizeHints observations[4];
+  MtkRectangle native_coordinates;
+  MetaSizeHints wayland[3];
+  guint64 diagnostics;
+} Trace;
 
-static Snapshot observe (gboolean original, MetaWindow *window) {
-  MetaSizeHints hints = original ? window->size_hints : get_size_hints_snapshot (window);
-  return (Snapshot) {
-    { hints.x, hints.y, hints.width, hints.height },
-    hints.flags, hints.min_width, hints.min_height
-  };
+static MetaSizeHints observe (gboolean original, MetaWindow *window) {
+  return original ? window->size_hints : get_size_hints_snapshot (window);
 }
 
 void run_requested_geometry_fixture (gboolean original, const Input *input, Trace *trace) {
-  MetaWindow window = { 0 };
+  MetaWindow window = {
+    .desc = "fixture",
+    .custom_frame_extents = input->border,
+    .scale = input->scale,
+  };
   void (*request) (MetaWindow *, MtkRectangle) =
     original ? reference_request : meta_window_set_requested_geometry;
-  void (*install) (MetaWindow *, MetaSizeHints *) = original ? reference_hints : port_hints;
-  MetaSizeHints hints = {
-    input->flags, input->property.x, input->property.y, input->property.width, input->property.height,
-    input->min_width, input->min_height
-  };
+  MetaSizeHints hints = input->hints;
 
+  diagnostics = G_GUINT64_CONSTANT (14695981039346656037);
   if (!original)
     gr8_window_requested_geometry_init (&window.priv.requested_geometry);
   trace->observations[0] = observe (original, &window);
   request (&window, input->first);
-  install (&window, &hints);
+  if (original)
+    reference_hints (&window, &hints);
+  else
+    port_hints (&window, &hints);
   trace->observations[1] = observe (original, &window);
   request (&window, input->second);
   trace->observations[2] = observe (original, &window);
-  install (&window, NULL);
+  if (original)
+    reference_hints (&window, NULL);
+  else
+    port_hints (&window, NULL);
   trace->observations[3] = observe (original, &window);
+  hints = original ? window.size_hints : meta_window_get_normal_hints (&window);
   trace->native_coordinates = (MtkRectangle) {
-    window.size_hints.x, window.size_hints.y, window.size_hints.width, window.size_hints.height
+    hints.x, hints.y, hints.width, hints.height
   };
+
+  void (*min_size) (MetaWindow *, int, int) = original ? reference_min : meta_window_wayland_set_min_size;
+  void (*max_size) (MetaWindow *, int, int) = original ? reference_max : meta_window_wayland_set_max_size;
+  min_size (&window, input->wayland_min[0], input->wayland_min[1]);
+  max_size (&window, input->wayland_max[0], input->wayland_max[1]);
+  trace->wayland[0] = observe (original, &window);
+  if (original) {
+    scale_size (&window.size_hints.min_width, &window.size_hints.min_height, input->scale_change);
+    scale_size (&window.size_hints.max_width, &window.size_hints.max_height, input->scale_change);
+  } else {
+    meta_window_rescale_size_hints (&window, input->scale_change);
+  }
+  trace->wayland[1] = observe (original, &window);
+  min_size (&window, 0, 0);
+  max_size (&window, 0, 0);
+  trace->wayland[2] = observe (original, &window);
+  trace->diagnostics = diagnostics;
   if (!original)
     gr8_window_requested_geometry_finalize (&window.priv.requested_geometry);
 }

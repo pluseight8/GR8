@@ -407,7 +407,58 @@ typedef struct
   int16_t storage[5];
 } Gr8WindowFrameExtents;
 
+typedef struct
+{
+  long alignment;
+  int storage[17];
+} Gr8WindowSizeHints;
+
+G_STATIC_ASSERT (sizeof (Gr8WindowSizeHints) == sizeof (MetaSizeHints));
+G_STATIC_ASSERT (G_ALIGNOF (Gr8WindowSizeHints) == G_ALIGNOF (MetaSizeHints));
+
+typedef enum
+{
+  GR8_SIZE_HINT_BASE,
+  GR8_SIZE_HINT_MIN,
+  GR8_SIZE_HINT_MAX,
+  GR8_SIZE_HINT_INCREMENT,
+  GR8_SIZE_HINT_ASPECT,
+  GR8_SIZE_HINT_GRAVITY,
+  GR8_SIZE_HINT_DEFAULT_GRAVITY,
+  GR8_SIZE_HINT_INVALID_LIMIT,
+  GR8_SIZE_HINT_INVALID_INCREMENT,
+  GR8_SIZE_HINT_ALIGN_LIMIT,
+  GR8_SIZE_HINT_INVERTED_LIMITS,
+  GR8_SIZE_HINT_INVERTED_ASPECT,
+  GR8_SIZE_HINT_IMPOSSIBLE_MIN_ASPECT,
+  GR8_SIZE_HINT_IMPOSSIBLE_MAX_ASPECT,
+} Gr8SizeHintsTopic;
+
+typedef struct _Gr8SizeHintsDiagnostic
+{
+  Gr8SizeHintsTopic topic;
+  int axis;
+  gboolean maximum;
+  int values[4];
+} Gr8SizeHintsDiagnostic;
+
+typedef void (* Gr8DescribeSizeHints) (const char                   *description,
+                                       const Gr8SizeHintsDiagnostic *diagnostic);
+
 #pragma GCC visibility push(hidden)
+MetaSizeHints gr8_window_size_hints_read (const Gr8WindowSizeHints *state);
+void gr8_window_size_hints_normalize (Gr8WindowSizeHints    *state,
+                                      const MetaSizeHints   *input,
+                                      const char            *description,
+                                      Gr8DescribeSizeHints   describe_topic);
+void gr8_window_size_hints_rescale (Gr8WindowSizeHints *state,
+                                    float              factor);
+void gr8_window_size_hints_set_wayland (Gr8WindowSizeHints *state,
+                                       gboolean            maximum,
+                                       int                 width,
+                                       int                 height,
+                                       float               scale,
+                                       MetaFrameBorder     border);
 void gr8_window_unconstrained_init (Gr8WindowUnconstrained *state);
 void gr8_window_unconstrained_finalize (Gr8WindowUnconstrained *state);
 gboolean gr8_window_unconstrained_read (const Gr8WindowUnconstrained *state,
@@ -590,6 +641,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowBufferGeometry buffer_geometry;
   Gr8WindowIconGeometry icon_geometry;
   Gr8WindowRequestedGeometry requested_geometry;
+  Gr8WindowSizeHints size_hints;
   Gr8WindowEdgeConstraints edge_constraints;
   Gr8WindowFrameExtents frame_extents;
 } MetaWindowPrivate;
@@ -1665,7 +1717,7 @@ meta_window_constructed (GObject *object)
   window->compositor_private = NULL;
 
   if (frame_rect.width > 0 && frame_rect.height > 0 &&
-      (window->size_hints.flags & META_SIZE_HINTS_USER_POSITION))
+      (meta_window_get_normal_hints (window).flags & META_SIZE_HINTS_USER_POSITION))
     {
       main_monitor = meta_window_find_monitor_from_frame_rect (window);
       highest_scale_monitor =
@@ -4005,8 +4057,10 @@ meta_window_can_tile_side_by_side (MetaWindow *window,
 
   meta_window_frame_rect_to_client_rect (window, &tile_area, &client_rect);
 
-  return client_rect.width >= window->size_hints.min_width &&
-         client_rect.height >= window->size_hints.min_height;
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
+  return client_rect.width >= hints.min_width &&
+         client_rect.height >= hints.min_height;
 }
 
 static void
@@ -4031,7 +4085,9 @@ meta_window_maybe_apply_size_hints (MetaWindow   *window,
                                     MtkRectangle *target_rect)
 {
   meta_window_frame_rect_to_client_rect (window, target_rect, target_rect);
-  ensure_size_hints_satisfied (target_rect, &window->size_hints);
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
+  ensure_size_hints_satisfied (target_rect, &hints);
   meta_window_client_rect_to_frame_rect (window, target_rect, target_rect);
 }
 
@@ -4108,12 +4164,14 @@ unmaximize_window (Gr8ConfigDispatch *dispatch)
        */
       meta_window_frame_size_changed (window);
 
+      MetaSizeHints hints = meta_window_get_normal_hints (window);
+
       Gr8RestoreGeometry restore = {
         .frame = old_frame_rect,
         .saved = meta_window_get_maximize_restore_rect (window),
         .work_area = work_area,
-        .min_width = window->size_hints.min_width,
-        .min_height = window->size_hints.min_height,
+        .min_width = hints.min_width,
+        .min_height = hints.min_height,
         .axes = directions,
         .placed = window->placed,
       };
@@ -6987,9 +7045,11 @@ meta_window_recalc_features (MetaWindow *window)
 
   window->has_resize_func = TRUE;
 
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
   /* If min_size == max_size, then don't allow resize */
-  if (window->size_hints.min_width == window->size_hints.max_width &&
-      window->size_hints.min_height == window->size_hints.max_height)
+  if (hints.min_width == hints.max_width &&
+      hints.min_height == hints.max_height)
     window->has_resize_func = FALSE;
   else if (!window->mwm_has_resize_func)
     {
@@ -7006,10 +7066,10 @@ meta_window_recalc_features (MetaWindow *window)
                   "but sets min size %d x %d and max size %d x %d; "
                   "this doesn't make much sense.",
                   window->desc,
-                  window->size_hints.min_width,
-                  window->size_hints.min_height,
-                  window->size_hints.max_width,
-                  window->size_hints.max_height);
+                  hints.min_width,
+                  hints.min_height,
+                  hints.max_width,
+                  hints.max_height);
     }
 
   window->has_fullscreen_func = TRUE;
@@ -7058,12 +7118,14 @@ meta_window_recalc_features (MetaWindow *window)
       meta_display_get_size (window->display, &display_rect.width,
                              &display_rect.height);
 
+      hints = meta_window_get_normal_hints (window);
+
       /* don't allow fullscreen if we can't resize, unless the size
        * is entire screen size (kind of broken, because we
        * actually fullscreen to monitor size not screen size)
        */
-      if (window->size_hints.min_width == display_rect.width &&
-          window->size_hints.min_height == display_rect.height)
+      if (hints.min_width == display_rect.width &&
+          hints.min_height == display_rect.height)
         ; /* leave fullscreen available */
       else
         window->has_fullscreen_func = FALSE;
@@ -7091,20 +7153,24 @@ meta_window_recalc_features (MetaWindow *window)
       meta_window_get_work_area_current_monitor (window, &work_area);
       meta_window_frame_rect_to_client_rect (window, &work_area, &client_rect);
 
-      if (window->size_hints.min_width > client_rect.width ||
-          window->size_hints.min_height > client_rect.height)
+      hints = meta_window_get_normal_hints (window);
+
+      if (hints.min_width > client_rect.width ||
+          hints.min_height > client_rect.height)
         window->has_maximize_func = FALSE;
     }
+
+  hints = meta_window_get_normal_hints (window);
 
   meta_topic (META_DEBUG_WINDOW_OPS,
               "Window %s fullscreen = %d not resizable, maximizable = %d fullscreenable = %d min size %dx%d max size %dx%d",
               window->desc,
               meta_window_is_fullscreen (window),
               window->has_maximize_func, window->has_fullscreen_func,
-              window->size_hints.min_width,
-              window->size_hints.min_height,
-              window->size_hints.max_width,
-              window->size_hints.max_height);
+              hints.min_width,
+              hints.min_height,
+              hints.max_width,
+              hints.max_height);
 
   meta_window_recalc_skip_features (window);
 
@@ -8994,9 +9060,11 @@ meta_window_allows_resize (MetaWindow *window)
   allows_resize_except_hints = window->has_resize_func &&
                                !meta_window_is_maximized (window) &&
                                !meta_window_is_fullscreen (window);
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
   allows_resize = allows_resize_except_hints &&
-                  (window->size_hints.min_width < window->size_hints.max_width ||
-                   window->size_hints.min_height < window->size_hints.max_height);
+                  (hints.min_width < hints.max_width ||
+                   hints.min_height < hints.max_height);
 
   return allows_resize;
 }
@@ -9232,337 +9300,136 @@ meta_window_set_requested_geometry (MetaWindow   *window,
   gr8_window_requested_geometry_store (&priv->requested_geometry, rect);
 }
 
-void
-meta_window_set_normal_hints (MetaWindow    *window,
-                              MetaSizeHints *hints)
+MetaSizeHints
+meta_window_get_normal_hints (MetaWindow *window)
 {
-  double minr, maxr;
-  /* Some convenience vars */
-  int minw, minh, maxw, maxh;   /* min/max width/height                      */
-  int basew, baseh, winc, hinc; /* base width/height, width/height increment */
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  /* as far as I can tell, value->v.size_hints.flags is just to
-   * check whether we had old-style normal hints without gravity,
-   * base size as returned by XGetNormalHints(), so we don't
-   * really use it as we fixup window->size_hints to have those
-   * fields if they're missing.
-   */
+  return gr8_window_size_hints_read (&priv->size_hints);
+}
 
-  /*
-   * When the window is first created, NULL hints will
-   * be passed in which will initialize all of the fields
-   * as if flags were zero
-   */
-  if (hints)
+#ifdef WITH_VERBOSE_MODE
+static void
+log_normal_hint (const char                   *description,
+                 const Gr8SizeHintsDiagnostic *diagnostic)
+{
+  const char *dimension = diagnostic->axis ? "height" : "width";
+  const char *bound = diagnostic->maximum ? "max" : "min";
+  const int *values = diagnostic->values;
+
+  switch (diagnostic->topic)
     {
-      MetaSizeHints constraints = *hints;
-
-      /* WM_NORMAL_HINTS never changes the last ConfigureRequest. */
-      constraints.x = constraints.y = 0;
-      constraints.width = constraints.height = 0;
-      window->size_hints = constraints;
-    }
-  else
-    window->size_hints.flags = 0;
-
-  /* Get base size hints */
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_BASE_SIZE)
-    {
+    case GR8_SIZE_HINT_BASE:
       meta_topic (META_DEBUG_GEOMETRY, "Window %s sets base size %d x %d",
-                  window->desc,
-                  window->size_hints.base_width,
-                  window->size_hints.base_height);
-    }
-  else if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MIN_SIZE)
-    {
-      window->size_hints.base_width = window->size_hints.min_width;
-      window->size_hints.base_height = window->size_hints.min_height;
-    }
-  else
-    {
-      window->size_hints.base_width = 0;
-      window->size_hints.base_height = 0;
-    }
-  window->size_hints.flags |= META_SIZE_HINTS_PROGRAM_BASE_SIZE;
-
-  /* Get min size hints */
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MIN_SIZE)
-    {
+                  description, values[0], values[1]);
+      break;
+    case GR8_SIZE_HINT_MIN:
       meta_topic (META_DEBUG_GEOMETRY, "Window %s sets min size %d x %d",
-                  window->desc,
-                  window->size_hints.min_width,
-                  window->size_hints.min_height);
-    }
-  else if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_BASE_SIZE)
-    {
-      window->size_hints.min_width = window->size_hints.base_width;
-      window->size_hints.min_height = window->size_hints.base_height;
-    }
-  else
-    {
-      window->size_hints.min_width = 0;
-      window->size_hints.min_height = 0;
-    }
-  window->size_hints.flags |= META_SIZE_HINTS_PROGRAM_MIN_SIZE;
-
-  /* Get max size hints */
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MAX_SIZE)
-    {
+                  description, values[0], values[1]);
+      break;
+    case GR8_SIZE_HINT_MAX:
       meta_topic (META_DEBUG_GEOMETRY, "Window %s sets max size %d x %d",
-                  window->desc,
-                  window->size_hints.max_width,
-                  window->size_hints.max_height);
-    }
-  else
-    {
-      window->size_hints.max_width = G_MAXINT;
-      window->size_hints.max_height = G_MAXINT;
-      window->size_hints.flags |= META_SIZE_HINTS_PROGRAM_MAX_SIZE;
-    }
-
-  /* Get resize increment hints */
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_RESIZE_INCREMENTS)
-    {
+                  description, values[0], values[1]);
+      break;
+    case GR8_SIZE_HINT_INCREMENT:
       meta_topic (META_DEBUG_GEOMETRY,
                   "Window %s sets resize width inc: %d height inc: %d",
-                  window->desc,
-                  window->size_hints.width_inc,
-                  window->size_hints.height_inc);
-    }
-  else
-    {
-      window->size_hints.width_inc = 1;
-      window->size_hints.height_inc = 1;
-      window->size_hints.flags |= META_SIZE_HINTS_PROGRAM_RESIZE_INCREMENTS;
-    }
-
-  /* Get aspect ratio hints */
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_ASPECT)
-    {
+                  description, values[0], values[1]);
+      break;
+    case GR8_SIZE_HINT_ASPECT:
       meta_topic (META_DEBUG_GEOMETRY,
                   "Window %s sets min_aspect: %d/%d max_aspect: %d/%d",
-                  window->desc,
-                  window->size_hints.min_aspect.x,
-                  window->size_hints.min_aspect.y,
-                  window->size_hints.max_aspect.x,
-                  window->size_hints.max_aspect.y);
-    }
-  else
-    {
-      window->size_hints.min_aspect.x = 1;
-      window->size_hints.min_aspect.y = G_MAXINT;
-      window->size_hints.max_aspect.x = G_MAXINT;
-      window->size_hints.max_aspect.y = 1;
-      window->size_hints.flags |= META_SIZE_HINTS_PROGRAM_ASPECT;
-    }
-
-  /* Get gravity hint */
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_WIN_GRAVITY)
-    {
+                  description, values[0], values[1], values[2], values[3]);
+      break;
+    case GR8_SIZE_HINT_GRAVITY:
       meta_topic (META_DEBUG_GEOMETRY, "Window %s sets gravity %d",
-                  window->desc,
-                  window->size_hints.win_gravity);
-    }
-  else
-    {
+                  description, values[0]);
+      break;
+    case GR8_SIZE_HINT_DEFAULT_GRAVITY:
+      meta_topic (META_DEBUG_GEOMETRY, "Window %s doesn't set gravity, using NW",
+                  description);
+      break;
+    case GR8_SIZE_HINT_INVALID_LIMIT:
       meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s doesn't set gravity, using NW",
-                  window->desc);
-      window->size_hints.win_gravity = META_GRAVITY_NORTH_WEST;
-      window->size_hints.flags |= META_SIZE_HINTS_PROGRAM_WIN_GRAVITY;
-    }
-
-  /*** Lots of sanity checking ***/
-
-  /* Verify all min & max hints are at least 1 pixel */
-  if (window->size_hints.min_width < 1)
-    {
-      /* someone is on crack */
+                  "Window %s sets %s %s to 0, which makes no sense",
+                  description, bound, dimension);
+      break;
+    case GR8_SIZE_HINT_INVALID_INCREMENT:
+      meta_topic (META_DEBUG_GEOMETRY, "Corrected 0 %s_inc to 1", dimension);
+      break;
+    case GR8_SIZE_HINT_ALIGN_LIMIT:
       meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s sets min width to 0, which makes no sense",
-                  window->desc);
-      window->size_hints.min_width = 1;
-    }
-  if (window->size_hints.max_width < 1)
-    {
-      /* another cracksmoker */
+                  "Window %s has %s_inc (%d) that does not evenly divide "
+                  "%s_%s - base_%s (%d - %d); thus effective %s_%s is really %d",
+                  description, dimension, values[0], bound, dimension, dimension,
+                  values[1], values[2], bound, dimension, values[3]);
+      break;
+    case GR8_SIZE_HINT_INVERTED_LIMITS:
       meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s sets max width to 0, which makes no sense",
-                  window->desc);
-      window->size_hints.max_width = 1;
-    }
-  if (window->size_hints.min_height < 1)
-    {
-      /* another cracksmoker */
-      meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s sets min height to 0, which makes no sense",
-                  window->desc);
-      window->size_hints.min_height = 1;
-    }
-  if (window->size_hints.max_height < 1)
-    {
-      /* another cracksmoker */
-      meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s sets max height to 0, which makes no sense",
-                  window->desc);
-      window->size_hints.max_height = 1;
-    }
-
-  /* Verify size increment hints are at least 1 pixel */
-  if (window->size_hints.width_inc < 1)
-    {
-      /* app authors find so many ways to smoke crack */
-      window->size_hints.width_inc = 1;
-      meta_topic (META_DEBUG_GEOMETRY, "Corrected 0 width_inc to 1");
-    }
-  if (window->size_hints.height_inc < 1)
-    {
-      /* another cracksmoker */
-      window->size_hints.height_inc = 1;
-      meta_topic (META_DEBUG_GEOMETRY, "Corrected 0 height_inc to 1");
-    }
-  /* divide by 0 cracksmokers; note that x & y in (min|max)_aspect are
-   * numerator & denominator
-   */
-  if (window->size_hints.min_aspect.y < 1)
-    window->size_hints.min_aspect.y = 1;
-  if (window->size_hints.max_aspect.y < 1)
-    window->size_hints.max_aspect.y = 1;
-
-  minw = window->size_hints.min_width;  minh = window->size_hints.min_height;
-  maxw = window->size_hints.max_width;  maxh = window->size_hints.max_height;
-  basew = window->size_hints.base_width; baseh = window->size_hints.base_height;
-  winc = window->size_hints.width_inc;  hinc = window->size_hints.height_inc;
-
-  /* Make sure min and max size hints are consistent with the base + increment
-   * size hints.  If they're not, it's not a real big deal, but it means the
-   * effective min and max size are more restrictive than the application
-   * specified values.
-   */
-  if ((minw - basew) % winc != 0)
-    {
-      /* Take advantage of integer division throwing away the remainder... */
-      window->size_hints.min_width = basew + ((minw - basew) / winc + 1) * winc;
-
-      meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s has width_inc (%d) that does not evenly divide "
-                  "min_width - base_width (%d - %d); thus effective "
-                  "min_width is really %d",
-                  window->desc,
-                  winc, minw, basew, window->size_hints.min_width);
-      minw = window->size_hints.min_width;
-    }
-  if (maxw != G_MAXINT && (maxw - basew) % winc != 0)
-    {
-      /* Take advantage of integer division throwing away the remainder... */
-      window->size_hints.max_width = basew + ((maxw - basew) / winc) * winc;
-
-      meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s has width_inc (%d) that does not evenly divide "
-                  "max_width - base_width (%d - %d); thus effective "
-                  "max_width is really %d",
-                  window->desc,
-                  winc, maxw, basew, window->size_hints.max_width);
-      maxw = window->size_hints.max_width;
-    }
-  if ((minh - baseh) % hinc != 0)
-    {
-      /* Take advantage of integer division throwing away the remainder... */
-      window->size_hints.min_height = baseh + ((minh - baseh) / hinc + 1) * hinc;
-
-      meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s has height_inc (%d) that does not evenly divide "
-                  "min_height - base_height (%d - %d); thus effective "
-                  "min_height is really %d",
-                  window->desc,
-                  hinc, minh, baseh, window->size_hints.min_height);
-      minh = window->size_hints.min_height;
-    }
-  if (maxh != G_MAXINT && (maxh - baseh) % hinc != 0)
-    {
-      /* Take advantage of integer division throwing away the remainder... */
-      window->size_hints.max_height = baseh + ((maxh - baseh) / hinc) * hinc;
-
-      meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s has height_inc (%d) that does not evenly divide "
-                  "max_height - base_height (%d - %d); thus effective "
-                  "max_height is really %d",
-                  window->desc,
-                  hinc, maxh, baseh, window->size_hints.max_height);
-      maxh = window->size_hints.max_height;
-    }
-
-  /* make sure maximum size hints are compatible with minimum size hints; min
-   * size hints take precedence.
-   */
-  if (window->size_hints.max_width < window->size_hints.min_width)
-    {
-      /* another cracksmoker */
-      meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s sets max width %d less than min width %d, "
-                  "disabling resize",
-                  window->desc,
-                  window->size_hints.max_width,
-                  window->size_hints.min_width);
-      maxw = window->size_hints.max_width = window->size_hints.min_width;
-    }
-  if (window->size_hints.max_height < window->size_hints.min_height)
-    {
-      /* another cracksmoker */
-      meta_topic (META_DEBUG_GEOMETRY,
-                  "Window %s sets max height %d less than min height %d, "
-                  "disabling resize",
-                  window->desc,
-                  window->size_hints.max_height,
-                  window->size_hints.min_height);
-      maxh = window->size_hints.max_height = window->size_hints.min_height;
-    }
-
-  /* Make sure the aspect ratio hints are sane. */
-  minr = window->size_hints.min_aspect.x /
-         (double)window->size_hints.min_aspect.y;
-  maxr = window->size_hints.max_aspect.x /
-         (double)window->size_hints.max_aspect.y;
-  if (minr > maxr)
-    {
-      /* another cracksmoker; not even minimally (self) consistent */
+                  "Window %s sets max %s %d less than min %s %d, disabling resize",
+                  description, dimension, values[0], dimension, values[1]);
+      break;
+    case GR8_SIZE_HINT_INVERTED_ASPECT:
       meta_topic (META_DEBUG_GEOMETRY,
                   "Window %s sets min aspect ratio larger than max aspect "
                   "ratio; disabling aspect ratio constraints.",
-                  window->desc);
-      window->size_hints.min_aspect.x = 1;
-      window->size_hints.min_aspect.y = G_MAXINT;
-      window->size_hints.max_aspect.x = G_MAXINT;
-      window->size_hints.max_aspect.y = 1;
+                  description);
+      break;
+    case GR8_SIZE_HINT_IMPOSSIBLE_MIN_ASPECT:
+      meta_topic (META_DEBUG_GEOMETRY,
+                  "Window %s sets min aspect ratio larger than largest "
+                  "aspect ratio possible given min/max size constraints; "
+                  "disabling min aspect ratio constraint.",
+                  description);
+      break;
+    case GR8_SIZE_HINT_IMPOSSIBLE_MAX_ASPECT:
+      meta_topic (META_DEBUG_GEOMETRY,
+                  "Window %s sets max aspect ratio smaller than smallest "
+                  "aspect ratio possible given min/max size constraints; "
+                  "disabling max aspect ratio constraint.",
+                  description);
+      break;
     }
-  else /* check consistency of aspect ratio hints with other hints */
-    {
-      if (minh > 0 && minr > (maxw / (double)minh))
-        {
-          /* another cracksmoker */
-          meta_topic (META_DEBUG_GEOMETRY,
-                      "Window %s sets min aspect ratio larger than largest "
-                      "aspect ratio possible given min/max size constraints; "
-                      "disabling min aspect ratio constraint.",
-                      window->desc);
-          window->size_hints.min_aspect.x = 1;
-          window->size_hints.min_aspect.y = G_MAXINT;
-        }
-      if (maxr < (minw / (double)maxh))
-        {
-          /* another cracksmoker */
-          meta_topic (META_DEBUG_GEOMETRY,
-                      "Window %s sets max aspect ratio smaller than smallest "
-                      "aspect ratio possible given min/max size constraints; "
-                      "disabling max aspect ratio constraint.",
-                      window->desc);
-          window->size_hints.max_aspect.x = G_MAXINT;
-          window->size_hints.max_aspect.y = 1;
-        }
-      /* FIXME: Would be nice to check that aspect ratios are
-       * consistent with base and size increment constraints.
-       */
-    }
+}
+#endif
+
+void
+meta_window_set_normal_hints (MetaWindow          *window,
+                              const MetaSizeHints *hints)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+#ifdef WITH_VERBOSE_MODE
+  gboolean log = meta_is_topic_enabled (META_DEBUG_GEOMETRY);
+  g_autofree char *description = log ? g_strdup (window->desc) : NULL;
+
+  gr8_window_size_hints_normalize (&priv->size_hints, hints, description,
+                                   log ? log_normal_hint : NULL);
+#else
+  gr8_window_size_hints_normalize (&priv->size_hints, hints, NULL, NULL);
+#endif
+}
+
+void
+meta_window_rescale_size_hints (MetaWindow *window,
+                                float       factor)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_size_hints_rescale (&priv->size_hints, factor);
+}
+
+void
+meta_window_update_wayland_size_hint (MetaWindow     *window,
+                                      gboolean        maximum,
+                                      int             width,
+                                      int             height,
+                                      float           scale,
+                                      MetaFrameBorder border)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_size_hints_set_wayland (&priv->size_hints, maximum,
+                                    width, height, scale, border);
 }
 
 /**
@@ -10483,12 +10350,14 @@ meta_window_get_min_size (MetaWindow *window,
 {
   g_return_val_if_fail (META_IS_WINDOW (window), FALSE);
 
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MIN_SIZE)
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
+  if (hints.flags & META_SIZE_HINTS_PROGRAM_MIN_SIZE)
     {
       if (width)
-        *width = window->size_hints.min_width;
+        *width = hints.min_width;
       if (height)
-        *height = window->size_hints.min_height;
+        *height = hints.min_height;
 
       return TRUE;
     }
@@ -10521,12 +10390,14 @@ meta_window_get_max_size (MetaWindow *window,
 {
   g_return_val_if_fail (META_IS_WINDOW (window), FALSE);
 
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MAX_SIZE)
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
+  if (hints.flags & META_SIZE_HINTS_PROGRAM_MAX_SIZE)
     {
       if (width)
-        *width = window->size_hints.max_width;
+        *width = hints.max_width;
       if (height)
-        *height = window->size_hints.max_height;
+        *height = hints.max_height;
 
       return TRUE;
     }

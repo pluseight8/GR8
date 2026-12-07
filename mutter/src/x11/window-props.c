@@ -1284,7 +1284,7 @@ scale_size_hints (MetaWindow    *window,
 static MetaSizeHints
 get_size_hints_snapshot (MetaWindow *window)
 {
-  MetaSizeHints hints = window->size_hints;
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
   MtkRectangle requested = meta_window_get_requested_geometry (window);
 
   hints.x = requested.x;

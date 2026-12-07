@@ -478,14 +478,14 @@ meta_window_x11_initialize_state (MetaWindow *window)
   else
     {
       MtkRectangle rect = meta_window_get_requested_geometry (window);
-      MetaGravity gravity = window->size_hints.win_gravity;
+      MetaGravity gravity = meta_window_get_normal_hints (window).win_gravity;
 
       adjust_for_gravity (window, TRUE, gravity, &rect);
       meta_window_client_rect_to_frame_rect (window, &rect, &rect);
 
       meta_window_config_set_size (config, rect.width, rect.height);
 
-      if (window->size_hints.flags & META_SIZE_HINTS_USER_POSITION ||
+      if (meta_window_get_normal_hints (window).flags & META_SIZE_HINTS_USER_POSITION ||
           meta_window_config_get_is_fullscreen (config))
         meta_window_config_set_position (config, rect.x, rect.y);
 
@@ -899,13 +899,15 @@ meta_window_refresh_resize_popup (MetaWindow *window)
 
       meta_window_get_client_root_coords (window, &rect);
 
-      display_w = (rect.width - window->size_hints.base_width);
-      if (window->size_hints.width_inc > 0)
-        display_w /= window->size_hints.width_inc;
+      MetaSizeHints hints = meta_window_get_normal_hints (window);
 
-      display_h = (rect.height - window->size_hints.base_height);
-      if (window->size_hints.height_inc > 0)
-        display_h /= window->size_hints.height_inc;
+      display_w = (rect.width - hints.base_width);
+      if (hints.width_inc > 0)
+        display_w /= hints.width_inc;
+
+      display_h = (rect.height - hints.base_height);
+      if (hints.height_inc > 0)
+        display_h /= hints.height_inc;
 
       meta_display_show_resize_popup (window->display, TRUE, &rect, display_w, display_h);
     }
@@ -926,7 +928,9 @@ meta_window_x11_grab_op_began (MetaWindow *window,
     {
       meta_window_x11_create_sync_request_alarm (window);
 
-      if (window->size_hints.width_inc > 2 || window->size_hints.height_inc > 2)
+      MetaSizeHints hints = meta_window_get_normal_hints (window);
+
+      if (hints.width_inc > 2 || hints.height_inc > 2)
         {
           priv->showing_resize_popup = TRUE;
           meta_window_refresh_resize_popup (window);
@@ -1260,8 +1264,8 @@ meta_window_x11_move_resize_internal (MetaWindow                *window,
    * ConfigureNotify anyway due to the above code.)
    */
   if (window->constructing && priv->frame &&
-      ((window->size_hints.flags & META_SIZE_HINTS_PROGRAM_POSITION) ||
-       (window->size_hints.flags & META_SIZE_HINTS_USER_POSITION)))
+      (meta_window_get_normal_hints (window).flags &
+       (META_SIZE_HINTS_PROGRAM_POSITION | META_SIZE_HINTS_USER_POSITION)))
     need_configure_notify = TRUE;
 
   /* If resizing, freeze commits - This is for Xwayland, and a no-op on Xorg */
@@ -1879,7 +1883,7 @@ meta_window_x11_get_gravity (MetaWindow *window)
 
   gravity = META_WINDOW_CLASS (meta_window_x11_parent_class)->get_gravity (window);
   if (gravity == META_GRAVITY_NONE)
-    gravity = window->size_hints.win_gravity;
+    gravity = meta_window_get_normal_hints (window).win_gravity;
 
   return gravity;
 }
@@ -2595,6 +2599,8 @@ meta_window_move_resize_request (MetaWindow  *window,
                                         gravity,
                                         &x, &y);
 
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
   allow_position_change = FALSE;
 
   if (meta_prefs_get_disable_workarounds ())
@@ -2603,11 +2609,11 @@ meta_window_move_resize_request (MetaWindow  *window,
           window->type == META_WINDOW_MODAL_DIALOG ||
           window->type == META_WINDOW_SPLASHSCREEN)
         ; /* No position change for these */
-      else if ((window->size_hints.flags & META_SIZE_HINTS_PROGRAM_POSITION) ||
+      else if ((hints.flags & META_SIZE_HINTS_PROGRAM_POSITION) ||
                /* USER_POSITION is just stale if window is placed;
                 * no --geometry involved here.
                 */
-               ((window->size_hints.flags & META_SIZE_HINTS_USER_POSITION) &&
+               ((hints.flags & META_SIZE_HINTS_USER_POSITION) &&
                 !window->placed))
         allow_position_change = TRUE;
     }
@@ -2637,8 +2643,8 @@ meta_window_move_resize_request (MetaWindow  *window,
     {
       meta_topic (META_DEBUG_X11,
 		  "Not allowing position change for window %s PROGRAM_POSITION 0x%lx USER_POSITION 0x%lx type %u",
-		  window->desc, window->size_hints.flags & META_SIZE_HINTS_PROGRAM_POSITION,
-		  window->size_hints.flags & META_SIZE_HINTS_USER_POSITION,
+		  window->desc, hints.flags & META_SIZE_HINTS_PROGRAM_POSITION,
+		  hints.flags & META_SIZE_HINTS_USER_POSITION,
 		  window->type);
     }
 
@@ -2795,7 +2801,7 @@ meta_window_x11_configure_request (MetaWindow *window,
 
   meta_window_move_resize_request (window,
                                    event->xconfigurerequest.value_mask,
-                                   window->size_hints.win_gravity,
+                                   meta_window_get_normal_hints (window).win_gravity,
                                    rect.x,
                                    rect.y,
                                    rect.width,
@@ -3380,7 +3386,7 @@ meta_window_x11_client_message (MetaWindow *window,
       /* source = (event->xclient.data.l[0] & 0xf000) >> 12; */
 
       if (gravity == 0)
-        gravity = window->size_hints.win_gravity;
+        gravity = meta_window_get_normal_hints (window).win_gravity;
 
       rect = MTK_RECTANGLE_INIT (event->xclient.data.l[1],
                                  event->xclient.data.l[2],
@@ -4512,7 +4518,7 @@ meta_window_x11_configure (MetaWindow *window)
   if (meta_window_is_showing_for_first_time (window))
     meta_window_config_set_initial (window_config);
 
-  if (window->size_hints.flags & META_SIZE_HINTS_USER_POSITION)
+  if (meta_window_get_normal_hints (window).flags & META_SIZE_HINTS_USER_POSITION)
     meta_window_config_set_has_position (window_config);
 
   meta_window_emit_configure (window, window_config);

@@ -566,13 +566,15 @@ apply_edge_resistance_to_each_side (MetaEdgeResistanceData  *edge_data,
     }
   else
     {
+      MetaSizeHints hints = meta_window_get_normal_hints (window);
+
       gboolean include_windows = flags & META_EDGE_RESISTANCE_WINDOWS;
 
       /* Disable edge resistance for resizes when windows have size
        * increment hints; see #346782.  For all other cases, apply
        * them.
        */
-      if (!is_resize || window->size_hints.width_inc == 1)
+      if (!is_resize || hints.width_inc == 1)
         {
           /* Now, apply the normal horizontal edge resistance */
           new_left   = apply_edge_resistance (window,
@@ -600,7 +602,7 @@ apply_edge_resistance_to_each_side (MetaEdgeResistanceData  *edge_data,
           new_right = new_outer->x + new_outer->width;
         }
       /* Same for vertical resizes... */
-      if (!is_resize || window->size_hints.height_inc == 1)
+      if (!is_resize || hints.height_inc == 1)
         {
           new_top    = apply_edge_resistance (window,
                                               BOX_TOP (*old_outer),

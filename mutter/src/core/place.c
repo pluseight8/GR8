@@ -369,9 +369,11 @@ meta_window_place (MetaWindow        *window,
 
   g_return_if_fail (!window->placement.rule);
 
-  if (window->size_hints.flags & META_SIZE_HINTS_USER_POSITION)
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
+  if (hints.flags & META_SIZE_HINTS_USER_POSITION)
     placement.attributes |= PLACEMENT_POSITION_USER;
-  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_POSITION)
+  if (hints.flags & META_SIZE_HINTS_PROGRAM_POSITION)
     placement.attributes |= PLACEMENT_POSITION_PROGRAM;
   if (flags & META_PLACE_FLAG_DENIED_FOCUS_AND_NOT_TRANSIENT)
     placement.attributes |= PLACEMENT_DENIED_FOCUS;
