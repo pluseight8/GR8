@@ -36,7 +36,7 @@ ownership or new non-Rust implementation code.
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
 | Window state | Rust owns MetaWindowConfig data and the pending request, dispatches config operations, sequences maximize, tile and fullscreen effects, and computes edge and restore geometry | Consolidate remaining dispatch adapters and port the remaining restoration and focus effects |
-| Workspaces | Rust owns the manager layout, its three generations, the work-area cache and each workspace's ordered membership and MRU. Rust controls activation, family and sticky moves, and manager lifecycle | Move the ordered manager collection and active identity together. Validate physical input and hotplug |
+| Workspaces | Rust owns the ordered workspace collection and active identity, layout and manager generations, work-area cache, and each workspace's ordered membership and MRU. Rust controls activation, family and sticky moves, and manager lifecycle | Validate physical input and hotplug and carry workspace object retirement through the lifecycle port |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
 | Settings | Original Rust window editor only | Test persistence and accessibility across apps. Map and port Control Center panels and settings services |
@@ -71,9 +71,9 @@ windows being unmanaged. Those changes are separate from this port.
 The workspace manager and workspace sources are unchanged between pinned
 51.1 and the same maintained branch. Rust now controls workspace activation
 with a manager operation generation distinct from focus and geometry.
-The manager owns the active object and its ordered list. A stack-scoped
-adapter retains the last workspace submitted to the compositor during
-reentrant calls. A superseded operation reconciles visibility and keeps the
+The Rust manager state owns the active identity and its ordered list.
+A stack-scoped adapter retains the last workspace submitted to the compositor
+during reentrant calls. A superseded operation reconciles visibility and keeps the
 old active property observable. Animation submission and focus for a
 nested compositor callback wait for the in-flight submission to return.
 The [comparative probe](CHECKS.md#workspace-layout-and-switching) checks
@@ -89,7 +89,11 @@ contract. Tab fallback stops at the end of the MRU snapshot when it
 finds no matching window.
 
 Rust sequences workspace append, removal, reorder and count changes.
-The manager owns the list and the active identity. The transitional
+The manager's Rust collection keeps one canonical chain of GLib nodes
+and accepts an active identity only when it belongs to that collection.
+The public list remains transfer-none. Native constructors transfer the
+nodes and their workspace references into the owner. Native retirement
+frees detached nodes and releases their references. Across callbacks, the
 adapter snapshots affected objects by strong reference, rechecks whether
 they still belong to the manager, and derives notification indices from
 the current list. An independent lifecycle generation drops stale count
@@ -101,7 +105,6 @@ rows, columns, starting corner, orientation, the override flag, and the
 independent activation, lifecycle and work-area generations. The C fields
 were removed. Layout calculation and neighbor selection use the same Rust
 owner. Native constraints read all three generations in one snapshot.
-The C manager still owns the ordered workspace list and active identity.
 The activation payload remains a stack-scoped C adapter with strong
 GObject references for synchronous compositor callbacks. The current
 `gnome-51` tip `a9b9d117e975d493e3a649ca0d55d6e8e5507c7b` has the same
@@ -672,7 +675,7 @@ traces show the client buffer scale sequence 1, 2 and 1.
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns the geometry generations, unconstrained and buffer rectangles, and saved restore rectangles. Placement state, size hints, edge constraints, visibility, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
 | [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Rust owns the bounded focus transaction, observed focus and pointer identities, tracked input sources and both display timestamps. | Move native display registration and teardown in later slices, preserving the managed window identities and backend handoffs. |
 | [MetaWorkspace](mutter/src/core/workspace-private.h) | Rust owns the membership and MRU indexes, immutable work-area snapshots and builtin struts. The workspace borrows its manager and display. | Carry the managed-window lifetime contract through the registration and unmanage ports. |
-| [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | The final GObject owns the workspace collection and the scoped activation adapter. The active pointer identifies a workspace in the collection. Rust owns layout and independent activation, lifecycle and work-area generations. | Port the collection and active identity together after the workspace APIs can publish membership and notifications without exposing list links. |
+| [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | Rust owns the ordered collection, its active identity, layout and independent activation, lifecycle and work-area generations. The GObject holds the scoped activation adapter and retires the detached workspace links. | Keep activation and object retirement coherent as the window lifecycle and compositor handoff move to Rust. |
 
 Port the display focus transaction and the window geometry store in
 independent slices. Keep membership and manager collection changes paired
@@ -753,7 +756,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 7846 | 218747 | 3.46% |
+| Mutter core and backends | 8057 | 218773 | 3.55% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

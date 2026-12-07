@@ -194,7 +194,7 @@ constraint_snapshot_is_current (gconstpointer context)
     return FALSE;
 
   manager = info->workspace->display->workspace_manager;
-  if (!manager || info->workspace != manager->active_workspace)
+  if (!manager || info->workspace != meta_workspace_manager_get_active_workspace (manager))
     return FALSE;
 
   generations = gr8_workspace_manager_get_generations (&manager->state);
@@ -530,7 +530,7 @@ setup_constraint_info (MetaBackend         *backend,
     return FALSE;
   held_monitor = g_object_ref (logical_monitor);
 
-  cur_workspace = workspace_manager->active_workspace;
+  cur_workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
   if (!cur_workspace)
     return FALSE;
 

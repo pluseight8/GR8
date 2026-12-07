@@ -1747,7 +1747,7 @@ handle_switch_to_workspace (MetaDisplay           *display,
        * current workspace.
        */
 
-      workspace = meta_workspace_get_neighbor (workspace_manager->active_workspace,
+      workspace = meta_workspace_get_neighbor (meta_workspace_manager_get_active_workspace (workspace_manager),
                                                which);
     }
   else
@@ -1981,10 +1981,10 @@ handle_show_desktop (MetaDisplay           *display,
 {
   MetaWorkspaceManager *workspace_manager = display->workspace_manager;
 
-  if (workspace_manager->active_workspace->showing_desktop)
+  if (meta_workspace_manager_get_active_workspace (workspace_manager)->showing_desktop)
     {
       meta_workspace_manager_unshow_desktop (workspace_manager);
-      meta_workspace_focus_default_window (workspace_manager->active_workspace,
+      meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager),
                                            NULL,
                                            clutter_event_get_time (event));
     }
@@ -2036,7 +2036,7 @@ do_choose_window (MetaDisplay           *display,
 
   window = meta_display_get_tab_next (display,
                                       type,
-                                      workspace_manager->active_workspace,
+                                      meta_workspace_manager_get_active_workspace (workspace_manager),
                                       NULL,
                                       backward);
 
@@ -2300,7 +2300,7 @@ handle_move_to_workspace (MetaDisplay           *display,
   workspace = NULL;
   if (flip)
     {
-      workspace = meta_workspace_get_neighbor (workspace_manager->active_workspace,
+      workspace = meta_workspace_get_neighbor (meta_workspace_manager_get_active_workspace (workspace_manager),
                                                which);
     }
   else

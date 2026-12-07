@@ -863,7 +863,7 @@ compute_resistance_and_snapping_edges (MetaWindowDrag       *window_drag,
    * in the layer that we are working on
    */
   GSList *rem_windows, *rem_win_stacking;
-  MetaWorkspace *active_workspace = workspace_manager->active_workspace;
+  MetaWorkspace *active_workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
   g_autoptr (GObject) workspace_owner = NULL;
   g_autoptr (Gr8WorkAreaSnapshot) snapshot = NULL;
   guint64 activation_generation;

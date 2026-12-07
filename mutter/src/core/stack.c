@@ -212,7 +212,7 @@ meta_stack_add (MetaStack  *stack,
               window->desc, window->stack_position);
 
   meta_stack_changed (stack);
-  meta_stack_update_window_tile_matches (stack, workspace_manager->active_workspace);
+  meta_stack_update_window_tile_matches (stack, meta_workspace_manager_get_active_workspace (workspace_manager));
 }
 
 void
@@ -239,7 +239,7 @@ meta_stack_remove (MetaStack  *stack,
   g_signal_emit (stack, signals[WINDOW_REMOVED], 0, window);
 
   meta_stack_changed (stack);
-  meta_stack_update_window_tile_matches (stack, workspace_manager->active_workspace);
+  meta_stack_update_window_tile_matches (stack, meta_workspace_manager_get_active_workspace (workspace_manager));
 }
 
 void
@@ -249,7 +249,7 @@ meta_stack_update_layer (MetaStack *stack)
   stack->need_relayer = TRUE;
 
   meta_stack_changed (stack);
-  meta_stack_update_window_tile_matches (stack, workspace_manager->active_workspace);
+  meta_stack_update_window_tile_matches (stack, meta_workspace_manager_get_active_workspace (workspace_manager));
 }
 
 void
@@ -259,7 +259,7 @@ meta_stack_update_transient (MetaStack *stack)
   stack->need_constrain = TRUE;
 
   meta_stack_changed (stack);
-  meta_stack_update_window_tile_matches (stack, workspace_manager->active_workspace);
+  meta_stack_update_window_tile_matches (stack, meta_workspace_manager_get_active_workspace (workspace_manager));
 }
 
 /* raise/lower within a layer */
@@ -289,7 +289,7 @@ meta_stack_raise (MetaStack  *stack,
   meta_window_set_stack_position_no_sync (window, max_stack_position);
 
   meta_stack_changed (stack);
-  meta_stack_update_window_tile_matches (stack, workspace_manager->active_workspace);
+  meta_stack_update_window_tile_matches (stack, meta_workspace_manager_get_active_workspace (workspace_manager));
 }
 
 void
@@ -318,7 +318,7 @@ meta_stack_lower (MetaStack  *stack,
   meta_window_set_stack_position_no_sync (window, min_stack_position);
 
   meta_stack_changed (stack);
-  meta_stack_update_window_tile_matches (stack, workspace_manager->active_workspace);
+  meta_stack_update_window_tile_matches (stack, meta_workspace_manager_get_active_workspace (workspace_manager));
 }
 
 void
@@ -995,5 +995,5 @@ meta_window_set_stack_position (MetaWindow *window,
   meta_window_set_stack_position_no_sync (window, position);
   meta_stack_changed (window->display->stack);
   meta_stack_update_window_tile_matches (window->display->stack,
-                                         workspace_manager->active_workspace);
+                                         meta_workspace_manager_get_active_workspace (workspace_manager));
 }

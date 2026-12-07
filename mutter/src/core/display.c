@@ -3534,7 +3534,7 @@ meta_display_focus_default_window (MetaDisplay *display,
 {
   MetaWorkspaceManager *workspace_manager = display->workspace_manager;
 
-  meta_workspace_focus_default_window (workspace_manager->active_workspace,
+  meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager),
                                        NULL,
                                        timestamp);
 }

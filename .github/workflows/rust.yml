@@ -35,13 +35,14 @@ jobs:
                 src/core/events.c src/core/keybindings.c \
                 src/core/meta-window-config-private.h src/core/meta-window-config.c \
                 src/core/meta-workspace-manager-private.h src/core/meta-workspace-manager.c \
-                src/core/place.c \
+                src/core/place.c src/core/stack.c \
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
                 src/core/workspace-private.h src/core/workspace.c \
                 src/tests/test-client.c src/tests/test-runner.c \
                 src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-surface.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c \
+                src/wayland/meta-xwayland-dnd.c \
                 src/x11/events.c src/x11/meta-x11-display.c \
                 src/x11/meta-x11-frame.c src/x11/window-props.c src/x11/window-x11.c) -
           test ! -e mutter/mtk/mtk/mtk-monitor-transform.c

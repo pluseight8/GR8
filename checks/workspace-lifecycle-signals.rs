@@ -13,6 +13,13 @@ use std::{
 
 type Object = *mut c_void;
 
+#[repr(C)]
+struct List {
+    data: Object,
+    next: *const List,
+    prev: *const List,
+}
+
 #[link(name = "dl")]
 unsafe extern "C" {
     fn dlsym(handle: Object, name: *const c_char) -> Object;
@@ -54,6 +61,7 @@ api! {
     display_get_workspace_manager(Object) -> Object;
     display_get_current_time_roundtrip(Object) -> u32;
     workspace_manager_get_workspace_by_index(Object, c_int) -> Object;
+    workspace_manager_get_workspaces(Object) -> *const List;
     workspace_manager_get_n_workspaces(Object) -> c_int;
     workspace_manager_get_active_workspace(Object) -> Object;
     workspace_index(Object) -> c_int;
@@ -62,6 +70,38 @@ api! {
     workspace_manager_reorder_workspace(Object, Object, c_int);
     workspace_manager_update_num_workspaces(Object, u32, c_int);
     workspace_activate(Object, u32);
+}
+
+unsafe fn check_collection(api: &Api, manager: Object) -> Vec<Object> {
+    // SAFETY: These synchronous getters have no effects. The manager owns all
+    // returned links and workspaces, and this function borrows links only here.
+    unsafe {
+        let head = (api.workspace_manager_get_workspaces)(manager);
+        assert_eq!(head, (api.workspace_manager_get_workspaces)(manager));
+        let count = (api.workspace_manager_get_n_workspaces)(manager);
+        let active = (api.workspace_manager_get_active_workspace)(manager);
+        let mut order = Vec::new();
+        let mut node = head;
+        let mut previous = ptr::null();
+        for index in 0..count {
+            let link = node.as_ref().expect("collection ended before its count");
+            assert_eq!(link.prev, previous);
+            assert_eq!(
+                link.data,
+                (api.workspace_manager_get_workspace_by_index)(manager, index)
+            );
+            assert_eq!((api.workspace_index)(link.data), index);
+            assert!(!order.contains(&link.data));
+            order.push(link.data);
+            previous = node;
+            node = link.next;
+        }
+        assert!(node.is_null());
+        assert!((api.workspace_manager_get_workspace_by_index)(manager, -1).is_null());
+        assert!((api.workspace_manager_get_workspace_by_index)(manager, count).is_null());
+        assert!(order.contains(&active));
+        order
+    }
 }
 
 struct Scenario {
@@ -91,6 +131,7 @@ unsafe extern "C" fn trace_active(manager: Object, data: Object) {
     // SAFETY: Hooks are active only while the trace and observed objects live.
     unsafe {
         let trace = &*data.cast::<Trace>();
+        check_collection(trace.api, manager);
         let active = (trace.api.workspace_manager_get_active_workspace)(manager);
         trace
             .events
@@ -195,6 +236,10 @@ unsafe fn ordinary_lifecycle(
         }
         (api.workspace_manager_reorder_workspace)(manager, workspaces[1], 2);
         assert_eq!(
+            check_collection(api, manager),
+            [workspaces[0], workspaces[2], workspaces[1]]
+        );
+        assert_eq!(
             (api.workspace_manager_get_workspace_by_index)(manager, 1),
             workspaces[2]
         );
@@ -207,12 +252,17 @@ unsafe fn ordinary_lifecycle(
             assert_eq!((api.workspace_index)(created), 3);
             (api.workspace_manager_remove_workspace)(manager, workspaces[0], timestamp);
             assert_eq!(
+                check_collection(api, manager),
+                [workspaces[2], workspaces[1], created]
+            );
+            assert_eq!(
                 (api.workspace_manager_get_active_workspace)(manager),
                 workspaces[1]
             );
             (api.workspace_manager_update_num_workspaces)(manager, timestamp, 5);
             assert_eq!((api.workspace_manager_get_n_workspaces)(manager), 5);
             (api.workspace_manager_update_num_workspaces)(manager, timestamp, 1);
+            assert_eq!(check_collection(api, manager), [workspaces[2]]);
             assert_eq!((api.workspace_manager_get_n_workspaces)(manager), 1);
             assert_eq!(
                 (api.workspace_manager_get_active_workspace)(manager),
@@ -289,6 +339,7 @@ unsafe fn count_change_in_notification(api: &Api, manager: Object, first: Object
         );
         (api.workspace_manager_update_num_workspaces)(manager, timestamp, 6);
         g_signal_handler_disconnect(manager, connection);
+        assert_eq!(check_collection(api, manager), [first]);
         assert_eq!((api.workspace_manager_get_n_workspaces)(manager), 1);
         assert_eq!((api.workspace_manager_get_active_workspace)(manager), first);
     }
@@ -303,6 +354,7 @@ unsafe extern "C" fn remove_during_active_change(manager: Object, data: Object) 
     if !scenario.fired.replace(true) {
         println!("workspace callback removes third identity");
         unsafe {
+            check_collection(&scenario.api, manager);
             (scenario.api.workspace_manager_remove_workspace)(
                 manager,
                 scenario.target,
@@ -334,6 +386,7 @@ unsafe fn run(context: Object, scenario_name: &str) {
         let second = g_object_ref((api.workspace_manager_get_workspace_by_index)(manager, 1));
         let third = g_object_ref((api.workspace_manager_get_workspace_by_index)(manager, 2));
         (api.workspace_activate)(second, timestamp);
+        assert_eq!(check_collection(&api, manager), [first, second, third]);
         assert_eq!(
             (api.workspace_manager_get_active_workspace)(manager),
             second
@@ -385,6 +438,15 @@ unsafe fn run(context: Object, scenario_name: &str) {
             _ => panic!("unknown workspace lifecycle scenario: {scenario_name}"),
         };
         g_signal_handler_disconnect(manager, connection);
+        let order = check_collection(api, manager);
+        assert_eq!(
+            order,
+            if expected_count == 2 {
+                vec![first, second]
+            } else {
+                vec![first]
+            }
+        );
         assert!(scenario.fired.get());
         assert_eq!(
             (api.workspace_manager_get_active_workspace)(manager),

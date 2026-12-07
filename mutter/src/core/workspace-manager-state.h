@@ -7,7 +7,7 @@
 /* Rust initializes and drops the opaque state in this aligned storage. */
 typedef struct
 {
-  guint64 storage[5];
+  guint64 storage[7];
 } Gr8WorkspaceManagerState;
 
 typedef struct
@@ -38,4 +38,20 @@ Gr8WorkspaceGenerations gr8_workspace_manager_get_generations (const Gr8Workspac
 guint64 gr8_workspace_manager_advance_activation (const Gr8WorkspaceManagerState *state);
 guint64 gr8_workspace_manager_advance_lifecycle (const Gr8WorkspaceManagerState *state);
 void gr8_workspace_manager_invalidate_work_area (const Gr8WorkspaceManagerState *state);
+GList *gr8_workspace_collection_list (const Gr8WorkspaceManagerState *state);
+int gr8_workspace_collection_count (const Gr8WorkspaceManagerState *state);
+gpointer gr8_workspace_collection_at (const Gr8WorkspaceManagerState *state,
+                                      int                             position);
+int gr8_workspace_collection_index (const Gr8WorkspaceManagerState *state,
+                                    gpointer                        workspace);
+gpointer gr8_workspace_collection_active (const Gr8WorkspaceManagerState *state);
+gboolean gr8_workspace_collection_set_active (const Gr8WorkspaceManagerState *state,
+                                               gpointer                        workspace);
+void gr8_workspace_collection_append (const Gr8WorkspaceManagerState *state,
+                                      GList                          *link);
+GList *gr8_workspace_collection_detach (const Gr8WorkspaceManagerState *state,
+                                        gpointer                        workspace);
+gboolean gr8_workspace_collection_reorder (const Gr8WorkspaceManagerState *state,
+                                            gpointer                        workspace,
+                                            int                             position);
 #pragma GCC visibility pop

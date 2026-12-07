@@ -153,7 +153,7 @@ meta_workspace_get_property (GObject      *object,
       g_value_set_uint (value, meta_workspace_index (ws));
       break;
     case PROP_ACTIVE:
-      g_value_set_boolean (value, ws->manager->active_workspace == ws);
+      g_value_set_boolean (value, meta_workspace_manager_get_active_workspace (ws->manager) == ws);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -228,15 +228,14 @@ meta_workspace_new (MetaWorkspaceManager *workspace_manager)
   workspace->display = display;
   workspace->manager = workspace_manager;
 
-  workspace_manager->workspaces =
-    g_list_append (workspace_manager->workspaces, workspace);
-  workspace->list_containing_self = g_list_prepend (NULL, workspace);
+  gr8_workspace_collection_append (&workspace_manager->state,
+                                    g_list_prepend (NULL, workspace));
 
   workspace->showing_desktop = FALSE;
 
   meta_workspace_populate_sticky (workspace);
 
-  return g_list_find (workspace_manager->workspaces, workspace) ? workspace : NULL;
+  return meta_workspace_manager_has_workspace (workspace_manager, workspace) ? workspace : NULL;
 }
 
 /* Ensure that the workspace is empty by making sure that
@@ -259,18 +258,19 @@ meta_workspace_remove (MetaWorkspace *workspace)
 {
   MetaWorkspaceManager *manager = workspace->manager;
   g_autoptr (Gr8WorkAreaSnapshot) previous = NULL;
+  GList *detached;
 
-  g_return_if_fail (workspace != manager->active_workspace);
+  g_return_if_fail (workspace != meta_workspace_manager_get_active_workspace (manager));
 
   assert_workspace_empty (workspace);
 
-  manager->workspaces =
-    g_list_remove (manager->workspaces, workspace);
+  detached = gr8_workspace_collection_detach (&manager->state, workspace);
+  g_return_if_fail (detached);
+  g_list_free_1 (detached);
 
   previous = gr8_work_area_cache_invalidate (workspace->work_area_cache, TRUE);
 
   gr8_workspace_members_clear (workspace->members);
-  g_clear_list (&workspace->list_containing_self, NULL);
 
   g_object_unref (workspace);
 
@@ -284,7 +284,7 @@ update_workspace_default_focus (MetaWorkspace *workspace,
                                 MetaWindow    *not_this_one)
 {
   MetaWorkspaceManager *manager = workspace->manager;
-  MetaWorkspace *active = manager->active_workspace;
+  MetaWorkspace *active = meta_workspace_manager_get_active_workspace (manager);
   guint64 generation = meta_workspace_get_switch_generation (manager);
   int closing = workspace->display->closing;
   GSList *windows = meta_display_list_windows (workspace->display, META_LIST_DEFAULT);
@@ -298,9 +298,9 @@ update_workspace_default_focus (MetaWorkspace *workspace,
 
       if (workspace->display->closing != closing ||
           workspace->display->workspace_manager != manager ||
-          manager->active_workspace != active ||
+          meta_workspace_manager_get_active_workspace (manager) != active ||
           meta_workspace_get_switch_generation (manager) != generation ||
-          !g_list_find (manager->workspaces, workspace))
+          !meta_workspace_manager_has_workspace (manager, workspace))
         break;
       if (!window->unmanaging && window != not_this_one &&
           meta_window_located_on_workspace (window, workspace))
@@ -378,7 +378,7 @@ meta_workspace_membership_effect (MetaWorkspace       *workspace,
         meta_workspace_invalidate_work_area (workspace);
       break;
     case GR8_MEMBERSHIP_UPDATE_FOCUS:
-      if (workspace != workspace->manager->active_workspace)
+      if (workspace != meta_workspace_manager_get_active_workspace (workspace->manager))
         update_workspace_default_focus (workspace, window);
       break;
     case GR8_MEMBERSHIP_REMOVED:
@@ -411,8 +411,8 @@ meta_workspace_relocate_windows (MetaWorkspace *workspace,
     {
       MetaWindow *window = l->data;
 
-      if (!g_list_find (manager->workspaces, workspace) ||
-          !g_list_find (manager->workspaces, new_home))
+      if (!meta_workspace_manager_has_workspace (manager, workspace) ||
+          !meta_workspace_manager_has_workspace (manager, new_home))
         break;
       if (!window->unmanaging && window->workspace == workspace)
         meta_window_change_workspace (window, new_home);
@@ -606,7 +606,7 @@ static gboolean
 activation_has_workspace (Gr8WorkspaceActivation *activation,
                           MetaWorkspace          *workspace)
 {
-  return workspace && g_list_find (activation->manager->workspaces, workspace);
+  return workspace && meta_workspace_manager_has_workspace (activation->manager, workspace);
 }
 
 static MetaWindow *
@@ -649,7 +649,7 @@ activation_is_current (Gr8WorkspaceActivation *activation)
   return activation->generation == meta_workspace_get_switch_generation (manager) &&
          activation->closing == manager->display->closing &&
          activation_has_workspace (activation, activation->target) &&
-         (!activation->installed || manager->active_workspace == activation->target);
+         (!activation->installed || meta_workspace_manager_get_active_workspace (manager) == activation->target);
 }
 
 static guint
@@ -691,9 +691,10 @@ apply_workspace_activation (gpointer           data,
         break;
       }
     case GR8_WORKSPACE_SET_ACTIVE:
+      if (!gr8_workspace_collection_set_active (&manager->state, target))
+        return 0;
       activation->generation = gr8_workspace_manager_advance_activation (&manager->state);
       activation->installed = TRUE;
-      manager->active_workspace = target;
       if (!previous && !activation->scope->presented)
         activation->scope->presented = g_object_ref (target);
       break;
@@ -745,8 +746,8 @@ apply_workspace_activation (gpointer           data,
           {
             activation->animation_from = g_object_ref (presented);
             activation->direction = meta_workspace_manager_get_switch_direction (
-              manager, g_list_index (manager->workspaces, presented),
-              g_list_index (manager->workspaces, target),
+              manager, gr8_workspace_collection_index (&manager->state, presented),
+              gr8_workspace_collection_index (&manager->state, target),
               clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_RTL);
 
             /* A compositor/plugin callback can request a new switch. Pair
@@ -800,8 +801,8 @@ apply_workspace_activation (gpointer           data,
     case GR8_WORKSPACE_COMPLETE:
       if (activation_has_workspace (activation, activation->animation_from))
         meta_workspace_manager_workspace_switched (
-          manager, g_list_index (manager->workspaces, activation->animation_from),
-          g_list_index (manager->workspaces, target), activation->direction);
+          manager, gr8_workspace_collection_index (&manager->state, activation->animation_from),
+          gr8_workspace_collection_index (&manager->state, target), activation->direction);
       break;
     case GR8_WORKSPACE_RECOVER:
       if (activation->closing == display->closing && activation->installed)
@@ -809,7 +810,7 @@ apply_workspace_activation (gpointer           data,
           /* A superseded operation can already have made the old workspace
            * inactive. Reconcile showing and that property using live owners. */
           activation_queue_visibility (activation);
-          if (!activation->previous_notified && previous != manager->active_workspace &&
+          if (!activation->previous_notified && previous != meta_workspace_manager_get_active_workspace (manager) &&
               activation_has_workspace (activation, previous))
             g_object_notify_by_pspec (G_OBJECT (previous), obj_props[PROP_ACTIVE]);
         }
@@ -854,13 +855,13 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
   g_return_if_fail (META_IS_WORKSPACE (workspace));
 
   manager = g_object_ref (workspace->manager);
-  g_return_if_fail (g_list_find (manager->workspaces, workspace));
+  g_return_if_fail (meta_workspace_manager_has_workspace (manager, workspace));
 
   hold_display = g_object_ref (G_OBJECT (manager->display));
   owns_scope = !manager->activation_scope;
   if (owns_scope)
     {
-      g_set_object (&scope.presented, manager->active_workspace);
+      g_set_object (&scope.presented, meta_workspace_manager_get_active_workspace (manager));
       manager->activation_scope = &scope;
     }
 
@@ -874,9 +875,9 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
     .focus_generation = meta_display_get_focus_operation (manager->display),
     .closing = manager->display->closing,
   };
-  g_set_object (&activation.previous, manager->active_workspace);
+  g_set_object (&activation.previous, meta_workspace_manager_get_active_workspace (manager));
   meta_topic (META_DEBUG_WORKSPACES, "Activating workspace %d",
-              g_list_index (manager->workspaces, workspace));
+              gr8_workspace_collection_index (&manager->state, workspace));
 
   gr8_activate_workspace (&activation, apply_workspace_activation);
 
@@ -911,7 +912,7 @@ meta_workspace_index (MetaWorkspace *workspace)
 
   g_return_val_if_fail (META_IS_WORKSPACE (workspace), -1);
 
-  ret = g_list_index (workspace->manager->workspaces, workspace);
+  ret = gr8_workspace_collection_index (&workspace->manager->state, workspace);
 
   g_return_val_if_fail (ret >= 0, -1);
 
@@ -1000,7 +1001,7 @@ meta_workspace_invalidate_work_area (MetaWorkspace *workspace)
 
   /* A move or resize must rebuild its independently owned edge arrays. */
   if (window_drag &&
-      workspace == workspace->manager->active_workspace)
+      workspace == meta_workspace_manager_get_active_workspace (workspace->manager))
     meta_window_drag_update_edges (window_drag);
 
   /* redo the size/position constraints on all windows */

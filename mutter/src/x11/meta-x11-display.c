@@ -852,7 +852,7 @@ set_active_workspace_hint (MetaWorkspaceManager *workspace_manager,
   if (x11_display->display->closing > 0)
     return;
 
-  data[0] = meta_workspace_index (workspace_manager->active_workspace);
+  data[0] = meta_workspace_index (meta_workspace_manager_get_active_workspace (workspace_manager));
 
   meta_topic (META_DEBUG_X11, "Setting _NET_CURRENT_DESKTOP to %lu", data[0]);
 
@@ -896,7 +896,7 @@ set_showing_desktop_hint (MetaWorkspaceManager *workspace_manager,
 {
   unsigned long data[1];
 
-  data[0] = workspace_manager->active_workspace->showing_desktop ? 1 : 0;
+  data[0] = meta_workspace_manager_get_active_workspace (workspace_manager)->showing_desktop ? 1 : 0;
 
   mtk_x11_error_trap_push (x11_display->xdisplay);
   XChangeProperty (x11_display->xdisplay,
@@ -1011,7 +1011,7 @@ set_work_area_hint (MetaDisplay    *display,
     meta_backend_get_monitor_manager (backend_from_x11_display (x11_display));
   g_autolist (GObject) monitors =
     g_list_copy (meta_monitor_manager_get_logical_monitors (monitor_manager));
-  g_autolist (GObject) workspaces = g_list_copy (workspace_manager->workspaces);
+  g_autolist (GObject) workspaces = meta_workspace_manager_ref_snapshot (workspace_manager);
   g_autoptr (GPtrArray) snapshots =
     g_ptr_array_new_with_free_func ((GDestroyNotify) gr8_work_area_snapshot_unref);
   Gr8WorkspaceGenerations before =
@@ -1024,8 +1024,6 @@ set_work_area_hint (MetaDisplay    *display,
   /* Collect every snapshot before writing. A build warning can reenter,
    * changing workspace indices or the list of logical monitors. */
   for (l = monitors; l; l = l->next)
-    g_object_ref (l->data);
-  for (l = workspaces; l; l = l->next)
     g_object_ref (l->data);
   for (l = workspaces; l; l = l->next)
     {

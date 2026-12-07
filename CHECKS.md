@@ -328,6 +328,14 @@ sequences of 64 state operations and reuse of the same GObject storage.
 ASan covered the Rust state and UBSan covered the extracted C reference
 fixtures. Native lifecycle checks exercise the GObject entry points.
 
+The lifecycle oracle compares 128 sequences of 40 append, remove, reorder
+and activation operations using the archived 51.1 implementation.
+It checks count, index, active identity and both directions of the
+public links. The native observer reads that same borrowed list during
+manager notifications. Wayland and XWayland clients also exercise
+membership and focus on the same collection. The work-area probe
+compares virtual output scales of 100%, 125%, 150% and 200%.
+
 The native workspace observer switches three real client windows across
 three workspaces. Wayland reads seat focus, and XWayland checks X input
 focus and `_NET_ACTIVE_WINDOW`. The usual transition preserves the order

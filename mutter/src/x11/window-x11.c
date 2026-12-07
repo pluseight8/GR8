@@ -826,7 +826,7 @@ maybe_focus_default_window (MetaDisplay *display,
   if (not_this_one && not_this_one->workspace)
     workspace = not_this_one->workspace;
   else
-    workspace = display->workspace_manager->active_workspace;
+    workspace = meta_workspace_manager_get_active_workspace (display->workspace_manager);
 
    /* Go through all the focusable windows and try to focus them
     * in order, waiting for a delay. The first one that replies to

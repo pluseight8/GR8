@@ -1045,7 +1045,7 @@ maybe_leave_show_desktop_mode (MetaWindow *window)
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
   gboolean is_desktop_or_dock;
 
-  if (!workspace_manager->active_workspace->showing_desktop)
+  if (!meta_workspace_manager_get_active_workspace (workspace_manager)->showing_desktop)
     return;
 
   /* If the window is a transient for the dock or desktop, don't
@@ -1583,7 +1583,7 @@ meta_window_constructed (GObject *object)
                       window->desc);
 
           set_workspace_state (window, FALSE,
-                               workspace_manager->active_workspace);
+                               meta_workspace_manager_get_active_workspace (workspace_manager));
         }
 
       meta_window_update_struts (window);
@@ -1780,7 +1780,7 @@ meta_window_unmanage (MetaWindow  *window,
       meta_topic (META_DEBUG_FOCUS,
                   "Focusing default window since we're unmanaging %s",
                   window->desc);
-      meta_workspace_focus_default_window (workspace_manager->active_workspace,
+      meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager),
                                            window,
                                            timestamp);
     }
@@ -1816,7 +1816,7 @@ meta_window_unmanage (MetaWindow  *window,
   g_assert (window->workspace == NULL);
 
 #ifndef G_DISABLE_ASSERT
-  tmp = workspace_manager->workspaces;
+  tmp = meta_workspace_manager_get_workspaces (workspace_manager);
   while (tmp != NULL)
     {
       MetaWorkspace *workspace = tmp->data;
@@ -2063,7 +2063,7 @@ gboolean
 meta_window_should_show (MetaWindow *window)
 {
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-  MetaWorkspace *active_workspace = workspace_manager->active_workspace;
+  MetaWorkspace *active_workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
 
   return meta_window_should_show_on_workspace (window, active_workspace);
 }
@@ -2100,7 +2100,7 @@ gboolean
 meta_window_should_be_showing (MetaWindow *window)
 {
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-  MetaWorkspace *active_workspace = workspace_manager->active_workspace;
+  MetaWorkspace *active_workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
 
   return meta_window_should_be_showing_on_workspace (window, active_workspace);
 }
@@ -2901,11 +2901,11 @@ meta_window_hide (MetaWindow *window)
        * We also pass in NULL if we are in the process of hiding all non-desktop
        * windows to avoid unexpected changes to the stacking order.
        */
-      if (my_workspace == workspace_manager->active_workspace &&
+      if (my_workspace == meta_workspace_manager_get_active_workspace (workspace_manager) &&
           !my_workspace->showing_desktop)
         not_this_one = window;
 
-      meta_workspace_focus_default_window (workspace_manager->active_workspace,
+      meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager),
                                            not_this_one,
                                            timestamp);
     }
@@ -4200,7 +4200,7 @@ meta_window_activate_full (MetaWindow     *window,
 
   /* Get window on current or given workspace */
   if (workspace == NULL)
-    workspace = workspace_manager->active_workspace;
+    workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
 
   switch (gr8_activation_workspace_policy (allow_workspace_switch,
                                            window->transient_for != NULL,
@@ -4570,7 +4570,7 @@ gr8_apply_monitor_effect (gpointer context,
         manager = window->display->workspace_manager;
         if (meta_prefs_get_workspaces_only_on_primary () &&
             window->monitor && meta_window_is_on_primary_monitor (window) &&
-            manager->active_workspace && manager->active_workspace != window->workspace)
+            meta_workspace_manager_get_active_workspace (manager) && meta_workspace_manager_get_active_workspace (manager) != window->workspace)
           status |= GR8_MONITOR_ACTIVE_WORKSPACE_REQUIRED;
       }
       break;
@@ -4578,7 +4578,7 @@ gr8_apply_monitor_effect (gpointer context,
       {
         /* Keep a visible user-moved window on the active workspace when it
          * returns to the primary monitor. Hold the workspace during signals. */
-        MetaWorkspace *workspace = g_object_ref (window->display->workspace_manager->active_workspace);
+        MetaWorkspace *workspace = g_object_ref (meta_workspace_manager_get_active_workspace (window->display->workspace_manager));
 
         meta_window_change_workspace (window, workspace);
         g_object_unref (workspace);
@@ -4965,7 +4965,7 @@ gr8_apply_geometry_effect (gpointer     context,
       break;
     case GR8_GEOMETRY_UPDATE_TILE_MATCHES:
       meta_stack_update_window_tile_matches (window->display->stack,
-                                             window->display->workspace_manager->active_workspace);
+                                             meta_workspace_manager_get_active_workspace (window->display->workspace_manager));
       break;
     default:
       g_assert_not_reached ();
@@ -5435,7 +5435,7 @@ meta_window_make_most_recent (MetaWindow    *window,
 
   /* A sticky window becomes the most recently used among sticky windows on
    * the other workspaces without overriding their other MRU entries. */
-  for (GList *l = workspace_manager->workspaces; l; l = l->next)
+  for (GList *l = meta_workspace_manager_get_workspaces (workspace_manager); l; l = l->next)
     {
       MetaWorkspace *workspace = l->data;
 
@@ -5524,7 +5524,7 @@ apply_window_focus_effect (gpointer             data,
       }
     case GR8_WINDOW_FOCUS_USE_MODAL:
       {
-        MetaWorkspace *workspace = display->workspace_manager->active_workspace;
+        MetaWorkspace *workspace = meta_workspace_manager_get_active_workspace (display->workspace_manager);
 
         window = focus->window = focus->modal;
         if (workspace && !meta_window_located_on_workspace (window, workspace))
@@ -5555,7 +5555,7 @@ apply_window_focus_effect (gpointer             data,
       }
     case GR8_WINDOW_FOCUS_UPDATE_MRU:
       {
-        MetaWorkspace *workspace = display->workspace_manager->active_workspace;
+        MetaWorkspace *workspace = meta_workspace_manager_get_active_workspace (display->workspace_manager);
 
         if (workspace && meta_window_located_on_workspace (window, workspace))
           meta_window_make_most_recent (window, workspace);
@@ -5712,7 +5712,7 @@ apply_membership (Gr8Membership       *change,
       /* List edits cannot reenter. Once notifications begin, the held
        * workspace may have been removed from the manager. */
       if (effect <= GR8_MEMBERSHIP_PREPEND ||
-          g_list_find (manager->workspaces, workspace))
+          meta_workspace_manager_has_workspace (manager, workspace))
         meta_workspace_membership_effect (workspace, window, effect);
       break;
     }
@@ -5751,12 +5751,12 @@ set_workspace_state (MetaWindow    *window,
   if (on_all_workspaces == window->on_all_workspaces &&
       workspace == window->workspace && !window->constructing)
     return TRUE;
-  if (workspace && !g_list_find (manager->workspaces, workspace))
+  if (workspace && !meta_workspace_manager_has_workspace (manager, workspace))
     return FALSE;
 
   entries = g_array_new (FALSE, FALSE, sizeof (Gr8MembershipEntry));
   g_array_set_clear_func (entries, clear_membership_entry);
-  for (GList *l = manager->workspaces; l; l = l->next)
+  for (GList *l = meta_workspace_manager_get_workspaces (manager); l; l = l->next)
     {
       MetaWorkspace *ws = l->data;
       Gr8MembershipEntry entry;
@@ -5854,10 +5854,10 @@ update_window_sticky (MetaWindow *window)
 
   if (window->on_all_workspaces == all)
     return TRUE;
-  if (!set_workspace_state (window, all, all ? NULL : manager->active_workspace))
+  if (!set_workspace_state (window, all, all ? NULL : meta_workspace_manager_get_active_workspace (manager)))
     return FALSE;
   if (policy == GR8_STICKY_MONITOR)
-    meta_window_make_most_recent (window, manager->active_workspace);
+    meta_window_make_most_recent (window, meta_workspace_manager_get_active_workspace (manager));
   return TRUE;
 }
 
@@ -5935,7 +5935,7 @@ visit_family (Gr8Family       *family,
     }
   if (!current || root->unmanaging || root->display->closing ||
       !root->display->workspace_manager ||
-      (target && !g_list_find (root->display->workspace_manager->workspaces, target)))
+      (target && !meta_workspace_manager_has_workspace (root->display->workspace_manager, target)))
     return 0;
   if (window == root && action != GR8_FAMILY_INSPECT)
     family->serial = meta_window_get_workspace_membership_serial (root);
@@ -6140,11 +6140,11 @@ lower_window_and_transients (MetaWindow *window,
        * Do extra sanity checks to avoid possible race conditions.
        * (Borrowed from window.c.)
        */
-      if (workspace_manager->active_workspace &&
+      if (meta_workspace_manager_get_active_workspace (workspace_manager) &&
           meta_window_located_on_workspace (window,
-                                            workspace_manager->active_workspace))
+                                            meta_workspace_manager_get_active_workspace (workspace_manager)))
         {
-          if (!meta_workspace_mru_demote (workspace_manager->active_workspace, window))
+          if (!meta_workspace_mru_demote (meta_workspace_manager_get_active_workspace (workspace_manager), window))
             g_assert_not_reached ();
         }
     }
@@ -6164,7 +6164,7 @@ meta_window_lower_with_transients (MetaWindow *window,
    * the focus window, assume that's always the case. (Typically,
    * this will be invoked via keyboard action or by a mouse action;
    * in either case the window or a modal child will have been focused.) */
-  meta_workspace_focus_default_window (workspace_manager->active_workspace,
+  meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager),
                                        NULL,
                                        timestamp);
 }
@@ -6214,7 +6214,7 @@ meta_window_update_appears_focused (MetaWindow *window)
   workspace_manager = window->display->workspace_manager;
   workspace = meta_window_get_workspace (window);
 
-  if (workspace && workspace != workspace_manager->active_workspace)
+  if (workspace && workspace != meta_workspace_manager_get_active_workspace (workspace_manager))
     {
       appears_focused =
         window == meta_workspace_get_default_focus_window (workspace, NULL) &&
@@ -6415,15 +6415,15 @@ meta_window_set_icon_geometry (MetaWindow   *window,
     }
 }
 
-static GList*
-meta_window_get_workspaces (MetaWindow *window)
+static GList *
+meta_window_ref_workspace_snapshot (MetaWindow *window)
 {
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
 
   if (window->on_all_workspaces)
-    return workspace_manager->workspaces;
+    return meta_workspace_manager_ref_snapshot (workspace_manager);
   else if (window->workspace != NULL)
-    return window->workspace->list_containing_self;
+    return g_list_prepend (NULL, g_object_ref (window->workspace));
   else if (window->constructing)
     return NULL;
   else
@@ -6434,14 +6434,14 @@ meta_window_get_workspaces (MetaWindow *window)
 static void
 invalidate_work_areas (MetaWindow *window)
 {
-  GList *tmp;
+  MetaWorkspaceManager *manager = window->display->workspace_manager;
+  g_autoptr (MetaWorkspaceManager) hold_manager = g_object_ref (manager);
+  g_autolist (GObject) workspaces = meta_window_ref_workspace_snapshot (window);
 
-  tmp = meta_window_get_workspaces (window);
-
-  while (tmp != NULL)
+  for (GList *l = workspaces; l; l = l->next)
     {
-      meta_workspace_invalidate_work_area (tmp->data);
-      tmp = tmp->next;
+      if (meta_workspace_manager_has_workspace (hold_manager, l->data))
+        meta_workspace_invalidate_work_area (l->data);
     }
 }
 
@@ -6788,13 +6788,6 @@ meta_window_show_menu (MetaWindow         *window,
   meta_compositor_show_window_menu (window->display->compositor, window, menu, x, y);
 }
 
-static gpointer
-ref_work_area_workspace (gconstpointer workspace,
-                         gpointer      data)
-{
-  return g_object_ref ((gpointer) workspace);
-}
-
 void
 meta_window_get_work_area_for_logical_monitor (MetaWindow         *window,
                                                MetaLogicalMonitor *logical_monitor,
@@ -6813,8 +6806,7 @@ meta_window_get_work_area_for_logical_monitor (MetaWindow         *window,
 
   /* Building a cache can reenter through diagnostic handlers. The
    * workspace manager's list can change while we visit its work areas. */
-  workspaces = g_list_copy_deep (meta_window_get_workspaces (window),
-                                 ref_work_area_workspace, NULL);
+  workspaces = meta_window_ref_workspace_snapshot (window);
   for (tmp = workspaces; tmp; tmp = tmp->next)
     {
       MtkRectangle workspace_work_area;
@@ -6925,8 +6917,7 @@ meta_window_get_work_area_all_monitors (MetaWindow   *window,
   /* Initialize to the whole display */
   *area = display_rect;
 
-  workspaces = g_list_copy_deep (meta_window_get_workspaces (window),
-                                 ref_work_area_workspace, NULL);
+  workspaces = meta_window_ref_workspace_snapshot (window);
   for (tmp = workspaces; tmp; tmp = tmp->next)
     {
       MtkRectangle workspace_work_area;
@@ -7171,7 +7162,7 @@ ensure_mru_position_after (MetaWindow *window,
 {
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
 
-  meta_workspace_mru_after (workspace_manager->active_workspace, window, after_this_one);
+  meta_workspace_mru_after (meta_workspace_manager_get_active_workspace (workspace_manager), window, after_this_one);
 }
 
 gboolean
@@ -7315,7 +7306,7 @@ meta_window_set_demands_attention (MetaWindow *window)
   MetaWindow *other_window;
   gboolean obscured = FALSE;
 
-  MetaWorkspace *workspace = workspace_manager->active_workspace;
+  MetaWorkspace *workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
 
   if (window->wm_state_demands_attention)
     return;
@@ -7478,7 +7469,7 @@ meta_window_get_workspace (MetaWindow *window)
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
 
   if (window->on_all_workspaces)
-    return workspace_manager->active_workspace;
+    return meta_workspace_manager_get_active_workspace (workspace_manager);
   else
     return window->workspace;
 }
@@ -10037,7 +10028,7 @@ meta_window_apply_external_constraints (MetaWindow                  *window,
     return TRUE;
 
   g_set_object (&active_workspace,
-                (GObject *) window->display->workspace_manager->active_workspace);
+                (GObject *) meta_workspace_manager_get_active_workspace (window->display->workspace_manager));
   constraints = g_hash_table_get_keys_as_ptr_array (priv->external_constraints);
   for (guint i = 0; i < constraints->len; i++)
     g_object_ref (g_ptr_array_index (constraints, i));
@@ -10053,7 +10044,7 @@ meta_window_apply_external_constraints (MetaWindow                  *window,
       };
 
       if (!is_current (operation) ||
-          active_workspace != (GObject *) window->display->workspace_manager->active_workspace)
+          active_workspace != (GObject *) meta_workspace_manager_get_active_workspace (window->display->workspace_manager))
         break;
 
       if (g_hash_table_contains (priv->external_constraints, constraint))
