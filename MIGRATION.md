@@ -893,6 +893,10 @@ it. The release callback still clears the live slot after the native focus
 effect. Replacing the slot synchronously inside that focus effect is outside
 the tested transition sequence.
 
+Rust owns the X11 Sync alarm index. The index copies the XID and borrows
+the native counter until unregister. Xlib still creates and destroys the
+alarms, and native code dispatches the counter callbacks.
+
 The managed XID table also drives X11 display disposal. It captures
 references in GLib bucket iteration order, with a reference per client,
 frame or user-time alias. Window unmanage can emit synchronous callbacks
@@ -921,7 +925,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 10532 | 219162 | 4.59% |
+| Mutter core and backends | 10599 | 219178 | 4.61% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

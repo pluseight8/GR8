@@ -6,6 +6,9 @@ use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "xwayland-sync-alarm-client.rs"]
+mod sync_alarm_client;
+
 type Window = c_ulong;
 
 #[repr(C)]
@@ -1353,6 +1356,11 @@ fn main() {
     let display = unsafe { XOpenDisplay(ptr::null()) };
     assert!(!display.is_null(), "cannot open private XWayland display");
     let connection = Connection(display);
+
+    if std::env::var_os("GR8_XWAYLAND_SYNC_ALARM").is_some() {
+        sync_alarm_client::run(&connection);
+        return;
+    }
 
     if std::env::var("GR8_XWAYLAND_STATE_TEST").as_deref() == Ok("suspend") {
         check_suspend_state(&connection);

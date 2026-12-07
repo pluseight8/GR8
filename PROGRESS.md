@@ -337,15 +337,19 @@
   comparison matched 17 events through the two acknowledged commits.
   The workspace passed 142 Rust tests. The isolated Shell Super
   and swipe checks matched the reference.
-- Next action: publish the X11 sync alarm index, then continue with
-  the remaining X11 display protocol owners.
+- Rust owns the X11 Sync alarm index. The archived probe matched
+  16,384 operations. The two live XWayland sessions matched alarm
+  replacement, dispatch and retirement. Both builds passed six native
+  scenarios and four ELF/GIR comparisons. The workspace passed 143
+  Rust tests and the isolated Shell checks matched.
+- Next action: move delayed X11 focus and window identities.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.59% |
+| Mutter core and backends | 4.61% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

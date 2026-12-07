@@ -898,6 +898,12 @@ queues three strut changes before a frame and schedules another change
 from its first notification. Both builds publish one notification for
 the initial batch and one for the subsequent update.
 
+## X11 Sync alarm indexing
+
+The differential probe compares 16,384 archived index operations.
+The live XWayland test replaces a synchronization counter, verifies
+alarm dispatch for both registrations and observes each retirement once.
+
 ## Managed window stamps
 
 The stamp registry probe drives 64 sequences of 512 operations through

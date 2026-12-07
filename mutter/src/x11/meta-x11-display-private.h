@@ -107,7 +107,6 @@ struct _MetaX11Display
   Window composite_overlay_window;
 
   GHashTable *xids;
-  GHashTable *alarms;
 
   GList *event_funcs;
 
@@ -203,7 +202,7 @@ MetaSyncCounter * meta_x11_display_lookup_sync_alarm (MetaX11Display *x11_displa
                                                       XSyncAlarm      alarm);
 
 void        meta_x11_display_register_sync_alarm (MetaX11Display  *x11_display,
-                                                  XSyncAlarm      *alarmp,
+                                                  XSyncAlarm       alarm,
                                                   MetaSyncCounter *sync_counter);
 
 void        meta_x11_display_unregister_sync_alarm (MetaX11Display *x11_display,

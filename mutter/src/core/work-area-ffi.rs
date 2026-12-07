@@ -17,6 +17,8 @@ mod geometry;
 mod pending_configurations;
 #[path = "workspace-members.rs"]
 mod workspace_members;
+#[path = "../x11/sync-alarms.rs"]
+mod sync_alarms;
 use cache::{Cache, Edge, Strut, Warning};
 use geometry::Rectangle as Rect;
 use std::{
