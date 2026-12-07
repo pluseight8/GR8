@@ -680,6 +680,13 @@ acknowledgment still applies its geometry before the outer commit
 completes. The outer commit publishes and uses its own acknowledged
 snapshot, then releases the displaced nested reference.
 
+Rust also owns the deferred Wayland window state-change marker. Only a
+deferred move or resize with a state change sets the marker. It persists
+through unrelated operations and through a commit without an acquired
+configuration. The first commit that actually acquires a configuration
+consumes it and adds the backend state-change flag at the original point.
+Native code still supplies the move flags and applies the geometry.
+
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -863,7 +870,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 9840 | 219003 | 4.30% |
+| Mutter core and backends | 9897 | 219013 | 4.32% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

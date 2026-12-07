@@ -824,6 +824,11 @@ sees that outer configuration and a later nested send remains last.
 Each commit applies geometry from its own acknowledged snapshot,
 including when release invokes a nested acknowledgment.
 
+The same probe compares 2,048 seeded sequences of six move and commit
+operations for the deferred state-change marker. It compares geometry
+and move flags through immediate and deferred moves, matched and
+missing acknowledgments, repeated commits and unrelated flag changes.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions

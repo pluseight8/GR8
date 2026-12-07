@@ -55,3 +55,5 @@ mod window_geometry_scale;
 mod pending_configure_ack;
 #[path = "../wayland/configure-snapshots.rs"]
 mod configure_snapshots;
+#[path = "../wayland/deferred-state-change.rs"]
+mod deferred_state_change;

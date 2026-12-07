@@ -6,6 +6,7 @@ use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::{fs, path::Path, process::Command};
 
 const PIN: &str = "9134e3a5869ce232bf95b77519005865747ba603";
+const MOVES: usize = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -15,6 +16,22 @@ struct Trace {
     observed_release: [c_uint; 2],
     sent: c_uint,
     acknowledged: c_uint,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Move {
+    flags: c_uint,
+    can_move: c_int,
+    matched: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct MoveTrace {
+    flags: c_uint,
+    x: c_int,
+    y: c_int,
 }
 
 // SAFETY: Linux dynamic loader signatures.
@@ -71,6 +88,14 @@ fn compare_library() -> CString {
         "\nmeta_wayland_window_configuration_unref (",
         "\n}\n",
     );
+    let move_prefix = "  if (can_move_now)\n    {\n      new_x = constrained_rect.x;\n";
+    let move_end = "\n  if (new_x != frame_rect.x || new_y != frame_rect.y)";
+    let reference_move = block(&reference, move_prefix, move_end);
+    let port_move = block(&port, move_prefix, move_end);
+    let apply_prefix = "    flags |= META_MOVE_RESIZE_MOVE_ACTION;\n\n";
+    let apply_end = "\n  if (rect.width != frame_rect.width || rect.height != frame_rect.height)";
+    let reference_apply = block(&reference, apply_prefix, apply_end);
+    let port_apply = block(&port, apply_prefix, apply_end);
 
     let dir = Path::new("build/wayland-configure-snapshots-parity");
     fs::create_dir_all(dir).expect("fixture directory");
@@ -88,7 +113,17 @@ fn compare_library() -> CString {
              static MetaWaylandWindowConfiguration *port_ack (MetaWindowWayland *wl_window, MetaWaylandWindowConfiguration *acked_configuration) {{\n\
                MetaWaylandWindowConfiguration *retired_acked_configuration = NULL;\n\
                if (acked_configuration) {{\n      retired_acked_configuration = gr8_wayland_configure_snapshots_acknowledged ({port_ack}\n\
-               return retired_acked_configuration;\n}}\n{DRIVER}"
+               return retired_acked_configuration;\n}}\n\
+             static void reference_defer (MetaWindowWayland *wl_window, gboolean can_move_now, unsigned int flags, MoveTrace *output) {{\n\
+               int new_x, new_y; Position constrained_rect = {{120, 80}}, temporary_rect = {{31, 44}};\n{move_prefix}{reference_move}\n\
+               output->x = new_x; output->y = new_y;\n}}\n\
+             static void port_defer (MetaWindowWayland *wl_window, gboolean can_move_now, unsigned int flags, MoveTrace *output) {{\n\
+               int new_x, new_y; Position constrained_rect = {{120, 80}}, temporary_rect = {{31, 44}};\n{move_prefix}{port_move}\n\
+               output->x = new_x; output->y = new_y;\n}}\n\
+             static unsigned int reference_apply (MetaWindowWayland *wl_window, gboolean found, unsigned int flags) {{\n\
+               gboolean acked_configuration = found;\n{reference_apply}\nreturn flags;\n}}\n\
+             static unsigned int port_apply (MetaWindowWayland *wl_window, gboolean found, unsigned int flags) {{\n\
+               gboolean acked_configuration = found;\n{port_apply}\nreturn flags;\n}}\n{DRIVER}"
         ),
     )
     .expect("write comparison fixture");
@@ -188,18 +223,76 @@ fn main() {
     assert_eq!(acked.acknowledged, 2);
     assert_eq!(acked, run(1, 3));
 
+    // SAFETY: Use the live fixture library and a NUL-terminated symbol name.
+    let symbol = unsafe { dlsym(library, c"run_deferred_state_fixture".as_ptr()) };
+    assert!(!symbol.is_null());
+    type DeferredProbe = unsafe extern "C" fn(c_int, *const Move, *mut MoveTrace);
+    // SAFETY: The produced fixture defines this exact function signature.
+    let deferred = unsafe { std::mem::transmute::<*mut c_void, DeferredProbe>(symbol) };
+    let observe = |original, moves: &[Move; MOVES]| {
+        let mut trace = [MoveTrace::default(); MOVES];
+        // SAFETY: The input and output arrays remain live until the call returns.
+        unsafe { deferred(original, moves.as_ptr(), trace.as_mut_ptr()) };
+        trace
+    };
+    let sequence = [
+        (32, 1, 0),
+        (0, 0, 0),
+        (32, 0, 0),
+        (0, 1, 0),
+        (4, 1, 1),
+        (4, 0, 1),
+    ]
+    .map(|(flags, can_move, matched)| Move {
+        flags,
+        can_move,
+        matched,
+    });
+    let reference = observe(1, &sequence);
+    assert_eq!(reference[3].flags, 0);
+    assert_eq!(reference[4].flags, 4 | 512);
+    assert_eq!(reference[5].flags, 4);
+    assert_eq!(observe(0, &sequence), reference);
+
+    let mut random = 0x46df_7263_0c15_97bdu64;
+    let mut next = || {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        random as u32
+    };
+    const CASES: usize = 2048;
+    for sequence in 0..CASES {
+        let moves = std::array::from_fn(|_| Move {
+            flags: next() & 1023,
+            can_move: (next() & 1) as c_int,
+            matched: (next() & 1) as c_int,
+        });
+        assert_eq!(
+            observe(0, &moves),
+            observe(1, &moves),
+            "deferred state {sequence}"
+        );
+    }
+
     // SAFETY: No later code calls the fixture.
     assert_eq!(unsafe { dlclose(library) }, 0);
     println!(
         "configure snapshot publication matched ordinary Mutter 51.1 order and preserved the latest nested wire send"
     );
+    println!("{CASES} sequences of {MOVES} deferred Wayland state changes matched Mutter 51.1");
 }
 
 const HEADER: &str = r#"
 #include <glib-object.h>
 #include <stdint.h>
 typedef struct { uintptr_t storage[2]; } Gr8ConfigureSnapshots;
+typedef struct { int storage; } Gr8DeferredStateChange;
 enum { GR8_CONFIGURE_SENT, GR8_CONFIGURE_ACKNOWLEDGED };
+enum { META_MOVE_RESIZE_STATE_CHANGED = 1u << 5, META_MOVE_RESIZE_WAYLAND_STATE_CHANGED = 1u << 9 };
+typedef struct { int x, y; } Position;
+typedef struct { unsigned int flags; int can_move, matched; } Move;
+typedef struct { unsigned int flags; int x, y; } MoveTrace;
 typedef struct { unsigned int wire[3], geometry[2], observed_release[2], sent, acknowledged; } Trace;
 typedef struct Scene Scene;
 typedef struct { grefcount ref_count; uint32_t serial; gboolean is_resizing; GObject *config, *window_drag; } MetaWaylandWindowConfiguration;
@@ -208,6 +301,8 @@ typedef struct {
   GList *pending_configurations;
   Scene *configure_queue;
   Gr8ConfigureSnapshots configure_snapshots;
+  gboolean has_pending_state_change;
+  Gr8DeferredStateChange deferred_state_change;
   MetaWaylandWindowConfiguration *last_sent_configuration, *last_acked_configuration;
 } MetaWindowWayland;
 struct Scene {
@@ -224,6 +319,9 @@ MetaWaylandWindowConfiguration *gr8_wayland_configure_snapshots_read (const Gr8C
 void gr8_wayland_configure_snapshots_clear (Gr8ConfigureSnapshots *, int, Release);
 void gr8_wayland_configure_snapshots_sent (Gr8ConfigureSnapshots *, MetaWaylandWindowConfiguration *, Release);
 MetaWaylandWindowConfiguration *gr8_wayland_configure_snapshots_acknowledged (Gr8ConfigureSnapshots *, MetaWaylandWindowConfiguration *, Release);
+void gr8_wayland_deferred_state_change_init (Gr8DeferredStateChange *);
+void gr8_wayland_deferred_state_change_record (Gr8DeferredStateChange *, unsigned int);
+unsigned int gr8_wayland_deferred_state_change_apply (Gr8DeferredStateChange *, unsigned int);
 
 static void meta_wayland_surface_configure_notify (Scene *, MetaWaylandWindowConfiguration *);
 static void meta_wayland_surface_queue_flush_frame_callbacks (Scene *scene) { (void) scene; }
@@ -322,5 +420,20 @@ void run_configure_snapshots_fixture (int original, int mode, Trace *trace) {
   g_assert_true (g_ref_count_compare (&scene.nested->ref_count, 1));
   meta_wayland_window_configuration_unref (outer);
   meta_wayland_window_configuration_unref (scene.nested);
+}
+void run_deferred_state_fixture (gboolean original, const Move moves[6], MoveTrace traces[6]) {
+  MetaWindowWayland window = { 0 };
+  if (!original)
+    gr8_wayland_deferred_state_change_init (&window.deferred_state_change);
+  for (int i = 0; i < 6; i++) {
+    const Move move = moves[i];
+    if (original) {
+      reference_defer (&window, move.can_move, move.flags, &traces[i]);
+      traces[i].flags = reference_apply (&window, move.matched, move.flags);
+    } else {
+      port_defer (&window, move.can_move, move.flags, &traces[i]);
+      traces[i].flags = port_apply (&window, move.matched, move.flags);
+    }
+  }
 }
 "#;

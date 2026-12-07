@@ -252,6 +252,13 @@
   The reference wire comparison matched 54 events. The isolated Shell
   trace matched 73 protocol and GObject events against the previous GR8
   revision. Super and workspace swipe checks matched the reference.
+- Rust owns the deferred Wayland window state-change marker. The
+  source probe matched 2,048 sequences of six move and commit operations
+  and checked that the flag is consumed only when a configure is
+  acquired. Both builds passed 11 selected cases, four ELF/GIR
+  comparisons and the 54-event wire comparison. The workspace passed
+  134 Rust tests. The isolated Shell trace matched 73 events against
+  the preceding GR8 revision, and Super and swipe checks matched the pin.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -273,14 +280,15 @@
   The source of the trailing events is under investigation.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the Wayland backend's deferred state-change marker.
+- Next action: move the compositor presentation owner and then the
+  first-show focus state. Follow with the X11 display protocol owners.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.30% |
+| Mutter core and backends | 4.32% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
