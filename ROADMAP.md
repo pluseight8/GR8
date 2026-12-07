@@ -16,9 +16,9 @@ inventory and evidence.
 2. **Window geometry.** Move live geometry, restore rectangles and their
    commit-time ownership behind a single store. Keep pending Wayland commits
    and XWayland configure operations distinct.
-3. **Workspace collection and membership.** Move the ordered collection,
-   active identity, membership and MRU through coherent transactions. The
-   layout, manager generations and work-area cache already have Rust owners.
+3. **Workspace collection and membership.** Move the ordered manager
+   collection and active identity together. The layout, manager generations,
+   work-area cache, membership and MRU indexes have Rust owners.
 4. **Window lifecycle.** Move registration, visibility, unmanage and teardown
    in stages that preserve object lifetimes and focus handoff on both backends.
 

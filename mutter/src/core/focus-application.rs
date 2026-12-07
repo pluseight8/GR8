@@ -196,21 +196,6 @@ unsafe extern "C" fn gr8_modal_transient(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn gr8_focus_mru_position(
-    on_target_workspace: c_uint,
-    explicitly_sticky: c_uint,
-    sticky: c_uint,
-) -> c_uint {
-    if on_target_workspace != 0 || explicitly_sticky != 0 {
-        1 // front
-    } else if sticky != 0 {
-        2 // ahead of other sticky windows
-    } else {
-        0 // keep position
-    }
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn gr8_focus_request_owns_effects(
     before: u64,
     after: u64,

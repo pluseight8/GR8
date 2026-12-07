@@ -348,6 +348,13 @@ destruction from that callback also leave invalid final membership on the
 reference. GR8 installs all touched lists before publication, and stale
 signals from a superseded move cannot undo the inner result.
 
+The Rust membership owner removes the native persistent member and MRU
+lists. The observer derives the expected MRU order independently after
+each generated operation, including the order of unaffected windows.
+Focused comparisons cover ordinary moves, sticky windows, nested moves and
+closure during notification, and subsequent focus selection. C callers
+that keep a list across effects hold strong references in the snapshot.
+
 The native family and drag fixtures exercise moves with parent and
 transient windows and dragging across workspaces. The family fixture
 checks propagation of sticky state from a modal child to its parent

@@ -1821,8 +1821,7 @@ meta_window_unmanage (MetaWindow  *window,
     {
       MetaWorkspace *workspace = tmp->data;
 
-      g_assert (g_list_find (workspace->windows, window) == NULL);
-      g_assert (g_list_find (workspace->mru_list, window) == NULL);
+      g_assert (!meta_workspace_contains_window (workspace, window));
 
       tmp = tmp->next;
     }
@@ -5428,68 +5427,19 @@ meta_window_transient_can_focus (MetaWindow *window)
   return TRUE;
 }
 
-enum
-{
-  GR8_FOCUS_MRU_KEEP,
-  GR8_FOCUS_MRU_FRONT,
-  GR8_FOCUS_MRU_BEFORE_STICKY,
-};
-
-__attribute__ ((visibility ("hidden")))
-guint gr8_focus_mru_position (gboolean on_target_workspace,
-                              gboolean explicitly_sticky,
-                              gboolean sticky);
-
 static void
 meta_window_make_most_recent (MetaWindow    *window,
                               MetaWorkspace *target_workspace)
 {
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-  GList *l;
 
-  /* Marks the window as the most recently used window on a specific workspace.
-   * If the window exists on all workspaces, it will become the most recently
-   * used sticky window on all other workspaces. This ensures proper tracking
-   * among windows on all workspaces while not overriding MRU for other windows.
-   */
-
-  for (l = workspace_manager->workspaces; l != NULL; l = l->next)
+  /* A sticky window becomes the most recently used among sticky windows on
+   * the other workspaces without overriding their other MRU entries. */
+  for (GList *l = workspace_manager->workspaces; l; l = l->next)
     {
       MetaWorkspace *workspace = l->data;
-      GList *self, *link;
 
-      self = g_list_find (workspace->mru_list, window);
-      if (!self)
-        continue;
-
-      switch (gr8_focus_mru_position (workspace == target_workspace,
-                                      window->on_all_workspaces_requested,
-                                      window->on_all_workspaces))
-        {
-        case GR8_FOCUS_MRU_KEEP:
-          continue;
-        case GR8_FOCUS_MRU_FRONT:
-          workspace->mru_list = g_list_delete_link (workspace->mru_list, self);
-          workspace->mru_list = g_list_prepend (workspace->mru_list, window);
-          continue;
-        case GR8_FOCUS_MRU_BEFORE_STICKY:
-          break;
-        default:
-          g_assert_not_reached ();
-        }
-
-      /* Insert it before other sticky windows, or at the end. */
-      workspace->mru_list = g_list_delete_link (workspace->mru_list, self);
-
-      for (link = workspace->mru_list; link; link = link->next)
-        {
-          MetaWindow *mru_window = link->data;
-
-          if (mru_window->workspace == NULL)
-            break;
-        }
-
-      workspace->mru_list = g_list_insert_before (workspace->mru_list, link, window);
+      meta_workspace_mru_promote (workspace, window, workspace == target_workspace);
     }
 }
 
@@ -5675,11 +5625,11 @@ meta_window_focus (MetaWindow *window,
  *
  *  - window->workspace describes the workspace the window is on.
  *
- *  - workspace->windows is a list of windows that is located on
+ *  - Workspace membership tracks the windows located on
  *    that workspace.
  *
  *  - If the window is on_all_workspaces, then
- *    window->workspace == NULL, but workspace->windows contains
+ *    window->workspace == NULL, but every workspace contains
  *    the window.
  */
 
@@ -5815,7 +5765,7 @@ set_workspace_state (MetaWindow    *window,
           ws != workspace && ws != window->workspace)
         continue;
       entry.workspace = g_object_ref (ws);
-      entry.present = g_list_find (ws->windows, window) != NULL;
+      entry.present = meta_workspace_contains_window (ws, window);
       g_array_append_val (entries, entry);
     }
   return gr8_workspace_transfer (&change, (Gr8MembershipEntry *) entries->data,
@@ -6194,19 +6144,8 @@ lower_window_and_transients (MetaWindow *window,
           meta_window_located_on_workspace (window,
                                             workspace_manager->active_workspace))
         {
-          GList *link;
-          link = g_list_find (workspace_manager->active_workspace->mru_list,
-                              window);
-          g_assert (link);
-
-          workspace_manager->active_workspace->mru_list =
-            g_list_remove_link (workspace_manager->active_workspace->mru_list,
-                                link);
-          g_list_free (link);
-
-          workspace_manager->active_workspace->mru_list =
-            g_list_append (workspace_manager->active_workspace->mru_list,
-                           window);
+          if (!meta_workspace_mru_demote (workspace_manager->active_workspace, window))
+            g_assert_not_reached ();
         }
     }
 
@@ -7230,40 +7169,9 @@ static void
 ensure_mru_position_after (MetaWindow *window,
                            MetaWindow *after_this_one)
 {
-  /* This is sort of slow since it runs through the entire list more
-   * than once (especially considering the fact that we expect the
-   * windows of interest to be the first two elements in the list),
-   * but it doesn't matter while we're only using it on new window
-   * map.
-   */
-
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-  GList *active_mru_list;
-  GList *window_position;
-  GList *after_this_one_position;
 
-  active_mru_list         = workspace_manager->active_workspace->mru_list;
-  window_position         = g_list_find (active_mru_list, window);
-  after_this_one_position = g_list_find (active_mru_list, after_this_one);
-
-  /* after_this_one_position is NULL when we switch workspaces, but in
-   * that case we don't need to do any MRU shuffling so we can simply
-   * return.
-   */
-  if (after_this_one_position == NULL)
-    return;
-
-  if (g_list_length (window_position) > g_list_length (after_this_one_position))
-    {
-      workspace_manager->active_workspace->mru_list =
-        g_list_delete_link (workspace_manager->active_workspace->mru_list,
-                            window_position);
-
-      workspace_manager->active_workspace->mru_list =
-        g_list_insert_before (workspace_manager->active_workspace->mru_list,
-                              after_this_one_position->next,
-                              window);
-    }
+  meta_workspace_mru_after (workspace_manager->active_workspace, window, after_this_one);
 }
 
 gboolean

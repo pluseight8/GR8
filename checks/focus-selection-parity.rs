@@ -343,6 +343,8 @@ enum { META_CURRENT_TIME = 0 };
 #define G_OBJECT(object) ((GObject *) (object))
 static void discard_gobject_ref (GObject **object) { *object = NULL; }
 #define glib_autoptr_cleanup_GObject discard_gobject_ref
+static void discard_gobject_list (GList **list) { g_list_free (*list); }
+#define glib_listautoptr_cleanup_GObject discard_gobject_list
 
 static void focus_ancestor_or_mru_window (MetaWorkspace *, MetaWindow *, guint32);
 static MetaWindow *get_pointer_window (MetaWorkspace *, MetaWindow *);
@@ -393,6 +395,12 @@ static void meta_window_foreach_ancestor (MetaWindow *w,
 }
 static GList *meta_stack_list_windows (MetaStack *stack, MetaWorkspace *ws) {
   return g_list_copy (ws->windows);
+}
+static GList *meta_workspace_ref_member_snapshot (MetaWorkspace *ws) {
+  return g_list_copy (ws->windows);
+}
+static GList *meta_workspace_ref_mru_snapshot (MetaWorkspace *ws) {
+  return g_list_copy (ws->mru_list);
 }
 static void meta_window_get_frame_rect (MetaWindow *window, MtkRectangle *frame) {
   *frame = window->frame;

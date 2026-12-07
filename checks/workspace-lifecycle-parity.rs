@@ -284,11 +284,13 @@ struct _MetaWorkspace {
 static void discard_ref (void *object) {}
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaWorkspaceManager, discard_ref)
 static void discard_gobject_ref (GObject **object) { *object = NULL; }
+static void discard_gobject_list (GList **list) { g_list_free (*list); }
 #undef G_OBJECT
 #define G_OBJECT(object) ((GObject *) (object))
 #define META_DISPLAY(object) ((MetaDisplay *) (object))
 #define META_IS_WORKSPACE_MANAGER(object) ((object) != NULL)
 #define glib_autoptr_cleanup_GObject discard_gobject_ref
+#define glib_listautoptr_cleanup_GObject discard_gobject_list
 #undef g_set_object
 #define g_set_object(dest, src) (*(dest) = (src))
 #undef g_clear_object
@@ -296,6 +298,9 @@ static void discard_gobject_ref (GObject **object) { *object = NULL; }
 #undef g_object_ref
 #define g_object_ref(object) (object)
 #define g_object_unref discard_ref
+static GList *meta_workspace_ref_member_snapshot (MetaWorkspace *workspace) {
+  return g_list_copy (workspace->windows);
+}
 
 enum { ACTIVE_WORKSPACE_CHANGED, WORKSPACE_ADDED, WORKSPACE_REMOVED, WORKSPACES_REORDERED };
 static guint workspace_manager_signals[] = { 1, 2, 3, 4 };

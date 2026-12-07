@@ -33,6 +33,15 @@ fn main() {
                     "{protocol} {scenario}: {trace}"
                 );
             }
+            if scenario == "generated" {
+                for trace in [&original, &rust] {
+                    assert!(
+                        trace
+                            .lines()
+                            .any(|line| line == "membership generated exact MRU order")
+                    );
+                }
+            }
             if scenario == "normal" {
                 for trace in [&original, &rust] {
                     let events = trace

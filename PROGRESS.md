@@ -2,12 +2,15 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `18e70802f40cbb0b1a7eb1e45f99893ae0c08fc8`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47868541949)
-  passed both jobs for the pointer-window observer increment.
+- Latest hosted-green revision: `f0666a015946cc8b68d6a5cf52a5ebfa1ec5e2ca`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47871104346)
+  passed both jobs for the sticky mouse focus increment. The earlier
+  restore revision's native job hit an X11 frame-timing warning while
+  running `unminimize` on pinned Mutter. The same test passed on GR8
+  in that run and on both builds in the buffer rectangle run.
 - Active stages: Window Geometry Ownership and Workspace Collection and
-  Membership Ownership. The next workspace slice covers per-workspace
-  membership order and MRU.
+  Membership Ownership. The next workspace slice covers the manager's
+  ordered collection and active identity.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -88,6 +91,14 @@
   build, the ELF/GIR and full differential probes passed, and the workspace
   passed 105 Rust tests. Both isolated Shell sessions mapped Settings over
   XWayland and matched the Super and workspace swipe results.
+- Each workspace now owns its membership and MRU indexes in Rust. Moves
+  update both before notifications. The observer derives the expected order
+  after each of 128 generated operations on Wayland and XWayland. Native
+  snapshots pin windows while callers cross synchronous effects.
+  The root workspace passed 108 Rust tests. Both builds passed 14 selected
+  Meson cases and 24 live sessions in total, with four ELF/GIR comparisons
+  and the full source-exact probe step. The isolated Shell Super and
+  workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace collection ownership remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -97,17 +108,16 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move each workspace's ordered membership and MRU indexes
-  together, preserving the public window-list ownership, filtering and
-  notification order. Keep the manager collection and active identity at
-  their current owner for this increment.
+- Next action: move the complete manager collection and active identity
+  together, preserving the borrowed GLib list returned by the public
+  accessor and the native notification order.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.39% |
+| Mutter core and backends | 3.46% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

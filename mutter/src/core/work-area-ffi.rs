@@ -9,6 +9,8 @@ mod cache;
 #[allow(dead_code)]
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
+#[path = "workspace-members.rs"]
+mod workspace_members;
 use cache::{Cache, Edge, Strut, Warning};
 use geometry::Rectangle as Rect;
 use std::{
