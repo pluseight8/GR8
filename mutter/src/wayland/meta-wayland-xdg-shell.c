@@ -90,17 +90,31 @@ typedef struct _MetaWaylandXdgSurfaceConstructor
   MetaWaylandXdgShellClient *shell_client;
 } MetaWaylandXdgSurfaceConstructor;
 
+/* Rust applied XDG surface geometry boundary. */
+typedef struct
+{
+  int storage[9];
+} Gr8XdgSurfaceGeometry;
+
+#pragma GCC visibility push(hidden)
+void gr8_xdg_surface_geometry_reset (Gr8XdgSurfaceGeometry *state);
+MtkRectangle gr8_xdg_surface_geometry_get (const Gr8XdgSurfaceGeometry *state);
+gboolean gr8_xdg_surface_geometry_request (Gr8XdgSurfaceGeometry *state,
+                                            const MtkRectangle   *applied,
+                                            MtkRectangle         *requested);
+gboolean gr8_xdg_surface_geometry_resolve (Gr8XdgSurfaceGeometry *state,
+                                            MtkRectangle          rectangle);
+#pragma GCC visibility pop
+
 typedef struct _MetaWaylandXdgSurfacePrivate
 {
   struct wl_resource *resource;
   MetaWaylandXdgShellClient *shell_client;
-  MtkRectangle geometry;
-  MtkRectangle unconstrained_geometry;
+  Gr8XdgSurfaceGeometry geometry_state;
 
   guint has_initial_config : 1;
   guint configure_sent : 1;
   guint first_buffer_attached : 1;
-  guint has_set_geometry : 1;
 } MetaWaylandXdgSurfacePrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaWaylandXdgSurface,
@@ -1072,8 +1086,6 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
   MetaWaylandXdgToplevel *xdg_toplevel =
     META_WAYLAND_XDG_TOPLEVEL (surface_role);
   MetaWaylandXdgSurface *xdg_surface = META_WAYLAND_XDG_SURFACE (surface_role);
-  MetaWaylandXdgSurfacePrivate *xdg_surface_priv =
-    meta_wayland_xdg_surface_get_instance_private (xdg_surface);
   MetaWaylandSurface *surface =
     meta_wayland_surface_role_get_surface (surface_role);
   MetaWaylandSurfaceRoleClass *surface_role_class;
@@ -1086,7 +1098,7 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
   if (!window)
     return;
 
-  old_geometry = xdg_surface_priv->geometry;
+  old_geometry = meta_wayland_xdg_surface_get_window_geometry (xdg_surface);
 
   surface_role_class =
     META_WAYLAND_SURFACE_ROLE_CLASS (meta_wayland_xdg_toplevel_parent_class);
@@ -1545,8 +1557,6 @@ meta_wayland_xdg_popup_post_apply_state (MetaWaylandSurfaceRole  *surface_role,
   MetaWaylandXdgSurface *xdg_surface = META_WAYLAND_XDG_SURFACE (surface_role);
   MetaWaylandSurface *surface =
     meta_wayland_surface_role_get_surface (surface_role);
-  MetaWaylandXdgSurfacePrivate *xdg_surface_priv =
-    meta_wayland_xdg_surface_get_instance_private (xdg_surface);
   MetaWaylandSurfaceRoleClass *surface_role_class =
     META_WAYLAND_SURFACE_ROLE_CLASS (meta_wayland_xdg_popup_parent_class);
   g_autoptr (MetaWindow) window = NULL;
@@ -1566,7 +1576,7 @@ meta_wayland_xdg_popup_post_apply_state (MetaWaylandSurfaceRole  *surface_role,
   surface_role_class->post_apply_state (surface_role, pending);
 
   window_geometry = meta_wayland_xdg_surface_get_window_geometry (xdg_surface);
-  old_geometry = xdg_surface_priv->geometry;
+  old_geometry = meta_wayland_xdg_surface_get_window_geometry (xdg_surface);
   if (!mtk_rectangle_equal (&old_geometry, &window_geometry) ||
       pending->derived.surface_size_changed ||
       gr8_pending_configure_ack_get (&pending->configure_ack, NULL))
@@ -1839,7 +1849,7 @@ meta_wayland_xdg_surface_get_window_geometry (MetaWaylandXdgSurface *xdg_surface
   MetaWaylandXdgSurfacePrivate *priv =
     meta_wayland_xdg_surface_get_instance_private (xdg_surface);
 
-  return priv->geometry;
+  return gr8_xdg_surface_geometry_get (&priv->geometry_state);
 }
 
 static gboolean
@@ -2002,8 +2012,7 @@ meta_wayland_xdg_surface_real_reset (MetaWaylandXdgSurface *xdg_surface)
   priv->first_buffer_attached = FALSE;
   priv->configure_sent = FALSE;
   priv->has_initial_config = FALSE;
-  priv->geometry = (MtkRectangle) { 0 };
-  priv->has_set_geometry = FALSE;
+  gr8_xdg_surface_geometry_reset (&priv->geometry_state);
 }
 
 static void
@@ -2044,18 +2053,15 @@ meta_wayland_xdg_surface_post_apply_state (MetaWaylandSurfaceRole  *surface_role
     meta_wayland_xdg_surface_get_instance_private (xdg_surface);
   MetaWaylandShellSurface *shell_surface =
     META_WAYLAND_SHELL_SURFACE (surface_role);
+  MtkRectangle requested_geometry;
   MtkRectangle new_geometry = { 0 };
 
-  if (pending->has_new_geometry)
-    {
-      priv->unconstrained_geometry = pending->new_geometry;
-      priv->has_set_geometry = TRUE;
-    }
-
-  if (priv->has_set_geometry)
+  if (gr8_xdg_surface_geometry_request (&priv->geometry_state,
+                                         pending->has_new_geometry ? &pending->new_geometry : NULL,
+                                         &requested_geometry))
     {
       meta_wayland_shell_surface_determine_geometry (shell_surface,
-                                                     &priv->unconstrained_geometry,
+                                                     &requested_geometry,
                                                      &new_geometry);
 
       if (new_geometry.width == 0 || new_geometry.height == 0)
@@ -2085,11 +2091,8 @@ meta_wayland_xdg_surface_post_apply_state (MetaWaylandSurfaceRole  *surface_role
                                                      &new_geometry);
     }
 
-  if (!mtk_rectangle_equal (&new_geometry, &priv->geometry))
-    {
-      pending->has_new_geometry = TRUE;
-      priv->geometry = new_geometry;
-    }
+  if (gr8_xdg_surface_geometry_resolve (&priv->geometry_state, new_geometry))
+    pending->has_new_geometry = TRUE;
 }
 
 static void
@@ -2202,6 +2205,10 @@ meta_wayland_xdg_surface_get_property (GObject    *object,
 static void
 meta_wayland_xdg_surface_init (MetaWaylandXdgSurface *xdg_surface)
 {
+  MetaWaylandXdgSurfacePrivate *priv =
+    meta_wayland_xdg_surface_get_instance_private (xdg_surface);
+
+  gr8_xdg_surface_geometry_reset (&priv->geometry_state);
 }
 
 static void

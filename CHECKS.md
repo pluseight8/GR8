@@ -840,6 +840,15 @@ operations for the deferred state-change marker. It compares geometry
 and move flags through immediate and deferred moves, matched and
 missing acknowledgments, repeated commits and unrelated flag changes.
 
+## Applied XDG surface geometry
+
+The surface geometry probe compares 2,048 sequences of eight
+operations against archived apply, reset and read code. It covers
+clipping, empty geometry fallback, and nested resets and applications
+during warnings. The native suites exercise invalid basic and
+subsurface geometry, surface reuse, popups and XWayland. Causal
+order is compared per client when several clients share a trace.
+
 ## Window compositor presentation
 
 The presentation probe compares 12,288 generated operations with the

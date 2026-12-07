@@ -326,15 +326,20 @@
   own regression coverage.
   The native CI builds disable the optional legacy startup-notification
   integration. The launch-time owner has archived and live focus coverage.
-- Next action: move applied and pending XDG surface geometry in sequence,
-  then continue with the X11 display protocol owners.
+- Rust owns applied XDG surface geometry. The source probe matched
+  16,384 operations. Both builds passed nine selected scenarios and
+  three additional fractional-scale checks. Four ELF/GIR pairs and
+  the isolated Shell Super and swipe checks matched. The workspace
+  passed 140 Rust tests.
+- Next action: move the pending XDG surface geometry, then continue with
+  the X11 display protocol owners.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.52% |
+| Mutter core and backends | 4.55% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
