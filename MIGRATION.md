@@ -238,6 +238,11 @@ desktop hints, sticky windows, transient inheritance and active-workspace
 fallback reuse the live workspace membership path. The native adapter
 re-reads parent and active workspace at the original effect boundaries.
 
+Rust dispatches the X11 window desktop, current desktop and workspace
+count requests. It keeps lookup before the sticky fallback and requests
+X server time only for a valid root target with a zero timestamp.
+The existing manager owns membership, activation and the workspace count.
+
 ## Workspace work-area ownership
 
 `MetaWorkspace` initializes one Rust cache owner. Its typed collections
@@ -1036,7 +1041,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 13907 | 219345 | 5.96% |
+| Mutter core and backends | 13976 | 219441 | 5.99% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -1174,6 +1174,7 @@ gr8_placement = custom_target('gr8-placement',
     'wayland/xdg-toplevel-size-hints.rs',
     'x11/server-focus.rs',
     'x11/window-property-publication.rs',
+    'x11/workspace-requests.rs',
   ),
   command: [rustc, '--crate-name=gr8_placement', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
 )
