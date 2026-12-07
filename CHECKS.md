@@ -986,6 +986,19 @@ rustc --edition 2024 -D warnings checks/window-gtk-identity-parity.rs -o build/p
 build/probe-window-gtk-identity
 ```
 
+## Startup sequence registry
+
+The [source probe](checks/startup-sequence-parity.rs) compares registry
+mutation, lookup, pending state, polling and ordered timeout/completion
+effects with the exact Mutter 51.1 source in 2,048 seeded 14-step sequences
+and directed cases. Both implementations share the fixture's clock and
+native service model. A separate Rust case tests
+removal during a notification and replacement of the polling source.
+The paired native `wayland-xdg-activation` suite tests startup sequences
+through the running compositor. The legacy X11 startup-notification
+library is disabled in this build. XWayland runs the existing X11
+activation probes with that configuration.
+
 ## Window feature policy
 
 The [source probe](checks/window-feature-policy-parity.rs) compares 16,384

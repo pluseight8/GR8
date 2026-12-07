@@ -36,7 +36,7 @@ jobs:
                 src/core/events.c src/core/keybindings.c \
                 src/core/meta-window-config-private.h src/core/meta-window-config.c \
                 src/core/meta-workspace-manager-private.h src/core/meta-workspace-manager.c \
-                src/core/place.c src/core/stack.c \
+                src/core/place.c src/core/stack.c src/core/startup-notification.c \
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
                 src/core/workspace-private.h src/core/workspace.c \
                 src/tests/meta-test-utils.c src/tests/native-kms-cursor-hotplug.c \
@@ -90,6 +90,7 @@ jobs:
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
             checks/wayland-suspend-observation-parity.rs \
             checks/window-dispatch-parity.rs \
+            checks/startup-sequence-parity.rs \
             checks/sticky-focus-parity.rs \
             checks/window-frame-extents-parity.rs checks/window-frame-transitions-parity.rs checks/window-geometry-parity.rs \
             checks/window-feature-policy-parity.rs \
@@ -241,7 +242,7 @@ jobs:
           for probe in click-focus constraint constraint-geometry display-event-state display-ping display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp drag-tile-preview \
             focus-activation focus-appearance focus-selection \
-            modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition sticky-focus \
+            modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition startup-sequence sticky-focus \
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \

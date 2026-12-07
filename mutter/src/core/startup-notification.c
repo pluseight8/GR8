@@ -31,13 +31,6 @@
 #include "core/util-private.h"
 #include "mtk/mtk.h"
 
-/* This should be fairly long, as it should never be required unless
- * apps or .desktop files are buggy, and it's confusing if
- * OpenOffice or whatever seems to stop launching - people
- * might decide they need to launch it again.
- */
-#define STARTUP_TIMEOUT_MS 15000
-
 enum
 {
   PROP_0,
@@ -77,11 +70,38 @@ static GParamSpec *sn_props[N_PROPS];
 static guint seq_signals[N_SEQ_SIGNALS];
 static GParamSpec *seq_props[N_SEQ_PROPS];
 
+typedef struct _Gr8StartupSequences Gr8StartupSequences;
+
 typedef struct
 {
-  GSList *list;
-  gint64 now;
-} CollectTimedOutData;
+  const char * (*id) (MetaStartupSequence *sequence);
+  const char * (*application_id) (MetaStartupSequence *sequence);
+  gboolean (*completed) (MetaStartupSequence *sequence);
+  uint64_t (*timestamp) (MetaStartupSequence *sequence);
+  void (*connect) (MetaStartupNotification *sn, MetaStartupSequence *sequence);
+  void (*disconnect) (MetaStartupNotification *sn, MetaStartupSequence *sequence);
+  void (*changed) (MetaStartupNotification *sn, MetaStartupSequence *sequence);
+  void (*checked) (MetaStartupSequence *sequence, gint64 elapsed, gint64 limit);
+  void (*expired) (MetaStartupSequence *sequence);
+  void (*timeout) (MetaStartupSequence *sequence);
+  void (*complete) (MetaStartupSequence *sequence);
+  guint (*start_timer) (MetaStartupNotification *sn);
+  gboolean (*stop_timer) (guint source);
+} Gr8StartupSequenceServices;
+
+G_GNUC_INTERNAL Gr8StartupSequences * gr8_startup_sequences_new (MetaStartupNotification           *sn,
+                                                               const Gr8StartupSequenceServices *services);
+G_GNUC_INTERNAL void gr8_startup_sequences_free (Gr8StartupSequences *sequences);
+G_GNUC_INTERNAL void gr8_startup_sequences_add (Gr8StartupSequences *sequences,
+                                               MetaStartupSequence *sequence);
+G_GNUC_INTERNAL void gr8_startup_sequences_remove (Gr8StartupSequences *sequences,
+                                                  MetaStartupSequence *sequence);
+G_GNUC_INTERNAL GSList * gr8_startup_sequences_list (Gr8StartupSequences *sequences);
+G_GNUC_INTERNAL MetaStartupSequence * gr8_startup_sequences_lookup (Gr8StartupSequences *sequences,
+                                                                   const char          *id);
+G_GNUC_INTERNAL gboolean gr8_startup_sequences_has_pending (Gr8StartupSequences *sequences);
+G_GNUC_INTERNAL gboolean gr8_startup_sequences_tick (Gr8StartupSequences *sequences,
+                                                    gint64               now_ms);
 
 struct _MetaStartupNotification
 {
@@ -89,8 +109,7 @@ struct _MetaStartupNotification
   MetaDisplay *display;
 
 
-  GSList *startup_sequences;
-  guint startup_sequence_timeout_id;
+  Gr8StartupSequences *startup_sequences;
 };
 
 typedef struct
@@ -115,21 +134,10 @@ G_DEFINE_TYPE_WITH_PRIVATE (MetaStartupSequence,
                             G_TYPE_OBJECT)
 
 
-static void meta_startup_notification_ensure_timeout  (MetaStartupNotification *sn);
-
 gboolean
 meta_startup_notification_has_pending_sequences (MetaStartupNotification *sn)
 {
-  GSList *l;
-
-  for (l = sn->startup_sequences; l; l = l->next)
-    {
-      if (meta_startup_sequence_get_application_id (l->data) &&
-          !meta_startup_sequence_get_completed (l->data))
-        return TRUE;
-    }
-
-  return FALSE;
+  return gr8_startup_sequences_has_pending (sn->startup_sequences);
 }
 
 static void
@@ -447,138 +455,109 @@ on_sequence_completed (MetaStartupSequence     *seq,
   g_signal_emit (sn, sn_signals[CHANGED], 0, seq);
 }
 
-void
-meta_startup_notification_add_sequence (MetaStartupNotification *sn,
-                                        MetaStartupSequence     *seq)
+static void
+connect_sequence (MetaStartupNotification *sn,
+                  MetaStartupSequence     *sequence)
 {
-  sn->startup_sequences = g_slist_prepend (sn->startup_sequences,
-                                           g_object_ref (seq));
-  g_signal_connect (seq, "complete",
-                    G_CALLBACK (on_sequence_completed), sn);
-
-  meta_startup_notification_ensure_timeout (sn);
-
-  g_signal_emit (sn, sn_signals[CHANGED], 0, seq);
+  g_signal_connect (sequence, "complete", G_CALLBACK (on_sequence_completed), sn);
 }
 
 static void
-collect_timed_out_foreach (void *element,
-                           void *data)
+disconnect_sequence (MetaStartupNotification *sn,
+                     MetaStartupSequence     *sequence)
 {
-  MetaStartupSequence *sequence = element;
-  CollectTimedOutData *ctod = data;
-  gint64 elapsed, timestamp;
+  g_signal_handlers_disconnect_by_func (sequence, on_sequence_completed, sn);
+}
 
-  timestamp = meta_startup_sequence_get_timestamp (sequence);
-  elapsed = ctod->now - timestamp;
+static void
+emit_sequence_changed (MetaStartupNotification *sn,
+                       MetaStartupSequence     *sequence)
+{
+  g_signal_emit (sn, sn_signals[CHANGED], 0, sequence);
+}
 
+static void
+log_sequence_age (MetaStartupSequence *sequence,
+                  gint64               elapsed,
+                  gint64               limit)
+{
   meta_topic (META_DEBUG_STARTUP,
-              "Sequence used %" G_GINT64_FORMAT " ms vs. %d max: %s",
-              elapsed, STARTUP_TIMEOUT_MS,
-              meta_startup_sequence_get_id (sequence));
+              "Sequence used %" G_GINT64_FORMAT " ms vs. %" G_GINT64_FORMAT " max: %s",
+              elapsed, limit, meta_startup_sequence_get_id (sequence));
+}
 
-  if (elapsed > STARTUP_TIMEOUT_MS)
-    ctod->list = g_slist_prepend (ctod->list, sequence);
+static void
+log_sequence_timeout (MetaStartupSequence *sequence)
+{
+  meta_topic (META_DEBUG_STARTUP, "Timed out sequence %s",
+              meta_startup_sequence_get_id (sequence));
+}
+
+static void
+emit_sequence_timeout (MetaStartupSequence *sequence)
+{
+  g_signal_emit (sequence, seq_signals[SEQ_TIMEOUT], 0, sequence);
 }
 
 static gboolean
 startup_sequence_timeout (void *data)
 {
   MetaStartupNotification *sn = data;
-  CollectTimedOutData ctod;
-  GSList *l;
 
-  ctod.list = NULL;
-  ctod.now = g_get_monotonic_time () / 1000;
-  g_slist_foreach (sn->startup_sequences,
-                   collect_timed_out_foreach,
-                   &ctod);
-
-  for (l = ctod.list; l != NULL; l = l->next)
-    {
-      MetaStartupSequence *sequence = l->data;
-
-      meta_topic (META_DEBUG_STARTUP,
-                  "Timed out sequence %s",
-                  meta_startup_sequence_get_id (sequence));
-
-      if (!meta_startup_sequence_get_completed (sequence))
-        {
-          g_signal_emit (sequence, seq_signals[SEQ_TIMEOUT], 0, sequence);
-          meta_startup_sequence_complete (sequence);
-        }
-
-      meta_startup_notification_remove_sequence (sn, sequence);
-    }
-
-  g_slist_free (ctod.list);
-
-  if (sn->startup_sequences != NULL)
-    {
-      return G_SOURCE_CONTINUE;
-    }
-  else
-    {
-      sn->startup_sequence_timeout_id = 0;
-      return G_SOURCE_REMOVE;
-    }
+  return gr8_startup_sequences_tick (sn->startup_sequences,
+                                     g_get_monotonic_time () / 1000);
 }
 
-static void
-meta_startup_notification_ensure_timeout (MetaStartupNotification *sn)
+static guint
+start_sequence_timer (MetaStartupNotification *sn)
 {
-  if (sn->startup_sequence_timeout_id != 0)
-    return;
+  guint source = mtk_timeout_add_seconds (1, startup_sequence_timeout, sn);
 
-  /* our timeout just polls every second, instead of bothering
-   * to compute exactly when we may next time out
-   */
-  sn->startup_sequence_timeout_id =
-    mtk_timeout_add_seconds (1, startup_sequence_timeout, sn);
-  mtk_source_set_name_by_id (sn->startup_sequence_timeout_id,
-                             "[mutter] startup_sequence_timeout");
+  mtk_source_set_name_by_id (source, "[mutter] startup_sequence_timeout");
+  return source;
+}
+
+static const Gr8StartupSequenceServices startup_sequence_services = {
+  .id = meta_startup_sequence_get_id,
+  .application_id = meta_startup_sequence_get_application_id,
+  .completed = meta_startup_sequence_get_completed,
+  .timestamp = meta_startup_sequence_get_timestamp,
+  .connect = connect_sequence,
+  .disconnect = disconnect_sequence,
+  .changed = emit_sequence_changed,
+  .checked = log_sequence_age,
+  .expired = log_sequence_timeout,
+  .timeout = emit_sequence_timeout,
+  .complete = meta_startup_sequence_complete,
+  .start_timer = start_sequence_timer,
+  .stop_timer = mtk_source_remove,
+};
+
+void
+meta_startup_notification_add_sequence (MetaStartupNotification *sn,
+                                        MetaStartupSequence     *seq)
+{
+  gr8_startup_sequences_add (sn->startup_sequences, seq);
 }
 
 void
 meta_startup_notification_remove_sequence (MetaStartupNotification *sn,
                                            MetaStartupSequence     *seq)
 {
-  sn->startup_sequences = g_slist_remove (sn->startup_sequences, seq);
-
-  g_signal_handlers_disconnect_by_func (seq, on_sequence_completed, sn);
-
-  if (sn->startup_sequences == NULL)
-    g_clear_handle_id (&sn->startup_sequence_timeout_id, mtk_source_remove);
-
-  g_signal_emit (sn, sn_signals[CHANGED], 0, seq);
-  g_object_unref (seq);
+  gr8_startup_sequences_remove (sn->startup_sequences, seq);
 }
 
 MetaStartupSequence *
 meta_startup_notification_lookup_sequence (MetaStartupNotification *sn,
                                            const gchar             *id)
 {
-  MetaStartupSequence *seq;
-  const gchar *seq_id;
-  GSList *l;
-
-  for (l = sn->startup_sequences; l; l = l->next)
-    {
-      seq = l->data;
-      seq_id = meta_startup_sequence_get_id (seq);
-
-      if (g_str_equal (seq_id, id))
-        return l->data;
-    }
-
-  return NULL;
+  return gr8_startup_sequences_lookup (sn->startup_sequences, id);
 }
 
 static void
 meta_startup_notification_init (MetaStartupNotification *sn)
 {
-  sn->startup_sequences = NULL;
-  sn->startup_sequence_timeout_id = 0;
+  sn->startup_sequences = gr8_startup_sequences_new (sn, &startup_sequence_services);
 }
 
 static void
@@ -586,10 +565,7 @@ meta_startup_notification_finalize (GObject *object)
 {
   MetaStartupNotification *sn = META_STARTUP_NOTIFICATION (object);
 
-  g_clear_handle_id (&sn->startup_sequence_timeout_id, mtk_source_remove);
-
-  g_slist_free_full (sn->startup_sequences, g_object_unref);
-  sn->startup_sequences = NULL;
+  g_clear_pointer (&sn->startup_sequences, gr8_startup_sequences_free);
 
   G_OBJECT_CLASS (meta_startup_notification_parent_class)->finalize (object);
 }
@@ -677,7 +653,7 @@ meta_startup_notification_new (MetaDisplay *display)
 GSList *
 meta_startup_notification_get_sequences (MetaStartupNotification *sn)
 {
-  return sn->startup_sequences;
+  return gr8_startup_sequences_list (sn->startup_sequences);
 }
 
 /**

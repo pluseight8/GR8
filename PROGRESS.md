@@ -479,6 +479,9 @@
   fixtures cover borrowed getters, notification order and client metadata.
 - Rust owns the GTK application and D-Bus identity strings. The archive
   probe covers the native Wayland batch and X11 property notification rules.
+- Rust owns the startup sequence list and its polling source. The public
+  borrowed list still uses GSList, and native code supplies the sequence
+  properties and GObject signals.
 - Next action: move remaining window metadata and native lifecycle ownership.
 
 ## Rust inventory for this tree
@@ -486,7 +489,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.26% |
+| Mutter core and backends | 6.37% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

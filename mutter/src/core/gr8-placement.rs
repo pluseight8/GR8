@@ -25,6 +25,8 @@ mod monitor_selection;
 #[path = "observed-window.rs"]
 mod observed_window;
 mod placement;
+#[path = "startup-sequences.rs"]
+mod startup_sequences;
 #[path = "sticky-mouse-focus.rs"]
 mod sticky_mouse_focus;
 #[path = "../x11/server-focus.rs"]

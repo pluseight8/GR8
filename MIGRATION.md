@@ -584,6 +584,17 @@ already available by value. Combining the effects still requires access
 to the current GObject state, window references, compositor and backend.
 `gr8-placement.rs` links the modules with private entry points.
 
+Rust owns the startup notification list, polling source, lookup and expiry
+order. The public list remains a borrowed `GSList`, and C still supplies
+sequence properties, synchronous GObject signals and startup protocol hooks.
+Each timeout keeps its snapshot alive during callbacks, rechecks whether
+each sequence is still registered and leaves a replacement source active
+when a callback clears and repopulates the list. An already-removed entry
+has no further removal effects. At `a9b9d117e9`, the maintained `gnome-51`
+branch matches Mutter 51.1 for `src/core/startup-notification.c`.
+The paired native build exercises xdg-activation, with legacy X11 startup
+notification support disabled in the runner configuration.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1083,7 +1094,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 14674 | 219705 | 6.26% |
+| Mutter core and backends | 14942 | 219695 | 6.37% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
