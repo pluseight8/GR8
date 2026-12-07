@@ -69,15 +69,7 @@ meta_group_new (MetaX11Display *x11_display,
   xcb_change_window_attributes (xcb_conn, group_leader,
                                 XCB_CW_EVENT_MASK, events);
 
-  if (x11_display->groups_by_leader == NULL)
-    x11_display->groups_by_leader = g_hash_table_new (meta_unsigned_long_hash,
-                                                      meta_unsigned_long_equal);
-
-  g_assert (g_hash_table_lookup (x11_display->groups_by_leader, &group_leader) == NULL);
-
-  g_hash_table_insert (x11_display->groups_by_leader,
-                       &group->group_leader,
-                       group);
+  meta_x11_display_register_group (x11_display, group_leader, group);
 
   /* Fill these in the order we want them to be gotten */
   i = 0;
@@ -107,44 +99,14 @@ meta_group_unref (MetaGroup *group)
                   "Destroying group with leader 0x%lx",
                   group->group_leader);
 
-      g_assert (group->x11_display->groups_by_leader != NULL);
-
-      g_hash_table_remove (group->x11_display->groups_by_leader,
-                           &group->group_leader);
-
-      /* mop up hash table, this is how it gets freed on display close */
-      if (g_hash_table_size (group->x11_display->groups_by_leader) == 0)
-        {
-          g_clear_pointer (&group->x11_display->groups_by_leader,
-                           g_hash_table_destroy);
-        }
+      meta_x11_display_unregister_group (group->x11_display,
+                                         group->group_leader);
 
       g_free (group->wm_client_machine);
       g_free (group->startup_id);
 
       g_free (group);
     }
-}
-
-/**
- * meta_x11_display_lookup_group: (skip)
- * @x11_display: a #MetaX11Display
- * @group_leader: a X window
- *
- */
-MetaGroup *
-meta_x11_display_lookup_group (MetaX11Display *x11_display,
-                               Window          group_leader)
-{
-  MetaGroup *group;
-
-  group = NULL;
-
-  if (x11_display->groups_by_leader)
-    group = g_hash_table_lookup (x11_display->groups_by_leader,
-                                 &group_leader);
-
-  return group;
 }
 
 /**

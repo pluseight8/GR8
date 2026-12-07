@@ -17,6 +17,8 @@ mod display_window_stamps;
 #[allow(dead_code)]
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
+#[path = "../x11/group-registry.rs"]
+mod group_registry;
 #[path = "../x11/sync-alarms.rs"]
 mod sync_alarms;
 #[path = "window-identity.rs"]
