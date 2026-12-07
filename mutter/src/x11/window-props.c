@@ -607,7 +607,7 @@ reload_net_wm_name (MetaWindow    *window,
 
       meta_topic (META_DEBUG_X11,
                   "Using _NET_WM_NAME for new title of %s: \"%s\"",
-                  window->desc, window->title);
+                  window->desc, meta_window_get_title (window));
     }
   else
     {
@@ -640,7 +640,7 @@ reload_wm_name (MetaWindow    *window,
 
       meta_topic (META_DEBUG_X11,
                   "Using WM_NAME for new title of %s: \"%s\"",
-                  window->desc, window->title);
+                  window->desc, meta_window_get_title (window));
     }
   else
     {
@@ -993,8 +993,8 @@ reload_wm_class (MetaWindow    *window,
 
   meta_topic (META_DEBUG_X11, "Window %s class: '%s' name: '%s'",
               window->desc,
-              window->res_class ? window->res_class : "none",
-              window->res_name ? window->res_name : "none");
+              meta_window_get_wm_class (window) ? meta_window_get_wm_class (window) : "none",
+              meta_window_get_wm_class_instance (window) ? meta_window_get_wm_class_instance (window) : "none");
 }
 
 static void

@@ -3,7 +3,7 @@
 //! Observe synchronous window signals during first-show focus.
 
 use std::cell::Cell;
-use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use std::path::Path;
 use std::{fs, mem, ptr};
 
@@ -59,6 +59,17 @@ unsafe extern "C" fn on_shown(window: Object, _: Object) {
     if window == TARGET.get() {
         assert!(FOCUSED.get() && NESTED.get());
         assert!(!INSIDE_RAISE.get());
+        // SAFETY: The signal borrows a live window and neither getter
+        // changes its owned metadata.
+        unsafe {
+            type Text = unsafe extern "C" fn(Object) -> *const c_char;
+            let title = symbol!(ptr::null_mut(), c"meta_window_get_title", Text)(window);
+            let class = symbol!(ptr::null_mut(), c"meta_window_get_wm_class", Text)(window);
+            assert!(!title.is_null() && !class.is_null());
+            assert!(CStr::from_ptr(title).to_bytes().starts_with(b"GR8"));
+            assert_eq!(CStr::from_ptr(class), c"org.gnome.GR8.MetadataProbe");
+        }
+        println!("window metadata published with client title and class");
         assert!(!SHOWN.replace(true));
         println!("first show shown");
     }

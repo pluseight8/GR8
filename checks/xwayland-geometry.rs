@@ -385,6 +385,21 @@ impl<'a> Client<'a> {
             assert_ne!(id, 0);
             XStoreName(display, id, c"GR8 XWayland geometry probe".as_ptr());
             XSetWMNormalHints(display, id, &mut hints);
+            if std::env::var("GR8_FOCUS_TRACE").as_deref() == Ok("first-show")
+                && Path::new("/run/test/gr8-first-show-armed").exists()
+            {
+                let class = b"gr8-metadata-probe\0org.gnome.GR8.MetadataProbe\0";
+                XChangeProperty(
+                    display,
+                    id,
+                    connection.atom(c"WM_CLASS"),
+                    connection.atom(c"STRING"),
+                    8,
+                    0,
+                    class.as_ptr(),
+                    class.len() as c_int,
+                );
+            }
             if let Some(mut wm_hints) = wm_hints {
                 assert_ne!(XSetWMHints(display, id, &mut wm_hints), 0);
             }

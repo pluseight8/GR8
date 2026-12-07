@@ -465,7 +465,7 @@ meta_find_window_from_title (MetaContext *context,
     {
       MetaWindow *window = l->data;
 
-      if (g_strcmp0 (window->title, title) == 0)
+      if (g_strcmp0 (meta_window_get_title (window), title) == 0)
         return window;
     }
 

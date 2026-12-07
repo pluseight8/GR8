@@ -233,6 +233,7 @@ typedef struct { int configuration, newest; } Release;
 typedef struct { int matched, peek, has_pending; uint32_t newest, oldest; int client_resize; } Result;
 typedef struct { Result result[4]; Release events[9]; unsigned int releases, warnings; } Trace;
 typedef struct { const char *res_class; } MetaWindow;
+#define meta_window_get_wm_class(window) ((window)->res_class)
 typedef struct MetaWindowWayland MetaWindowWayland;
 typedef struct {
   uint32_t serial;

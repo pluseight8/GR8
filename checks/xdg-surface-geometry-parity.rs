@@ -272,6 +272,7 @@ typedef struct Fixture MetaWaylandSurfaceRole;
 typedef struct Fixture MetaWaylandShellSurface;
 typedef struct Fixture MetaWaylandSurface;
 typedef struct { const char *res_class, *desc; } MetaWindow;
+#define meta_window_get_wm_class(window) ((window)->res_class)
 typedef struct {
   gboolean has_new_geometry;
   MtkRectangle new_geometry;

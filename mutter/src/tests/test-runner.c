@@ -305,6 +305,7 @@ test_case_assert_stacking (TestCase       *test,
   for (i = 0; i < n_windows; i++)
     {
       MetaWindow *window = meta_display_lookup_stack_id (display, windows[i]);
+      const char *title;
 
       if ((filter & STACK_FILTER_SHOWING) && window && window->hidden)
         continue;
@@ -312,15 +313,16 @@ test_case_assert_stacking (TestCase       *test,
       if (window && workspace && !meta_window_located_on_workspace (window, workspace))
         continue;
 
-      if (window != NULL && window->title)
+      title = window ? meta_window_get_title (window) : NULL;
+      if (title)
         {
           if (stack_string->len > 0)
             g_string_append_c (stack_string, ' ');
 
-          if (g_str_has_prefix (window->title, "test/"))
-            g_string_append (stack_string, window->title + 5);
+          if (g_str_has_prefix (title, "test/"))
+            g_string_append (stack_string, title + 5);
           else
-            g_string_append_printf (stack_string, "(%s)", window->title);
+            g_string_append_printf (stack_string, "(%s)", title);
         }
       else if (windows[i] == display->x11_display->guard_window)
         {
@@ -383,7 +385,7 @@ test_case_assert_focused (TestCase    *test,
     }
   else
     {
-      const char *focused = meta_display_get_focus_window (display)->title;
+      const char *focused = meta_window_get_title (meta_display_get_focus_window (display));
 
       if (g_str_has_prefix (focused, "test/"))
         focused += 5;
@@ -2230,7 +2232,7 @@ test_case_do (TestCase    *test,
               if (meta_display_get_focus_window (display) &&
                   meta_display_get_focus_window (display) != old_focus)
                 {
-                  const char *focused = meta_display_get_focus_window (display)->title;
+                  const char *focused = meta_window_get_title (meta_display_get_focus_window (display));
 
                   if (g_str_has_prefix (focused, "test/"))
                     focused += 5;
@@ -2268,7 +2270,7 @@ test_case_do (TestCase    *test,
                 {
                   const char *focused;
 
-                  focused = meta_display_get_focus_window (display)->title;
+                  focused = meta_window_get_title (meta_display_get_focus_window (display));
                   if (g_str_has_prefix (focused, "test/"))
                     focused += 5;
 

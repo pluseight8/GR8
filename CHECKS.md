@@ -957,6 +957,13 @@ The archive probe compares registration, removal and callback order for
 superseding operation or a workspace switch stops the remaining callbacks.
 The native suite runs the existing external constraint fixture.
 
+## Window title and WM_CLASS
+
+The identity probe compares 512 sequences of 32 updates to the title,
+class and instance. It observes their values during native notifications
+and checks description updates. Paired first-show fixtures supply X11
+WM_CLASS and Wayland app ID and inspect the public getters.
+
 ## Window tags, roles and accessibility metadata
 
 The archive probe compares 1,024 seeded sequences of nullable metadata,
