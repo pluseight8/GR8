@@ -860,6 +860,12 @@ buffer presence and XWayland frame readiness. The show-desktop
 diagnostic and the postponed and bufferless paths keep their original
 order. The GObject and protocol resources retain their existing owners.
 
+Rust owns each window's external constraints and their retained snapshot.
+It preserves the GLib key order and checks operation and workspace freshness
+before each native callback. A constraint removed during the solve stays
+alive through the snapshot and is skipped when the registry no longer
+contains it.
+
 Rust owns one canonical size-hint record per window. It normalizes X11
 increments, aspect ratios and gravity, and applies Wayland minimum,
 maximum and scale changes. Core, compositor and backend callers take
@@ -1041,7 +1047,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 13976 | 219441 | 5.99% |
+| Mutter core and backends | 14171 | 219467 | 6.07% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
