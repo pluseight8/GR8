@@ -39,14 +39,15 @@ jobs:
                 src/core/place.c src/core/stack.c \
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
                 src/core/workspace-private.h src/core/workspace.c \
-                src/tests/native-kms-cursor-hotplug.c src/tests/test-client.c src/tests/test-runner.c \
+                src/tests/meta-test-utils.c src/tests/native-kms-cursor-hotplug.c \
+                src/tests/test-client.c src/tests/test-runner.c \
                 src/tests/wayland-xdg-shell-tests.c \
                 src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-shell-surface.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
-                src/wayland/meta-xwayland-dnd.c \
+                src/wayland/meta-xwayland-dnd.c src/wayland/meta-xwayland-grab-keyboard.c \
                 src/x11/events.c src/x11/events.h src/x11/meta-sync-counter.c src/x11/meta-sync-counter.h \
                 src/x11/meta-x11-display-private.h src/x11/meta-x11-display.c \
                 src/x11/meta-x11-frame.c src/x11/meta-x11-group-private.h src/x11/meta-x11-group.c \
@@ -94,6 +95,7 @@ jobs:
             checks/window-feature-policy-parity.rs \
             checks/window-first-show-parity.rs checks/window-first-show-signals.rs checks/window-identity-parity.rs \
             checks/window-initial-workspace-parity.rs \
+            checks/window-identity-metadata-parity.rs \
             checks/window-geometry-scale-parity.rs checks/workspace-layout-parity.rs \
             checks/window-auto-maximize-parity.rs checks/window-icon-geometry-parity.rs \
             checks/window-external-constraints-parity.rs \
@@ -241,7 +243,8 @@ jobs:
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition sticky-focus \
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
-            window-auto-maximize window-close-dialog window-external-constraints window-first-show window-icon-geometry window-identity window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
+            window-auto-maximize window-close-dialog window-external-constraints window-first-show window-icon-geometry \
+            window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
             x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
@@ -696,6 +699,7 @@ jobs:
             grep '^first show ' "$log-observer.log" > "$log-first-show.log"
             test "$(wc -l < "$log-first-show.log")" -eq 3
             test "$(grep -Fxc 'window creation published with actor and workspace' "$log-observer.log")" -eq 1
+            test "$(grep -Fxc 'window metadata published with client title and class' "$log-observer.log")" -eq 1
           fi
           SESSION
               done

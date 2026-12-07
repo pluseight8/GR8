@@ -277,16 +277,8 @@ struct _MetaWindow
   MetaWorkspace *workspace;
   MetaWindowClientType client_type;
   char *desc; /* used in debug spew */
-  char *title;
 
   MetaWindowType type;
-
-  /* NOTE these five are not in UTF-8, we just treat them as random
-   * binary data
-   */
-  char *res_class;
-  char *res_name;
-
 
   char *startup_id;
   char *mutter_hints;

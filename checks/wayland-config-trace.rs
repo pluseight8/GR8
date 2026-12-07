@@ -610,6 +610,9 @@ fn create_window(client: &Client, handle: &QueueHandle<Client>, title: &str) -> 
         .get_xdg_surface(&surface, handle, ());
     let toplevel = xdg.get_toplevel(handle, ());
     toplevel.set_title(title.into());
+    if env::var("GR8_FOCUS_TRACE").as_deref() == Ok("first-show") {
+        toplevel.set_app_id("org.gnome.GR8.MetadataProbe".into());
+    }
     Ok(Window {
         surface,
         xdg,
