@@ -180,7 +180,9 @@
   [pending owner's hosted check](https://github.com/pluseight8/GR8/actions/runs/47880370930)
   and the [following suspension check](https://github.com/pluseight8/GR8/actions/runs/47881365183)
   treated the warning as an error. The follow-up removes the call
-  and its hosted Rust job passes.
+  and its hosted Rust job passes. That follow-up's native run encountered
+  the inherited XSync draw-time warning in `unminimize` on both builds.
+  The affected native job was rerun for comparison.
 - Rust owns managed Wayland membership. The differential probe matched
   65,536 lists and the mixed client observer checks Wayland and XWayland
   through the same public enumeration. The workspace passed 125 Rust tests.
@@ -207,6 +209,12 @@
   native cases and four ELF/GIR comparisons. Five live XWayland property
   observations and the five isolated Shell scale traces matched.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- Rust owns the per-window queue marker. The differential probe matched
+  65,536 scheduling decisions, and the Wayland and XWayland observers
+  confirmed that a nested visibility request survives synchronous flush.
+  Both builds passed 12 selected native cases and four ELF/GIR matches.
+  The workspace passed 130 Rust tests. The isolated Shell Super and
+  workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -216,15 +224,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the per-window scheduling marker, followed by
-  the two display queues and the pending Wayland acknowledgment.
+- Next action: move the two display window queues and their registrations,
+  followed by pending Wayland acknowledgment.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.04% |
+| Mutter core and backends | 4.08% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

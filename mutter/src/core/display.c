@@ -3885,11 +3885,12 @@ meta_display_flush_queued_window (MetaDisplay   *display,
                                   MetaQueueType  queue_types)
 {
   g_autoptr (GList) windows = NULL;
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
   int queue_idx;
 
   meta_display_unqueue_window (display, window, queue_types);
 
-  windows = g_list_prepend (windows, window);
+  windows = g_list_prepend (windows, held_window);
 
   for (queue_idx = 0; queue_idx < META_N_QUEUE_TYPES; queue_idx++)
     {

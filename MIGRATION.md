@@ -731,6 +731,13 @@ source, emits the notification, then cancels that source. This preserves
 the native notification order and lets a synchronous handler schedule
 a new Hidden timeout. Unmanage and finalization retire the live source.
 
+Rust owns the per-window scheduling marker for visibility and geometry
+work. The marker reserves requested bits before native queue insertion.
+Visibility completion clears its bit before publication. A successor
+queued by `window-visibility-updated` therefore remains visible to a
+synchronous flush from a second raise. The native raise retains the
+window across the flush and continues stacking only for a managed window.
+
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, suspension, first-show maximization, geometry generations, live edge constraints and the unconstrained, buffer, icon, saved restore and last X11 request rectangles. Placement state, normalized size hints, visibility publication, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
@@ -826,7 +833,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 9223 | 218945 | 4.04% |
+| Mutter core and backends | 9316 | 218967 | 4.08% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

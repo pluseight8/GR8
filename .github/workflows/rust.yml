@@ -84,6 +84,7 @@ jobs:
             checks/window-mapped-inhibition-parity.rs \
             checks/window-requested-geometry-parity.rs \
             checks/window-restore-ownership-parity.rs \
+            checks/window-queue-parity.rs checks/window-queue-signals.rs \
             checks/window-suspend-state-parity.rs checks/window-suspend-signals.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
@@ -203,7 +204,7 @@ jobs:
             modal-focus monitor-selection placement pointer-rest sticky-focus \
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
             window-auto-maximize window-icon-geometry window-mapped-inhibition \
-            window-requested-geometry window-restore-ownership window-suspend-state \
+            window-queue window-requested-geometry window-restore-ownership window-suspend-state \
             workspace-layout workspace-lifecycle xdg-toplevel-size-hints; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
@@ -415,6 +416,8 @@ jobs:
           rustc --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs -o build/focus-signals.so
           rustc --edition 2024 -D warnings --crate-type cdylib \
             checks/window-suspend-signals.rs -o build/window-suspend-signals.so
+          rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/window-queue-signals.rs -o build/window-queue-signals.so
           rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
           rustc --edition 2024 -D warnings checks/workspace-switch-parity.rs -o build/probe-workspace-switch
           rustc --edition 2024 -D warnings checks/workspace-membership-parity.rs -o build/probe-workspace-membership
@@ -431,7 +434,8 @@ jobs:
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
-                tile-partner window-stamps window-registry-mixed icon-geometry requested-geometry x11-edges x11-suspend; do
+                tile-partner window-stamps window-registry-mixed visibility-queue \
+                icon-geometry requested-geometry x11-edges x11-suspend; do
                 case "$mode:$backend" in
                   *-geometry:wayland|x11-*:wayland|window-registry-mixed:wayland) continue ;;
                 esac
@@ -452,6 +456,11 @@ jobs:
           if [[ "$3" == wayland ]]; then options+=(--no-x11); fi
           observer="$workspace/build/focus-signals.so"
           if [[ "$2" == x11-suspend ]]; then observer="$workspace/build/window-suspend-signals.so"; fi
+          if [[ "$2" == visibility-queue ]]; then
+            observer="$workspace/build/window-queue-signals.so"
+            export GR8_EXPECT_SECOND_FLUSH=false
+            if [[ "$1" == mutter ]]; then export GR8_EXPECT_SECOND_FLUSH=true; fi
+          fi
           (
             cd "$native_build"
             if "$reproduce_removal"; then export G_DEBUG=fatal-criticals; fi
@@ -473,7 +482,7 @@ jobs:
             sleep .1
           done
           test -S /run/test/wayland-0
-          if [[ "$2" == *-geometry || "$2" == x11-* ]]; then
+          if [[ "$2" == *-geometry || "$2" == x11-* || "$2" == visibility-queue ]]; then
             gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
           fi
           if [[ "$3" == wayland ]]; then
@@ -521,6 +530,10 @@ jobs:
           fi
           if [[ "$2" == window-stamps ]]; then
             grep -Fxq "window stamps $3 live=3 unmanaging=present unmanaged=absent" "$log-observer.log"
+          fi
+          if [[ "$2" == visibility-queue ]]; then
+            grep -Fxq "visibility queue second flush synchronous=$GR8_EXPECT_SECOND_FLUSH" "$log-observer.log"
+            grep -Fxq "visibility queue settled after both notifications" "$log-observer.log"
           fi
           if [[ "$2" == icon-geometry ]]; then
             grep '^icon geometry ' "$log-observer.log" > "$log-icon.log"

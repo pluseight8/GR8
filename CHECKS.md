@@ -723,6 +723,15 @@ The native Wayland suite compares normalized configure, ack and commit
 events and tests timeout expiry. The XWayland observer compares GObject
 suspend states through minimize, restore and close with a pending timeout.
 
+## Per-window scheduling marker
+
+The marker probe compares 65,536 enqueue, remove and flush decisions
+with the archived code. A directed case exercises an unminimize request
+queued by `window-visibility-updated`. On both backends, GR8's second
+raise finishes the new request synchronously. Pinned Mutter handles
+the request in its next asynchronous batch. Both runs wait for the two
+notifications before closing the clients.
+
 ## X11 requested geometry
 
 The source probe compares 2,048 generated sequences of requested rectangles

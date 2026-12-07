@@ -288,6 +288,15 @@ typedef struct
   gsize storage[3];
 } Gr8WindowSuspend;
 
+typedef struct
+{
+  guint storage;
+} Gr8WindowQueue;
+
+typedef void (* Gr8QueueEffect) (MetaDisplay   *display,
+                                  MetaWindow    *window,
+                                  MetaQueueType  queue_types);
+
 enum
 {
   GR8_MAPPED_RELEASE_INVALID = -1,
@@ -319,6 +328,8 @@ typedef struct
   int16_t storage[5];
 } Gr8WindowFrameExtents;
 
+G_STATIC_ASSERT (sizeof (MetaQueueType) == sizeof (guint));
+G_STATIC_ASSERT (META_QUEUE_CALC_SHOWING == 1);
 G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
 G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
 G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
@@ -413,12 +424,27 @@ void gr8_window_frame_extents_convert (const Gr8WindowFrameExtents *state,
                                        const MtkRectangle          *source,
                                        int                          operation,
                                        MtkRectangle                *output);
+void gr8_window_queue_init (Gr8WindowQueue *state);
+void gr8_window_queue_enqueue (const Gr8WindowQueue *state,
+                                MetaDisplay         *display,
+                                MetaWindow          *window,
+                                MetaQueueType        requested,
+                                Gr8QueueEffect       enqueue);
+void gr8_window_queue_remove (const Gr8WindowQueue *state,
+                               MetaDisplay         *display,
+                               MetaWindow          *window,
+                               MetaQueueType        requested,
+                               Gr8QueueEffect       remove);
+void gr8_window_queue_flush_showing (const Gr8WindowQueue *state,
+                                      MetaDisplay         *display,
+                                      MetaWindow          *window,
+                                      Gr8QueueEffect       flush);
+void gr8_window_queue_complete_showing (const Gr8WindowQueue *state);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
 {
-  MetaQueueType queued_types;
-
+  Gr8WindowQueue queue;
   Gr8WindowSuspend suspend;
 
   GPtrArray *transient_children;
@@ -1127,6 +1153,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_suspend_init (&priv->suspend);
   gr8_window_edge_constraints_init (&priv->edge_constraints);
   gr8_window_frame_extents_init (&priv->frame_extents);
+  gr8_window_queue_init (&priv->queue);
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
@@ -2218,7 +2245,7 @@ meta_window_clear_queued (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  priv->queued_types &= ~META_QUEUE_CALC_SHOWING;
+  gr8_window_queue_complete_showing (&priv->queue);
 }
 
 static void
@@ -2227,13 +2254,8 @@ meta_window_unqueue (MetaWindow    *window,
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  queue_types &= priv->queued_types;
-
-  if (!queue_types)
-    return;
-
-  meta_display_unqueue_window (window->display, window, queue_types);
-  priv->queued_types &= ~queue_types;
+  gr8_window_queue_remove (&priv->queue, window->display, window,
+                            queue_types, meta_display_unqueue_window);
 }
 
 static void
@@ -2241,13 +2263,8 @@ meta_window_flush_calc_showing (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  if (!(priv->queued_types & META_QUEUE_CALC_SHOWING))
-    return;
-
-  meta_display_flush_queued_window (window->display, window,
-                                    META_QUEUE_CALC_SHOWING);
-
-  priv->queued_types &= ~META_QUEUE_CALC_SHOWING;
+  gr8_window_queue_flush_showing (&priv->queue, window->display, window,
+                                   meta_display_flush_queued_window);
 }
 
 void
@@ -2262,12 +2279,8 @@ meta_window_queue (MetaWindow   *window,
   if (window->unmanaging)
     return;
 
-  queue_types &= ~priv->queued_types;
-  if (!queue_types)
-    return;
-
-  priv->queued_types |= queue_types;
-  meta_display_queue_window (window->display, window, queue_types);
+  gr8_window_queue_enqueue (&priv->queue, window->display, window,
+                             queue_types, meta_display_queue_window);
 }
 
 static gboolean
@@ -6185,16 +6198,20 @@ meta_window_find_root_ancestor (MetaWindow *window)
 void
 meta_window_raise (MetaWindow  *window)
 {
+  g_autoptr (MetaWindow) held_window = NULL;
   MetaWindow *ancestor;
 
   g_return_if_fail (!window->override_redirect);
+  held_window = g_object_ref (window);
 
   /* Flush pending visible state now.
    * It is important that this runs before meta_stack_raise() because
    * showing a window may overwrite its stacking order based on the
    * stacking rules for newly shown windows.
    */
-  meta_window_flush_calc_showing (window);
+  meta_window_flush_calc_showing (held_window);
+  if (held_window->unmanaging)
+    return;
 
   ancestor = meta_window_find_root_ancestor (window);
 
