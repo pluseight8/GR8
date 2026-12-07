@@ -423,6 +423,9 @@ static void meta_display_queue_autoraise_callback (MetaDisplay *d, MetaWindow *w
   record (60 + window->id);
   d->autoraise_window = window;
 }
+static gboolean meta_display_is_autoraise_target (MetaDisplay *d, MetaWindow *window) {
+  return d->autoraise_window == window;
+}
 static void meta_display_unset_input_focus (MetaDisplay *d, guint32 timestamp) {
   record (50);
   record (timestamp);
