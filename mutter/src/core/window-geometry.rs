@@ -6,6 +6,9 @@ use crate::constraint_geometry::resize_with_gravity;
 use crate::geometry::Rectangle;
 use core::ffi::{c_int, c_uint};
 
+#[path = "window-unconstrained.rs"]
+mod window_unconstrained;
+
 pub(super) const USER_ACTION: c_uint = 1 << 1;
 pub(super) const MOVE_ACTION: c_uint = 1 << 2;
 pub(super) const RESIZE_ACTION: c_uint = 1 << 3;
@@ -159,21 +162,4 @@ pub(super) fn move_rect_between_rects(
         ),
         ..rect
     }
-}
-
-/// # Safety
-///
-/// The caller supplies live rectangles for the move. The old area may be
-/// null. All inputs are copied before writing the candidate.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_move_rect_between_rects(
-    rect: *mut Rectangle,
-    old_area: *const Rectangle,
-    new_area: *const Rectangle,
-) {
-    // SAFETY: The live pointers are readable. The old area is optional.
-    let (frame, from, to) = unsafe { (rect.read(), old_area.as_ref().copied(), new_area.read()) };
-    let moved = move_rect_between_rects(frame, from, to);
-    // SAFETY: The input copies are complete and rect is writable.
-    unsafe { rect.write(moved) };
 }

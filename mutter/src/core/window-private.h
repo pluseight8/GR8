@@ -339,13 +339,6 @@ struct _MetaWindow
   /* The geometry to restore when we unfullscreen. */
   MtkRectangle saved_rect_fullscreen;
 
-  /* This is the geometry the window will have if no constraints have
-   * applied. We use this whenever we are moving implicitly (for example,
-   * if we move to avoid a panel, we can snap back to this position if
-   * the panel moves again).
-   */
-  MtkRectangle unconstrained_rect;
-
   /* The rectangle of the "server-side" geometry of the buffer,
    * in root coordinates.
    *
@@ -527,9 +520,6 @@ struct _MetaWindow
    * algorithm? */
   guint placed : 1;
 
-  /* Have this window been positioned? */
-  uint unconstrained_rect_valid : 1;
-
   /* Has this window not ever been shown yet? */
   guint showing_for_first_time : 1;
 
@@ -642,6 +632,10 @@ struct _MetaWindowClass
 
   void (* save_rect) (MetaWindow *window);
 };
+
+MtkRectangle meta_window_get_unconstrained_rect (MetaWindow *window);
+void meta_window_update_unconstrained_rect (MetaWindow   *window,
+                                             MtkRectangle  rect);
 
 void        meta_window_unmanage           (MetaWindow  *window,
                                             guint32      timestamp);

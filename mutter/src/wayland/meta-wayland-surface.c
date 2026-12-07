@@ -829,7 +829,8 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
     {
       meta_window_stage_to_protocol_rect (window, &window->buffer_rect,
                                           &buffer_rect);
-      meta_window_stage_to_protocol_rect (window, &window->unconstrained_rect,
+      unconstrained_rect = meta_window_get_unconstrained_rect (window);
+      meta_window_stage_to_protocol_rect (window, &unconstrained_rect,
                                           &unconstrained_rect);
       meta_window_config_get_size (window->config, &config_rect.width,
                                    &config_rect.height);
@@ -875,7 +876,8 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
       meta_window_protocol_to_stage_rect (window, &buffer_rect,
                                           &window->buffer_rect);
       meta_window_protocol_to_stage_rect (window, &unconstrained_rect,
-                                          &window->unconstrained_rect);
+                                          &unconstrained_rect);
+      meta_window_update_unconstrained_rect (window, unconstrained_rect);
       meta_window_protocol_to_stage_rect (window, &config_rect,
                                           &config_rect);
       meta_window_config_set_size (window->config, config_rect.width,

@@ -836,7 +836,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
   int old_geometry_scale = wl_window->geometry_scale;
   int geometry_scale;
   float scale_factor;
-  MtkRectangle frame_rect;
+  MtkRectangle frame_rect, unconstrained_rect;
 
   if (window->unmanaging || !window->monitor)
     return;
@@ -865,7 +865,9 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
   /* Window size. */
   frame_rect = meta_window_config_get_rect (window->config);
   scale_rect_size (&frame_rect, scale_factor);
-  scale_rect_size (&window->unconstrained_rect, scale_factor);
+  unconstrained_rect = meta_window_get_unconstrained_rect (window);
+  scale_rect_size (&unconstrained_rect, scale_factor);
+  meta_window_update_unconstrained_rect (window, unconstrained_rect);
   scale_rect_size (&window->saved_rect, scale_factor);
   scale_size (&window->size_hints.min_width, &window->size_hints.min_height, scale_factor);
   scale_size (&window->size_hints.max_width, &window->size_hints.max_height, scale_factor);
@@ -1853,6 +1855,7 @@ meta_window_place_with_placement_rule (MetaWindow        *window,
 {
   gboolean first_placement;
   MetaPlaceFlag place_flags = META_PLACE_FLAG_NONE;
+  MtkRectangle unconstrained_rect;
 
   first_placement = !window->placement.rule;
 
@@ -1861,10 +1864,11 @@ meta_window_place_with_placement_rule (MetaWindow        *window,
   *window->placement.rule = *placement_rule;
 
   meta_window_config_get_position (window->config,
-                                   &window->unconstrained_rect.x,
-                                   &window->unconstrained_rect.y);
-  window->unconstrained_rect.width = placement_rule->width;
-  window->unconstrained_rect.height = placement_rule->height;
+                                   &unconstrained_rect.x,
+                                   &unconstrained_rect.y);
+  unconstrained_rect.width = placement_rule->width;
+  unconstrained_rect.height = placement_rule->height;
+  meta_window_update_unconstrained_rect (window, unconstrained_rect);
 
   if (first_placement)
     place_flags |= META_PLACE_FLAG_CALCULATE;
@@ -1876,7 +1880,7 @@ meta_window_place_with_placement_rule (MetaWindow        *window,
                                      META_MOVE_RESIZE_PLACEMENT_CHANGED |
                                      META_MOVE_RESIZE_CONSTRAIN),
                                     place_flags,
-                                    window->unconstrained_rect,
+                                    unconstrained_rect,
                                     NULL);
 }
 
