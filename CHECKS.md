@@ -589,3 +589,4 @@ and verifies the final width and position on both builds. ASan with leak
 detection instruments the Rust archive and comparison program, and ASan
 and UBSan instrument the original C boxes code in that comparison.
 The full display server and external libraries run without instrumentation.
+The available Rust toolchains had no Miri component.

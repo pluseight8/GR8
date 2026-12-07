@@ -159,45 +159,6 @@ after a change. The geometry pipeline still handles mandatory Wayland
 commit and X11 ConfigureRequest completion through its existing stale
 constraint path. See the [display probes](DISPLAY-CHECKS.md).
 
-## Workspace work-area ownership
-
-`MetaWorkspace` initializes one Rust cache owner. Its typed collections
-hold builtin struts and an immutable snapshot of the combined struts,
-screen and per-monitor work areas, ordered spanning regions and edges.
-Per-monitor records retain logical-monitor object identities by reference.
-The C hash table, lists, rectangles and dirty flag were removed. The
-workspace passes geometry and struts to Rust by value. Rust builds
-regions and rectangular work areas in the original order, including empty
-per-monitor results, warnings and minimum screen-area recovery. The two
-inherited edge-splitting routines still run on temporary GLib lists.
-
-An invalidation detaches the published snapshot and advances the local
-build ticket even if the cache is already invalid. Publication checks
-the ticket, the monitor serial and the three workspace manager generations.
-It also compares the ordered monitor identities, geometry, scales and
-transforms, since a logical layout can change without a new hardware serial.
-A nested request can publish a replacement while the outer build is
-emitting a warning. A removed workspace retires its owner and cannot
-publish again. Snapshot release may run native callbacks after the
-store mutation has finished. A recursive read during an unfinished build
-can return an empty result until a snapshot is available. The outer getter
-retries a superseded build once. Region sorting uses widened rectangle
-areas for extents whose product overflowed the original C calculation.
-
-| Consumer | Lifetime contract |
-| --- | --- |
-| Window constraint solver, placement within a solve and external constraints | The solve retains a snapshot. Its private GLib rectangle copies can be modified by legacy constraints and are freed with the solve. The strut expansion path uses an owned copy from the same snapshot. A newer generation cancels the outer solve before another external callback or geometric publication. |
-| Interactive move, resize and edge resistance | The drag owns edge elements and sorts borrowed addresses in its own arrays. Invalidation clears those arrays. Edge publication rechecks the drag and the three workspace generations after building and emitting diagnostics. |
-| Work-area queries, placement, monitor lookup, tiling and Wayland bounds | These receive rectangle values. Window-wide and sticky intersections pin the workspace list and selected monitor while querying. |
-| Builtin strut getters and setters | The setter retains values in Rust after native monitor normalization. The test getter transfers an independent GLib copy. |
-| X11 work-area properties | The publisher retains the workspaces, monitors and all derived snapshots until it writes both the per-monitor and whole-screen values. A newer workspace-list or work-area generation reschedules publication. |
-
-Compatibility lists hold independent values and have one owner for
-the lifetime of a solve or drag. A cached screen or logical-monitor
-rectangle needs one FFI call. The native getter takes a snapshot handle
-only when it needs to build the cache.
-See the [work-area comparisons](CHECKS.md#workspace-work-area-cache).
-
 - Constraint arithmetic matched 10,647 cases against extracted upstream
   functions. The intermediate comparison build checked both C and Rust
   while actual XWayland clients exercised size limits, resize increments
@@ -264,6 +225,45 @@ The public Mutter and Mtk ABI is preserved. These runs use virtual displays
 and Mesa software rendering. They leave physical hotplug, output color and
 timing, Wayland focus under a physical pointer, XWayland at mixed scales and
 the complete upstream test suite as separate verification work.
+
+## Workspace work-area ownership
+
+`MetaWorkspace` initializes one Rust cache owner. Its typed collections
+hold builtin struts and an immutable snapshot of the combined struts,
+screen and per-monitor work areas, ordered spanning regions and edges.
+Per-monitor records retain logical-monitor object identities by reference.
+The C hash table, lists, rectangles and dirty flag were removed. The
+workspace passes geometry and struts to Rust by value. Rust builds
+regions and rectangular work areas in the original order, including empty
+per-monitor results, warnings and minimum screen-area recovery. The two
+inherited edge-splitting routines still run on temporary GLib lists.
+
+An invalidation detaches the published snapshot and advances the local
+build ticket even if the cache is already invalid. Publication checks
+the ticket, the monitor serial and the three workspace manager generations.
+It also compares the ordered monitor identities, geometry, scales and
+transforms, since a logical layout can change without a new hardware serial.
+A nested request can publish a replacement while the outer build is
+emitting a warning. A removed workspace retires its owner and cannot
+publish again. Snapshot release may run native callbacks after the
+store mutation has finished. A recursive read during an unfinished build
+can return an empty result until a snapshot is available. The outer getter
+retries a superseded build once. Region sorting uses widened rectangle
+areas for extents whose product overflowed the original C calculation.
+
+| Consumer | Lifetime contract |
+| --- | --- |
+| Window constraint solver, placement within a solve and external constraints | The solve retains a snapshot. Its private GLib rectangle copies can be modified by legacy constraints and are freed with the solve. The strut expansion path uses an owned copy from the same snapshot. A newer generation cancels the outer solve before another external callback or geometric publication. |
+| Interactive move, resize and edge resistance | The drag owns edge elements and sorts borrowed addresses in its own arrays. Invalidation clears those arrays. Edge publication rechecks the drag and the three workspace generations after building and emitting diagnostics. |
+| Work-area queries, placement, monitor lookup, tiling and Wayland bounds | These receive rectangle values. Window-wide and sticky intersections pin the workspace list and selected monitor while querying. |
+| Builtin strut getters and setters | The setter retains values in Rust after native monitor normalization. The test getter transfers an independent GLib copy. |
+| X11 work-area properties | The publisher retains the workspaces, monitors and all derived snapshots until it writes both the per-monitor and whole-screen values. A newer workspace-list or work-area generation reschedules publication. |
+
+Compatibility lists hold independent values and have one owner for
+the lifetime of a solve or drag. A cached screen or logical-monitor
+rectangle needs one FFI call. The native getter takes a snapshot handle
+only when it needs to build the cache.
+See the [work-area comparisons](CHECKS.md#workspace-work-area-cache).
 
 ## Evidence for window state transitions
 
@@ -355,6 +355,8 @@ for the generation, two tile modes and two fullscreen flags. It retains
 one native readiness callback. The C accessor lends the two opaque owners
 for the already pinned dispatch and the existing 27 Rust ABI entry points
 used by the configuration compatibility adapter remain available.
+The C adapter has 534 lines after this change, up from 531, since it now
+lends the two owners to Rust. The reduction is in live calls on the mode path.
 
 The native probe matched 768 dispatcher inputs, five focused geometry
 and defer cases, four callback mutation and reentry cases and 144
