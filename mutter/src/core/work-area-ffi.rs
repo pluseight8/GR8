@@ -6,6 +6,8 @@
 
 #[path = "work-area-cache.rs"]
 mod cache;
+#[path = "display-wayland-windows.rs"]
+mod display_wayland_windows;
 #[path = "display-window-stamps.rs"]
 mod display_window_stamps;
 #[allow(dead_code)]

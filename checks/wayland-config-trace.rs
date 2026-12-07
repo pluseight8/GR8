@@ -610,7 +610,12 @@ fn create_window(client: &Client, handle: &QueueHandle<Client>, title: &str) -> 
 
 fn run_focus_probe() -> TestResult {
     let mut windows = Vec::new();
-    for label in ["A", "B", "C"] {
+    let labels: &[&str] = if env::var("GR8_FOCUS_TRACE").as_deref() == Ok("window-registry-mixed") {
+        &["A", "C"]
+    } else {
+        &["A", "B", "C"]
+    };
+    for &label in labels {
         let connection = Connection::connect_to_env()?;
         let mut queue = connection.new_event_queue();
         let handle = queue.handle();

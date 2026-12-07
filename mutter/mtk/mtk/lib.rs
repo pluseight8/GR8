@@ -23,6 +23,10 @@ mod constraint_geometry;
 mod display_repaint_laters;
 
 #[cfg(test)]
+#[path = "../../src/core/display-wayland-windows.rs"]
+mod display_wayland_windows;
+
+#[cfg(test)]
 #[path = "../../src/core/display-window-stamps.rs"]
 mod display_window_stamps;
 

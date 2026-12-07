@@ -87,9 +87,6 @@ struct _MetaDisplay
    */
   guint mouse_mode : 1;
 
-  /*< private-ish >*/
-  GHashTable *wayland_windows;
-
   guint32 current_time;
 
   /* We maintain a sequence counter, incremented for each #MetaWindow
