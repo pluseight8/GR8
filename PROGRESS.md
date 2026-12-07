@@ -407,6 +407,11 @@
   matched 4,096 operations and the exact disposal order. Native frame
   transitions, five cases per build, four ELF/GIR comparisons and the
   isolated Shell checks passed.
+- Rust owns the close dialog, its response connection and its retry
+  source. The archived probe matched normal plugin effects and
+  verified retry replacement and retirement during a callback. Eight
+  isolated Wayland and XWayland ping sessions matched the reference,
+  along with four native cases per build and four ELF/GIR comparisons.
 - Next action: move popup lifetime and XSync frame feedback ownership.
 
 ## Rust inventory for this tree
@@ -414,7 +419,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.21% |
+| Mutter core and backends | 5.33% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

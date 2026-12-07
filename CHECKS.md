@@ -902,6 +902,21 @@ The archive probe compares 4,096 operations. The native Wayland and
 XWayland observers check an immediate pong, timeout, later recovery and
 closing a window with a pending ping.
 
+## Window close dialog
+
+The [source probe](checks/window-close-dialog-parity.rs) compares creation,
+show and focus, repeated Wait, retry, Force Close, and recovery with archived
+Mutter 51.1. It also checks replacement of a retry during dispatch, a retained
+dialog's disconnected response, and retirement inside the native show hook.
+It uses real GLib sources and GObject signals with controlled plugin hooks.
+The existing Wayland and XWayland ping observer covers notification, recovery
+and closing with a pending ping in a nested Mutter session.
+
+```sh
+rustc --edition 2024 -D warnings checks/window-close-dialog-parity.rs -o build/probe-close-dialog
+G_DEBUG=fatal-warnings build/probe-close-dialog
+```
+
 ## Display event state
 
 The archive probe compares 2,048 dispatches. Native Clutter and

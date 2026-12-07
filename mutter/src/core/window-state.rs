@@ -17,6 +17,9 @@ mod window_transient;
 #[path = "window-auto-maximize.rs"]
 mod window_auto_maximize;
 
+#[path = "window-close-dialog.rs"]
+mod window_close_dialog;
+
 #[path = "window-mapped-inhibition.rs"]
 mod window_mapped_inhibition;
 

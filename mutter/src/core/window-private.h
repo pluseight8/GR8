@@ -342,9 +342,6 @@ struct _MetaWindow
   MetaStackLayer layer;
   int stack_position; /* see comment in stack.h */
 
-  /* Managed by delete.c */
-  MetaCloseDialog *close_dialog;
-
   GObject *compositor_private;
 
   /* Focused window that is (directly or indirectly) attached to this one */
@@ -366,8 +363,6 @@ struct _MetaWindow
       int rel_y;
     } current;
   } placement;
-
-  guint close_dialog_timeout_id;
 
   pid_t client_pid;
 
@@ -693,7 +688,6 @@ void meta_window_get_tile_area                  (MetaWindow    *window,
                                                  MetaTileMode   mode,
                                                  MtkRectangle  *tile_area);
 
-void meta_window_free_delete_dialog (MetaWindow *window);
 
 MetaStackLayer meta_window_get_default_layer (MetaWindow *window);
 void meta_window_update_layer (MetaWindow *window);
@@ -837,8 +831,7 @@ gboolean meta_window_set_minimized_state (MetaWindow *window,
                                           gboolean    minimized);
 
 void meta_window_show_close_dialog (MetaWindow *window);
-void meta_window_hide_close_dialog (MetaWindow *window);
-void meta_window_ensure_close_dialog_timeout (MetaWindow *window);
+gboolean meta_window_is_close_dialog_visible (MetaWindow *window);
 
 void meta_window_emit_size_changed (MetaWindow *window);
 
