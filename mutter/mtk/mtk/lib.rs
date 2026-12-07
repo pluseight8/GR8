@@ -39,6 +39,10 @@ mod focus_selection;
 mod frame_conversion;
 
 #[cfg(test)]
+#[path = "../../src/core/window-frame-extents.rs"]
+mod window_frame_extents;
+
+#[cfg(test)]
 #[path = "../../src/core/monitor-selection.rs"]
 mod monitor_selection;
 

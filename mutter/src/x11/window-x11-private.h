@@ -102,7 +102,6 @@ struct _MetaWindowX11Private
   /* may be NULL! not all windows get decorated */
   MetaFrame *frame;
 
-  gboolean has_custom_frame_extents;
   MetaSyncCounter sync_counter;
 
   char *wm_client_machine;

@@ -23,6 +23,8 @@ mod placement;
 mod sticky_mouse_focus;
 #[path = "window-dispatch.rs"]
 mod window_dispatch;
+#[path = "window-frame-extents.rs"]
+mod window_frame_extents;
 #[path = "window-mode.rs"]
 mod window_mode;
 #[path = "window-geometry.rs"]

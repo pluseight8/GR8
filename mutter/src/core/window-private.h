@@ -325,8 +325,6 @@ struct _MetaWindow
      know about for this window */
   guint32 net_wm_user_time;
 
-  MetaFrameBorder custom_frame_extents;
-
   /* The rectangles here are in "frame rect" coordinates. See the
    * comment at the top of meta_window_move_resize_internal() for more
    * information. */
@@ -780,6 +778,19 @@ typedef enum
   GR8_BUFFER_TO_CLIENT_AREA = 3,
   GR8_BUFFER_INSET = 4,
 } Gr8FrameGeometryConversion;
+
+MetaFrameBorder meta_window_get_custom_frame_extents (MetaWindow *window);
+gboolean meta_window_has_x11_custom_frame_extents (MetaWindow *window);
+gboolean meta_window_update_x11_custom_frame_extents (MetaWindow            *window,
+                                                      const MetaFrameBorder *extents);
+void meta_window_set_wayland_custom_frame_extents (MetaWindow      *window,
+                                                   MetaFrameBorder  extents);
+MetaFrameBorder meta_window_scale_wayland_custom_frame_extents (MetaWindow *window,
+                                                                float       factor);
+void meta_window_convert_custom_frame_geometry (MetaWindow                 *window,
+                                                 const MtkRectangle         *source,
+                                                 Gr8FrameGeometryConversion  operation,
+                                                 MtkRectangle               *output);
 
 __attribute__ ((visibility ("hidden")))
 void gr8_convert_frame_geometry (const MtkRectangle    *source,

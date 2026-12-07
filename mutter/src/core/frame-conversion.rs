@@ -5,7 +5,7 @@ use crate::constraint_geometry::{GravityAnchor, gravity_anchors};
 use crate::geometry::Rectangle;
 use core::ffi::{c_int, c_uint};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub(super) struct FrameBorder {
     pub(super) left: i16,
