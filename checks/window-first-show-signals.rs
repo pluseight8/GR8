@@ -91,6 +91,18 @@ unsafe extern "C" fn on_created(_: Object, window: Object, _: Object) {
         if kind(window) != 0 {
             return;
         }
+        let actor = symbol!(
+            ptr::null_mut(),
+            c"meta_window_get_compositor_private",
+            unsafe extern "C" fn(Object) -> Object
+        )(window);
+        let workspace = symbol!(
+            ptr::null_mut(),
+            c"meta_window_get_workspace",
+            unsafe extern "C" fn(Object) -> Object
+        )(window);
+        assert!(!actor.is_null() && !workspace.is_null());
+        println!("window creation published with actor and workspace");
         TARGET.set(g_object_ref(window));
         for (name, handler) in [
             (c"shown", on_shown as *const c_void),

@@ -944,6 +944,12 @@ inhibition, desktop or dock roles, and the Wayland buffer and XWayland
 frame gates. The native Wayland and XWayland scenarios exercise mapping
 and focus effects with live protocol clients.
 
+## Window creation publication
+
+The presentation probe compares 256 archived construction and
+window-created traces. The native first-show observer checks actor and
+workspace availability when Wayland and XWayland publish a window.
+
 ## External constraints
 
 The archive probe compares registration, removal and callback order for

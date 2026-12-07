@@ -1712,6 +1712,107 @@ meta_window_manage (MetaWindow *window)
   META_WINDOW_GET_CLASS (window)->manage (window);
 }
 
+typedef enum
+{
+  GR8_CONSTRUCT_IS_STACKABLE,
+  GR8_CONSTRUCT_FACTS,
+  GR8_CONSTRUCT_ADD_STACK,
+  GR8_CONSTRUCT_OVERRIDE_LAYER,
+  GR8_CONSTRUCT_PROTOCOL_STATE,
+  GR8_CONSTRUCT_ADD_COMPOSITOR,
+  GR8_CONSTRUCT_THAW_STACK,
+  GR8_CONSTRUCT_QUEUE_STACK_SYNC,
+  GR8_CONSTRUCT_LEAVE_SHOW_DESKTOP,
+  GR8_CONSTRUCT_QUEUE_VISIBILITY,
+  GR8_CONSTRUCT_UNMINIMIZE,
+  GR8_CONSTRUCT_FINISH,
+} Gr8ConstructionEffect;
+
+enum
+{
+  GR8_CONSTRUCT_OVERRIDE = 1 << 0,
+  GR8_CONSTRUCT_DISPLAY_OPENING = 1 << 1,
+  GR8_CONSTRUCT_INITIALLY_ICONIC = 1 << 2,
+};
+
+typedef struct
+{
+  MetaWindow *window;
+  MetaDisplay *display;
+} Gr8Construction;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_window_finish_construction (const Gr8WindowPresentation *presentation,
+                                     Gr8Construction             *construction,
+                                     guint (* apply) (Gr8Construction *,
+                                                      Gr8ConstructionEffect));
+
+static guint
+apply_window_construction (Gr8Construction       *construction,
+                           Gr8ConstructionEffect  effect)
+{
+  MetaWindow *window = construction->window;
+  MetaDisplay *display = construction->display;
+
+  switch (effect)
+    {
+    case GR8_CONSTRUCT_IS_STACKABLE:
+      return meta_window_is_stackable (window);
+    case GR8_CONSTRUCT_FACTS:
+      return (window->override_redirect ? GR8_CONSTRUCT_OVERRIDE : 0) |
+             (display->display_opening ? GR8_CONSTRUCT_DISPLAY_OPENING : 0) |
+             (window->initially_iconic ? GR8_CONSTRUCT_INITIALLY_ICONIC : 0);
+    case GR8_CONSTRUCT_ADD_STACK:
+      meta_stack_add (display->stack, window);
+      break;
+    case GR8_CONSTRUCT_OVERRIDE_LAYER:
+      window->layer = META_LAYER_OVERRIDE_REDIRECT;
+      break;
+    case GR8_CONSTRUCT_PROTOCOL_STATE:
+      set_wm_state (window);
+      set_net_wm_state (window);
+      break;
+    case GR8_CONSTRUCT_ADD_COMPOSITOR:
+      meta_compositor_add_window (display->compositor, window);
+      break;
+    case GR8_CONSTRUCT_THAW_STACK:
+      meta_stack_thaw (display->stack);
+      break;
+    case GR8_CONSTRUCT_QUEUE_STACK_SYNC:
+      /* An undecorated window already in place may not have queued a sync. */
+      meta_stack_tracker_queue_sync_stack (display->stack_tracker);
+      break;
+    case GR8_CONSTRUCT_LEAVE_SHOW_DESKTOP:
+      maybe_leave_show_desktop_mode (window);
+      break;
+    case GR8_CONSTRUCT_QUEUE_VISIBILITY:
+      meta_window_queue (window, META_QUEUE_CALC_SHOWING);
+      /* A transient can already exist when its parent is managed. */
+      meta_window_foreach_transient (window, queue_calc_showing_func, NULL);
+      break;
+    case GR8_CONSTRUCT_UNMINIMIZE:
+      unminimize_window_and_all_transient_parents (window);
+      break;
+    case GR8_CONSTRUCT_FINISH:
+      window->constructing = FALSE;
+      break;
+    }
+
+  return 0;
+}
+
+static void
+finish_window_construction (MetaWindow  *window,
+                            MetaDisplay *display)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
+  Gr8Construction construction = { window, META_DISPLAY (hold_display) };
+
+  gr8_window_finish_construction (&priv->presentation, &construction,
+                                   apply_window_construction);
+}
+
 static void
 meta_window_constructed (GObject *object)
 {
@@ -1915,66 +2016,7 @@ meta_window_constructed (GObject *object)
 
   meta_window_main_monitor_changed (window, NULL);
 
-  /* Must add window to stack before doing move/resize, since the
-   * window might have fullscreen size (i.e. should have been
-   * fullscreen'd; acrobat is one such braindead case; it withdraws
-   * and remaps its window whenever trying to become fullscreen...)
-   * and thus constraints may try to auto-fullscreen it which also
-   * means restacking it.
-   */
-  if (meta_window_is_stackable (window))
-    meta_stack_add (display->stack, window);
-  else if (window->override_redirect)
-    window->layer = META_LAYER_OVERRIDE_REDIRECT; /* otherwise set by MetaStack */
-
-  if (!window->override_redirect)
-    {
-      /* FIXME we have a tendency to set this then immediately
-       * change it again.
-       */
-      set_wm_state (window);
-      set_net_wm_state (window);
-    }
-
-  meta_compositor_add_window (display->compositor, window);
-  gr8_window_presentation_set_registered (&priv->presentation, TRUE);
-
-  /* Sync stack changes */
-  meta_stack_thaw (display->stack);
-
-  /* Usually the we'll have queued a stack sync anyways, because we've
-   * added a new frame window or restacked. But if an undecorated
-   * window is mapped, already stacked in the right place, then we
-   * might need to do this explicitly.
-   */
-  meta_stack_tracker_queue_sync_stack (display->stack_tracker);
-
-  /* disable show desktop mode unless we're a desktop component */
-  maybe_leave_show_desktop_mode (window);
-
-  meta_window_queue (window, META_QUEUE_CALC_SHOWING);
-  /* See bug 303284; a transient of the given window can already exist, in which
-   * case we think it should probably be shown.
-   */
-  meta_window_foreach_transient (window,
-                                 queue_calc_showing_func,
-                                 NULL);
-  /* See bug 334899; the window may have minimized ancestors
-   * which need to be shown.
-   *
-   * However, we shouldn't unminimize windows here when opening
-   * a new display because that breaks passing _NET_WM_STATE_HIDDEN
-   * between window managers when replacing them; see bug 358042.
-   *
-   * And we shouldn't unminimize windows if they were initially
-   * iconic.
-   */
-  if (!window->override_redirect &&
-      !display->display_opening &&
-      !window->initially_iconic)
-    unminimize_window_and_all_transient_parents (window);
-
-  window->constructing = FALSE;
+  finish_window_construction (window, display);
 }
 
 static gboolean

@@ -689,6 +689,7 @@ jobs:
           if [[ "$2" == first-show ]]; then
             grep '^first show ' "$log-observer.log" > "$log-first-show.log"
             test "$(wc -l < "$log-first-show.log")" -eq 3
+            test "$(grep -Fxc 'window creation published with actor and workspace' "$log-observer.log")" -eq 1
           fi
           SESSION
               done

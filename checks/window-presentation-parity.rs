@@ -108,6 +108,38 @@ fn compare_library() -> CString {
     );
     let candidate_showing = showing(&port);
     let candidate_showable = showable(&port);
+    let constructor = section(
+        &original,
+        "  /* Must add window to stack before doing move/resize",
+        "\n}\n\nstatic gboolean\nmeta_window_initable_init (",
+    );
+    let construction_adapter = section(
+        &port,
+        "\ntypedef enum\n{\n  GR8_CONSTRUCT_IS_STACKABLE,",
+        "\nstatic void\nfinish_window_construction (",
+    );
+    let display = Command::new("git")
+        .args(["show", "9134e3a58:src/core/display.c"])
+        .output()
+        .expect("read pinned display source");
+    assert!(display.status.success());
+    let display = String::from_utf8(display.stdout).expect("reference display UTF-8");
+    let created = section(
+        &display,
+        "\nvoid\nmeta_display_notify_window_created (",
+        "\n/**\n * meta_display_is_grabbed:",
+    )
+    .replace(
+        "void\nmeta_display_notify_window_created",
+        "static void\nreference_created",
+    );
+    let port_display =
+        fs::read_to_string("mutter/src/core/display.c").expect("read GR8 creation adapter");
+    let creation_adapter = section(
+        &port_display,
+        "\ntypedef struct\n{\n  MetaDisplay *display;\n  MetaWindow *window;\n} Gr8WindowCreation;",
+        "\nvoid\nmeta_display_notify_window_created (",
+    );
     let directory = Path::new("build/window-presentation-parity");
     fs::create_dir_all(directory).expect("create fixture directory");
     let fixture = directory.join("fixture.c");
@@ -117,7 +149,9 @@ fn compare_library() -> CString {
         format!(
             "{HEADER}{}{wrappers}{visibility_declarations}
 {reference_showing}{reference_showable}{visibility_adapter}
-{candidate_showing}{candidate_showable}{DRIVER}",
+{candidate_showing}{candidate_showable}{DRIVER}{CONSTRUCTION_HEADER}
+static void reference_construct (MetaWindow *window, MetaDisplay *display) {{\n{constructor}\n}}
+{construction_adapter}{created}{creation_adapter}{CONSTRUCTION_DRIVER}",
             reference_wrappers(&original)
         ),
     )
@@ -168,6 +202,7 @@ fn main() {
     };
     type Probe = unsafe extern "C" fn(c_int, *const Operation, c_uint, *mut Observation);
     type Visibility = unsafe extern "C" fn(c_int, c_uint, c_int) -> u64;
+    type Construction = unsafe extern "C" fn(c_int, c_uint) -> u64;
     type Check = unsafe extern "C" fn();
     // SAFETY: The fixture implements these exact function signatures.
     let (probe, lifetime, superseded, visibility) = unsafe {
@@ -251,12 +286,25 @@ fn main() {
             }
         }
     }
+    // SAFETY: The fixture owns both window constructions and returns a trace.
+    unsafe {
+        let construction =
+            std::mem::transmute::<*mut c_void, Construction>(load(c"run_construction"));
+        for flags in 0..256 {
+            assert_eq!(
+                construction(0, flags),
+                construction(1, flags),
+                "construction flags {flags:#x}"
+            );
+        }
+    }
     // SAFETY: No fixture functions will be called after this point.
     assert_eq!(unsafe { dlclose(library) }, 0);
     println!("{CASES} sequences of {STEPS} window presentation operations matched Mutter 51.1");
     println!("Current visibility and pending effect survived synchronous replacement");
     println!("Window, compositor and actor survived their native effect callback");
     println!("4096 workspace visibility and protocol readiness traces matched Mutter 51.1");
+    println!("256 window construction and creation-signal traces matched Mutter 51.1");
 }
 
 const HEADER: &str = r#"
@@ -275,8 +323,12 @@ typedef struct {
 } MetaWindowPrivate;
 typedef enum { META_WINDOW_CLIENT_TYPE_WAYLAND, META_WINDOW_CLIENT_TYPE_X11 } MetaWindowClientType;
 typedef struct { gboolean showing_desktop; } MetaWorkspace;
-typedef struct { MetaCompositor *compositor; } MetaDisplay;
 typedef struct _MetaWindow MetaWindow;
+typedef struct {
+  MetaCompositor *compositor;
+  MetaWindow *stack, *stack_tracker;
+  gboolean display_opening;
+} MetaDisplay;
 typedef struct {
   MetaWindow *window;
   MetaCompositor *compositor;
@@ -297,6 +349,11 @@ struct _MetaWindow {
   guint64 trace;
   guint applied;
   Owners *release;
+  gboolean stackable, override_redirect, initially_iconic, constructing, known_to_compositor;
+  gboolean wm_state_demands_attention;
+  int layer;
+  guint construction_flags;
+  guint64 construction_trace;
 };
 typedef GObjectClass MetaWindowClass;
 G_DEFINE_TYPE (MetaWindow, meta_window, G_TYPE_OBJECT)
@@ -445,7 +502,7 @@ void run_presentation_fixture (gboolean original, const Operation *operations, g
                                 Observation *observations) {
   g_autoptr (MetaCompositor) compositor = g_object_new (G_TYPE_OBJECT, NULL);
   g_autoptr (GObject) actor = g_object_new (G_TYPE_OBJECT, NULL);
-  MetaDisplay display = { compositor };
+  MetaDisplay display = { .compositor = compositor };
   g_autoptr (MetaWindow) window = new_window (&display, actor, original);
   for (guint i = 0; i < len; i++) {
     const Operation *operation = &operations[i];
@@ -478,7 +535,7 @@ void check_presentation_lifetimes (void) {
   Owners owners = { 0 };
   owners.actor = g_object_new (G_TYPE_OBJECT, NULL);
   owners.compositor = g_object_new (G_TYPE_OBJECT, NULL);
-  MetaDisplay display = { owners.compositor };
+  MetaDisplay display = { .compositor = owners.compositor };
   owners.window = new_window (&display, owners.actor, FALSE);
   owners.window->buffer = TRUE;
   owners.window->release = &owners;
@@ -494,12 +551,116 @@ void check_presentation_lifetimes (void) {
 void check_replaced_visibility (void) {
   g_autoptr (MetaCompositor) compositor = g_object_new (G_TYPE_OBJECT, NULL);
   g_autoptr (GObject) actor = g_object_new (G_TYPE_OBJECT, NULL);
-  MetaDisplay display = { compositor };
+  MetaDisplay display = { .compositor = compositor };
   g_autoptr (MetaWindow) window = new_window (&display, actor, FALSE);
   window->buffer = TRUE;
   window->replace_before = TRUE;
   window_publish_to_compositor (window, GR8_PRESENT_SHOW);
   g_assert_false (visible (window));
   g_assert_cmpuint (window->applied, ==, 1);
+}
+"#;
+
+const CONSTRUCTION_HEADER: &str = r#"
+#define META_LAYER_OVERRIDE_REDIRECT 3
+#define META_QUEUE_CALC_SHOWING 1
+#define WINDOW_CREATED 0
+#define COGL_TRACE_BEGIN_SCOPED(scope, name) ((void) 0)
+static const guint display_signals[] = {7};
+
+gboolean gr8_window_presentation_registered (const Gr8WindowPresentation *);
+
+static void construction_record (MetaWindow *window, guint effect) {
+  window->construction_trace =
+    (window->construction_trace ^ effect) * G_GUINT64_CONSTANT (1099511628211);
+}
+static gboolean construction_registered (MetaWindow *window) {
+  return window->original ? window->known_to_compositor :
+    gr8_window_presentation_registered (&window->priv.presentation);
+}
+static gboolean meta_window_is_stackable (MetaWindow *window) {
+  construction_record (window, 1);
+  return window->stackable;
+}
+static void meta_stack_add (MetaWindow *stack, MetaWindow *window) {
+  g_assert_true (stack == window);
+  construction_record (window, 2);
+  if (window->construction_flags & 16)
+    window->override_redirect = TRUE;
+}
+static void set_wm_state (MetaWindow *window) { construction_record (window, 3); }
+static void set_net_wm_state (MetaWindow *window) { construction_record (window, 4); }
+static void meta_compositor_add_window (MetaCompositor *compositor, MetaWindow *window) {
+  g_assert_true (compositor == window->display->compositor);
+  g_assert_false (construction_registered (window));
+  construction_record (window, 5);
+}
+static void meta_stack_thaw (MetaWindow *window) {
+  g_assert_true (construction_registered (window));
+  construction_record (window, 6);
+}
+static void meta_stack_tracker_queue_sync_stack (MetaWindow *window) { construction_record (window, 7); }
+static void maybe_leave_show_desktop_mode (MetaWindow *window) { construction_record (window, 8); }
+static void meta_window_queue (MetaWindow *window, int reason) {
+  g_assert_cmpint (reason, ==, META_QUEUE_CALC_SHOWING);
+  construction_record (window, 9);
+  if (window->construction_flags & 32)
+    window->initially_iconic = TRUE;
+}
+static gboolean queue_calc_showing_func (MetaWindow *window, gpointer data) {
+  g_assert_null (data);
+  construction_record (window, 10);
+  return TRUE;
+}
+static void meta_window_foreach_transient (MetaWindow *window,
+                                           gboolean (*visit) (MetaWindow *, gpointer),
+                                           gpointer data) {
+  visit (window, data);
+}
+static void unminimize_window_and_all_transient_parents (MetaWindow *window) {
+  construction_record (window, 11);
+}
+static void probe_created (MetaDisplay *display, guint signal, guint detail, MetaWindow *window) {
+  g_assert_true (display == window->display);
+  g_assert_cmpuint (signal, ==, display_signals[WINDOW_CREATED]);
+  g_assert_cmpuint (detail, ==, 0);
+  g_assert_false (window->constructing);
+  g_assert_true (construction_registered (window));
+  construction_record (window, 12);
+  if (window->construction_flags & 64)
+    window->wm_state_demands_attention = !window->wm_state_demands_attention;
+}
+static void probe_attention (MetaDisplay *display, const char *name, MetaWindow *window) {
+  g_assert_true (display == window->display);
+  g_assert_cmpstr (name, ==, "window-demands-attention");
+  construction_record (window, 13);
+}
+#define g_signal_emit(display, signal, detail, window) probe_created (display, signal, detail, window)
+#define g_signal_emit_by_name(display, name, window) probe_attention (display, name, window)
+"#;
+
+const CONSTRUCTION_DRIVER: &str = r#"
+guint64 run_construction (gboolean original, guint flags) {
+  MetaDisplay display = { .display_opening = !!(flags & 4) };
+  g_autoptr (MetaWindow) window = new_window (&display, NULL, original);
+  display.stack = display.stack_tracker = window;
+  window->stackable = !!(flags & 1);
+  window->override_redirect = !!(flags & 2);
+  window->initially_iconic = !!(flags & 8);
+  window->wm_state_demands_attention = !!(flags & 128);
+  window->constructing = TRUE;
+  window->construction_flags = flags;
+  if (original) {
+    reference_construct (window, &display);
+    reference_created (&display, window);
+  } else {
+    Gr8Construction construction = { window, &display };
+    Gr8WindowCreation creation = { &display, window };
+    gr8_window_finish_construction (&window->priv.presentation, &construction,
+                                    apply_window_construction);
+    gr8_window_publish_creation (&creation, emit_window_created, emit_creation_attention);
+  }
+  construction_record (window, window->layer);
+  return window->construction_trace;
 }
 "#;
