@@ -884,6 +884,11 @@ before each native callback. A constraint removed during the solve stays
 alive through the snapshot and is skipped when the registry no longer
 contains it.
 
+Rust owns window roles, tags and accessibility bus names and object paths.
+The native getters return borrowed nullable strings in the same form.
+Accessibility notifications publish the bus name before the object path,
+and the second field is compared with its live value after any callback.
+
 Rust owns one canonical size-hint record per window. It normalizes X11
 increments, aspect ratios and gravity, and applies Wayland minimum,
 maximum and scale changes. Core, compositor and backend callers take
@@ -1065,7 +1070,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 14309 | 219595 | 6.12% |
+| Mutter core and backends | 14482 | 219635 | 6.19% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

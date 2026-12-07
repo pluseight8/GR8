@@ -473,14 +473,16 @@
 - Rust drives window teardown phases, including focus handoff and managed
   reference release. The archive comparison and the paired native lifecycle
   cases cover the ordering.
-- Next action: move remaining window metadata and native lifecycle ownership.
+- Rust owns tags, roles and accessibility metadata. The archive comparison
+  covers property notifications and nested accessibility changes.
+- Next action: move title, WM_CLASS and GTK application metadata.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.12% |
+| Mutter core and backends | 6.19% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -326,6 +326,11 @@ typedef struct
 
 typedef struct
 {
+  gpointer storage[4];
+} Gr8WindowAnnotations;
+
+typedef struct
+{
   guint storage[3];
 } Gr8WindowFirstShow;
 
@@ -595,6 +600,27 @@ void gr8_window_queue_flush_showing (const Gr8WindowQueue *state,
                                       MetaWindow          *window,
                                       Gr8QueueEffect       flush);
 void gr8_window_queue_complete_showing (const Gr8WindowQueue *state);
+typedef enum
+{
+  GR8_ANNOTATION_ROLE,
+  GR8_ANNOTATION_TAG,
+  GR8_ANNOTATION_A11Y_BUS_NAME,
+  GR8_ANNOTATION_A11Y_OBJECT_PATH,
+} Gr8Annotation;
+
+void gr8_window_annotations_init (Gr8WindowAnnotations *state);
+void gr8_window_annotations_retire (const Gr8WindowAnnotations *state);
+const char *gr8_window_annotations_get (const Gr8WindowAnnotations *state,
+                                        Gr8Annotation               field);
+void gr8_window_annotations_set_role (const Gr8WindowAnnotations *state,
+                                      const char                  *role);
+gboolean gr8_window_annotations_set_tag (const Gr8WindowAnnotations *state,
+                                         const char                  *tag);
+void gr8_window_annotations_set_a11y (const Gr8WindowAnnotations *state,
+                                      MetaWindow                  *window,
+                                      const char                  *bus_name,
+                                      const char                  *object_path,
+                                      void                       (* notify) (MetaWindow *, Gr8Annotation));
 void gr8_external_constraints_init (Gr8ExternalConstraints *state);
 void gr8_external_constraints_retire (const Gr8ExternalConstraints *state);
 gboolean gr8_external_constraints_add (const Gr8ExternalConstraints *state,
@@ -712,6 +738,7 @@ typedef struct _MetaWindowPrivate
   Gr8MappedInhibition mapped_inhibition;
 
   Gr8ExternalConstraints external_constraints;
+  Gr8WindowAnnotations annotations;
 
   Gr8ConfigSlot config_slot;
   Gr8WindowGeometryState geometry_state;
@@ -924,6 +951,15 @@ meta_window_get_transient_children (MetaWindow *window)
   return gr8_window_transient_children (get_window_transient_state (window));
 }
 
+static const char *
+window_annotation (MetaWindow   *window,
+                   Gr8Annotation field)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_annotations_get (&priv->annotations, field);
+}
+
 static void
 meta_window_finalize (GObject *object)
 {
@@ -957,7 +993,6 @@ meta_window_finalize (GObject *object)
   gr8_window_transient_finalize (&priv->transient);
 
   g_free (window->startup_id);
-  g_free (window->role);
   g_free (window->res_class);
   g_free (window->res_name);
   g_free (window->title);
@@ -969,10 +1004,8 @@ meta_window_finalize (GObject *object)
   g_free (window->gtk_window_object_path);
   g_free (window->gtk_app_menu_object_path);
   g_free (window->gtk_menubar_object_path);
-  g_free (window->a11y_dbus_name);
-  g_free (window->a11y_object_path);
   g_free (window->placement.rule);
-  g_free (window->tag);
+  gr8_window_annotations_retire (&priv->annotations);
 
   gr8_external_constraints_retire (&priv->external_constraints);
 
@@ -1081,13 +1114,13 @@ meta_window_get_property (GObject         *object,
       g_value_set_object (value, window->monitor);
       break;
     case PROP_TAG:
-      g_value_set_string (value, window->tag);
+      g_value_set_string (value, window_annotation (window, GR8_ANNOTATION_TAG));
       break;
     case PROP_A11Y_DBUS_NAME:
-      g_value_set_string (value, window->a11y_dbus_name);
+      g_value_set_string (value, window_annotation (window, GR8_ANNOTATION_A11Y_BUS_NAME));
       break;
     case PROP_A11Y_OBJECT_PATH:
-      g_value_set_string (value, window->a11y_object_path);
+      g_value_set_string (value, window_annotation (window, GR8_ANNOTATION_A11Y_OBJECT_PATH));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -1435,6 +1468,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_frame_transitions_init (&priv->frame_transitions);
   gr8_window_struts_init (&priv->struts);
   gr8_window_transient_init (&priv->transient);
+  gr8_window_annotations_init (&priv->annotations);
   window->stamp = gr8_window_stamp_allocate ();
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
@@ -1902,7 +1936,6 @@ meta_window_constructed (GObject *object)
 
   window->res_class = NULL;
   window->res_name = NULL;
-  window->role = NULL;
   window->is_remote = FALSE;
   window->startup_id = NULL;
 
@@ -8319,7 +8352,16 @@ meta_window_get_role (MetaWindow *window)
   if (!window)
     return NULL;
 
-  return window->role;
+  return window_annotation (window, GR8_ANNOTATION_ROLE);
+}
+
+void
+meta_window_set_role (MetaWindow *window,
+                      const char *role)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_annotations_set_role (&priv->annotations, role);
 }
 
 /**
@@ -10353,7 +10395,9 @@ void
 meta_window_set_tag (MetaWindow *window,
                      const char *tag)
 {
-  if (g_set_str (&window->tag, tag))
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  if (gr8_window_annotations_set_tag (&priv->annotations, tag))
     g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_TAG]);
 }
 
@@ -10372,7 +10416,7 @@ meta_window_get_tag (MetaWindow *window)
 {
   g_return_val_if_fail (META_IS_WINDOW (window), NULL);
 
-  return window->tag;
+  return window_annotation (window, GR8_ANNOTATION_TAG);
 }
 
 /**
@@ -10564,22 +10608,27 @@ meta_window_apply_external_constraints (MetaWindow                  *window,
                                          constrain_external_window);
 }
 
+static void
+notify_a11y_annotation (MetaWindow   *window,
+                        Gr8Annotation field)
+{
+  g_object_notify_by_pspec (
+    G_OBJECT (window),
+    obj_props[field == GR8_ANNOTATION_A11Y_BUS_NAME ?
+              PROP_A11Y_DBUS_NAME : PROP_A11Y_OBJECT_PATH]);
+}
+
 void
 meta_window_set_a11y_properties (MetaWindow *window,
                                  const char *a11y_dbus_name,
                                  const char *toplevel_object_path)
 {
-  if (g_set_str (&window->a11y_dbus_name, a11y_dbus_name))
-    {
-      g_object_notify_by_pspec (G_OBJECT (window),
-                                obj_props[PROP_A11Y_DBUS_NAME]);
-    }
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+  MetaWindowPrivate *priv = meta_window_get_instance_private (held_window);
 
-  if (g_set_str (&window->a11y_object_path, toplevel_object_path))
-    {
-      g_object_notify_by_pspec (G_OBJECT (window),
-                                obj_props[PROP_A11Y_OBJECT_PATH]);
-    }
+  gr8_window_annotations_set_a11y (&priv->annotations, held_window,
+                                  a11y_dbus_name, toplevel_object_path,
+                                  notify_a11y_annotation);
 }
 
 gboolean
@@ -10587,12 +10636,15 @@ meta_window_get_a11y_properties (MetaWindow  *window,
                                  const char **a11y_dbus_name,
                                  const char **toplevel_object_path)
 {
-  if (a11y_dbus_name)
-    *a11y_dbus_name = window->a11y_dbus_name;
-  if (toplevel_object_path)
-    *toplevel_object_path = window->a11y_object_path;
+  const char *bus_name = window_annotation (window, GR8_ANNOTATION_A11Y_BUS_NAME);
+  const char *object_path = window_annotation (window, GR8_ANNOTATION_A11Y_OBJECT_PATH);
 
-  return window->a11y_dbus_name && window->a11y_object_path;
+  if (a11y_dbus_name)
+    *a11y_dbus_name = bus_name;
+  if (toplevel_object_path)
+    *toplevel_object_path = object_path;
+
+  return bus_name && object_path;
 }
 
 /**

@@ -29,6 +29,9 @@ mod window_external_constraints;
 #[path = "window-mapped-inhibition.rs"]
 mod window_mapped_inhibition;
 
+#[path = "window-metadata.rs"]
+mod window_metadata;
+
 #[path = "window-presentation.rs"]
 mod window_presentation;
 
