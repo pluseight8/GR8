@@ -351,7 +351,7 @@ typedef struct
 
 typedef struct
 {
-  gpointer storage[4];
+  gpointer storage[5];
 } Gr8WindowAnnotations;
 
 typedef struct
@@ -655,6 +655,7 @@ typedef enum
   GR8_ANNOTATION_TAG,
   GR8_ANNOTATION_A11Y_BUS_NAME,
   GR8_ANNOTATION_A11Y_OBJECT_PATH,
+  GR8_ANNOTATION_MUTTER_HINTS,
 } Gr8Annotation;
 
 void gr8_window_annotations_init (Gr8WindowAnnotations *state);
@@ -663,8 +664,9 @@ const char *gr8_window_annotations_get (const Gr8WindowAnnotations *state,
                                         Gr8Annotation               field);
 void gr8_window_annotations_set_role (const Gr8WindowAnnotations *state,
                                       const char                  *role);
-gboolean gr8_window_annotations_set_tag (const Gr8WindowAnnotations *state,
-                                         const char                  *tag);
+gboolean gr8_window_annotations_set (const Gr8WindowAnnotations *state,
+                                     Gr8Annotation               field,
+                                     const char                 *value);
 void gr8_window_annotations_set_a11y (const Gr8WindowAnnotations *state,
                                       MetaWindow                  *window,
                                       const char                  *bus_name,
@@ -1122,7 +1124,7 @@ meta_window_get_property (GObject         *object,
       g_value_set_boolean (value, window->skip_taskbar);
       break;
     case PROP_MUTTER_HINTS:
-      g_value_set_string (value, window->mutter_hints);
+      g_value_set_string (value, window_annotation (window, GR8_ANNOTATION_MUTTER_HINTS));
       break;
     case PROP_APPEARS_FOCUSED:
       g_value_set_boolean (value, window->appears_focused);
@@ -8629,7 +8631,17 @@ meta_window_get_mutter_hints (MetaWindow *window)
 {
   g_return_val_if_fail (META_IS_WINDOW (window), NULL);
 
-  return window->mutter_hints;
+  return window_annotation (window, GR8_ANNOTATION_MUTTER_HINTS);
+}
+
+void
+meta_window_set_mutter_hints (MetaWindow *window,
+                             const char *hints)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  if (gr8_window_annotations_set (&priv->annotations, GR8_ANNOTATION_MUTTER_HINTS, hints))
+    g_object_notify (G_OBJECT (window), "mutter-hints");
 }
 
 /**
@@ -10487,7 +10499,7 @@ meta_window_set_tag (MetaWindow *window,
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  if (gr8_window_annotations_set_tag (&priv->annotations, tag))
+  if (gr8_window_annotations_set (&priv->annotations, GR8_ANNOTATION_TAG, tag))
     g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_TAG]);
 }
 

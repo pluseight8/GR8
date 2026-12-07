@@ -488,8 +488,11 @@
 - Rust owns explicit startup IDs and the startup property assignment order.
   The archive probe and paired first-show fixtures cover inherited IDs and
   live startup values after completion.
-- Next action: move the remaining X11 window metadata and startup sequence
-  object fields into Rust.
+- Rust owns X11 Mutter hints. The extended archive probe and paired
+  XWayland property fixture await hosted verification. Finalization now
+  releases a remaining hints string.
+- Next action: move X11 client-machine and session-client metadata and the
+  startup sequence object fields into Rust.
 
 ## Rust inventory for this tree
 

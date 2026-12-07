@@ -703,6 +703,8 @@ jobs:
           if [[ "$2" == x11-gtk-identity ]]; then
             grep '^gtk identity ' "$log-observer.log" > "$log-gtk-identity.log"
             test "$(wc -l < "$log-gtk-identity.log")" -eq 18
+            grep '^mutter hints ' "$log-observer.log" > "$log-mutter-hints.log"
+            test "$(wc -l < "$log-mutter-hints.log")" -eq 6
           fi
           if [[ "$2" == first-show ]]; then
             grep '^first show ' "$log-observer.log" > "$log-first-show.log"
@@ -724,6 +726,7 @@ jobs:
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-edges-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-features-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-gtk-identity-gtk-identity.log || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-x11-gtk-identity-mutter-hints.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-initial-workspace-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-suspend-suspend.log || status=1
           for trace in wire sync; do

@@ -35,6 +35,7 @@ fn fixture() -> CString {
     for signature in [
         "static const char *\nwindow_annotation (",
         "void\nmeta_window_set_role (",
+        "void\nmeta_window_set_mutter_hints (",
         "static void\nnotify_a11y_annotation (",
     ] {
         source.push_str(block(&port, signature));
@@ -45,6 +46,10 @@ fn fixture() -> CString {
         (
             "const char *\nmeta_window_get_role (",
             "meta_window_get_role",
+        ),
+        (
+            "const char *\nmeta_window_get_mutter_hints (",
+            "meta_window_get_mutter_hints",
         ),
         (
             "void\nmeta_window_set_a11y_properties (",
@@ -58,9 +63,16 @@ fn fixture() -> CString {
         source.push_str(&block(&original, signature).replace(name, &format!("old_{name}")));
         source.push_str(block(&port, signature));
     }
-    let role_signature = "static void\nreload_wm_window_role (";
-    source.push_str(&block(&role, role_signature).replace("reload_wm_window_role", "old_role"));
-    source.push_str(block(&port_role, role_signature));
+    for (signature, name) in [
+        (
+            "static void\nreload_wm_window_role (",
+            "reload_wm_window_role",
+        ),
+        ("static void\nreload_mutter_hints (", "reload_mutter_hints"),
+    ] {
+        source.push_str(&block(&role, signature).replace(name, &format!("old_{name}")));
+        source.push_str(block(&port_role, signature));
+    }
     source.push_str(DRIVER);
 
     let directory = Path::new("build/window-metadata-annotations-parity");
@@ -125,20 +137,20 @@ fn main() {
         }
         assert_eq!(dlclose(library), 0);
     }
-    println!("1024 role, tag and accessibility metadata traces matched Mutter 51.1");
+    println!("1024 role, hints, tag and accessibility metadata traces matched Mutter 51.1");
 }
 
 const HEADER: &str = r#"
 #include <glib-object.h>
-typedef struct { gpointer storage[4]; } Gr8WindowAnnotations;
+typedef struct { gpointer storage[5]; } Gr8WindowAnnotations;
 typedef enum {
   GR8_ANNOTATION_ROLE, GR8_ANNOTATION_TAG,
-  GR8_ANNOTATION_A11Y_BUS_NAME, GR8_ANNOTATION_A11Y_OBJECT_PATH
+  GR8_ANNOTATION_A11Y_BUS_NAME, GR8_ANNOTATION_A11Y_OBJECT_PATH, GR8_ANNOTATION_MUTTER_HINTS
 } Gr8Annotation;
 typedef struct { guint64 hash; guint notifications; } Trace;
 typedef struct {
   Gr8WindowAnnotations annotations;
-  char *role, *tag, *a11y_dbus_name, *a11y_object_path;
+  char *role, *tag, *a11y_dbus_name, *a11y_object_path, *mutter_hints;
   gboolean original, reenter;
   Trace *trace;
 } MetaWindow;
@@ -152,12 +164,13 @@ void gr8_window_annotations_init (Gr8WindowAnnotations *);
 void gr8_window_annotations_retire (const Gr8WindowAnnotations *);
 const char *gr8_window_annotations_get (const Gr8WindowAnnotations *, Gr8Annotation);
 void gr8_window_annotations_set_role (const Gr8WindowAnnotations *, const char *);
-gboolean gr8_window_annotations_set_tag (const Gr8WindowAnnotations *, const char *);
+gboolean gr8_window_annotations_set (const Gr8WindowAnnotations *, Gr8Annotation, const char *);
 void gr8_window_annotations_set_a11y (const Gr8WindowAnnotations *, MetaWindow *,
                                       const char *, const char *,
                                       void (*) (MetaWindow *, Gr8Annotation));
 
 static void record_notify (MetaWindow *window, guint property);
+static void record_named_notify (MetaWindow *window, const char *name);
 static void unpin_window (MetaWindow *window) { (void) window; }
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaWindow, unpin_window)
 #define meta_window_get_instance_private(window) (window)
@@ -167,6 +180,7 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaWindow, unpin_window)
 #undef g_object_ref
 #define g_object_ref(window) (window)
 #define g_object_notify_by_pspec(window, property) record_notify (window, property)
+#define g_object_notify(window, name) record_named_notify (window, name)
 "#;
 
 const DRIVER: &str = r#"
@@ -177,6 +191,17 @@ static void observe (Trace *trace, const char *value) {
     while (*cursor)
       trace->hash = trace->hash * 33 + *cursor++;
   }
+}
+
+static const char *get_hints (MetaWindow *window) {
+  return window->original ? old_meta_window_get_mutter_hints (window) :
+    meta_window_get_mutter_hints (window);
+}
+
+static void record_named_notify (MetaWindow *window, const char *name) {
+  g_assert_cmpstr (name, ==, "mutter-hints");
+  window->trace->notifications++;
+  observe (window->trace, get_hints (window));
 }
 
 static void observe_accessibility (MetaWindow *window) {
@@ -205,6 +230,8 @@ static void record_notify (MetaWindow *window, guint property) {
 
 void run_annotations (guint seed, gboolean original, Trace *trace) {
   const char *values[] = { NULL, "", "app.example", "/app/window", "\xff" };
+  const char *hints[] = { NULL, "", "example-a=1:example-a=2:example-b=xx=yy",
+                         " example-c=\xff::example-d=on " };
   MetaWindow window = { .trace = trace, .original = original };
   if (!original)
     gr8_window_annotations_init (&window.annotations);
@@ -214,29 +241,39 @@ void run_annotations (guint seed, gboolean original, Trace *trace) {
     const char *name = values[(seed ^ i) % G_N_ELEMENTS (values)];
     const char *path = values[(seed + 2 * i) % G_N_ELEMENTS (values)];
     MetaPropValue value = { .type = role != NULL, .v.str = (char *) role };
+    const char *hint = hints[(seed + i) % G_N_ELEMENTS (hints)];
+    MetaPropValue hint_value = { .type = hint != NULL, .v.str = (char *) hint };
     window.reenter = (seed & (1u << i)) != 0;
     if (original) {
-      old_role (&window, &value, FALSE);
+      old_reload_wm_window_role (&window, &value, FALSE);
+      old_reload_mutter_hints (&window, &hint_value, i == 0);
+      old_reload_mutter_hints (&window, &hint_value, FALSE);
       old_meta_window_set_tag (&window, tag);
       old_meta_window_set_a11y_properties (&window, name, path);
       observe (trace, old_meta_window_get_role (&window));
       observe (trace, old_meta_window_get_tag (&window));
     } else {
       reload_wm_window_role (&window, &value, FALSE);
+      reload_mutter_hints (&window, &hint_value, i == 0);
+      reload_mutter_hints (&window, &hint_value, FALSE);
       meta_window_set_tag (&window, tag);
       meta_window_set_a11y_properties (&window, name, path);
       observe (trace, meta_window_get_role (&window));
       observe (trace, meta_window_get_tag (&window));
     }
     observe_accessibility (&window);
+    g_assert_cmpstr (get_hints (&window), ==, hint);
+    observe (trace, get_hints (&window));
   }
   if (original) {
     g_free (window.role);
     g_free (window.tag);
     g_free (window.a11y_dbus_name);
     g_free (window.a11y_object_path);
+    g_free (window.mutter_hints);
   } else {
     gr8_window_annotations_retire (&window.annotations);
+    g_assert_null (get_hints (&window));
   }
 }
 "#;

@@ -1354,6 +1354,47 @@ fn check_gtk_identity(connection: &Connection) {
             wait(stage * atoms.len() + field + 1);
         }
     }
+    let hints_atom = connection.atom(c"_MUTTER_HINTS");
+    let string = connection.atom(c"STRING");
+    let hints_start = 3 * atoms.len() + 1;
+    for (stage, hints) in gtk_identity_fixture::HINTS.into_iter().enumerate() {
+        for repeat in [false, true] {
+            // SAFETY: Xlib copies the format-8 value from this live window.
+            unsafe {
+                if let Some(hints) = hints {
+                    XChangeProperty(
+                        display,
+                        client.id,
+                        hints_atom,
+                        string,
+                        8,
+                        0,
+                        hints.as_ptr().cast(),
+                        hints.to_bytes().len() as c_int,
+                    );
+                } else {
+                    XDeleteProperty(display, client.id, hints_atom);
+                }
+                if repeat {
+                    // This later reload always emits notify, including when
+                    // unchanged, so the observer can acknowledge a silent hint reload.
+                    let value = gtk_identity_fixture::VALUES[0].to_bytes();
+                    XChangeProperty(
+                        display,
+                        client.id,
+                        atoms[0],
+                        utf8,
+                        8,
+                        0,
+                        value.as_ptr(),
+                        value.len() as c_int,
+                    );
+                }
+                XSync(display, 0);
+            }
+            wait(hints_start + stage * 2 + usize::from(repeat));
+        }
+    }
 }
 
 fn check_icon_geometry(connection: &Connection) {

@@ -733,17 +733,9 @@ reload_mutter_hints (MetaWindow    *window,
                      MetaPropValue *value,
                      gboolean       initial)
 {
-  if (value->type != META_PROP_VALUE_INVALID)
-    {
-      if (g_set_str (&window->mutter_hints, value->v.str))
-        g_object_notify (G_OBJECT (window), "mutter-hints");
-    }
-  else if (window->mutter_hints)
-    {
-      g_clear_pointer (&window->mutter_hints, g_free);
-
-      g_object_notify (G_OBJECT (window), "mutter-hints");
-    }
+  meta_window_set_mutter_hints (window,
+                               value->type == META_PROP_VALUE_INVALID ?
+                               NULL : value->v.str);
 }
 
 static void
