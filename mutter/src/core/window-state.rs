@@ -11,6 +11,9 @@ mod window_auto_maximize;
 #[path = "window-mapped-inhibition.rs"]
 mod window_mapped_inhibition;
 
+#[path = "window-queue.rs"]
+mod window_queue;
+
 #[path = "window-restore-geometry.rs"]
 mod window_restore_geometry;
 
