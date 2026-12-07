@@ -76,6 +76,38 @@ fn compare_library() -> CString {
         "\nstatic void\nwindow_apply_presentation (",
         "\ngboolean\nmeta_window_is_showing_for_first_time (",
     );
+    let visibility_declarations = section(
+        &port,
+        "\ntypedef enum\n{\n  GR8_VISIBILITY_DESKTOP_STATE,",
+        "\nvoid gr8_window_presentation_init (",
+    );
+    fn showing(source: &str) -> &str {
+        section(
+            source,
+            "\ngboolean\nmeta_window_showing_on_its_workspace (",
+            "\nstatic gboolean\nwindow_has_buffer (",
+        )
+    }
+    fn showable(source: &str) -> &str {
+        section(
+            source,
+            "\nstatic gboolean\nmeta_window_is_showable (",
+            "\n/**\n * meta_window_should_show_on_workspace:",
+        )
+    }
+    let reference_showing = showing(&original).replace(
+        "meta_window_showing_on_its_workspace",
+        "reference_showing_on_workspace",
+    );
+    let reference_showable =
+        showable(&original).replace("meta_window_is_showable", "reference_can_show");
+    let visibility_adapter = section(
+        &port,
+        "\nstatic guint\nwindow_observe_visibility (",
+        "\ngboolean\nmeta_window_showing_on_its_workspace (",
+    );
+    let candidate_showing = showing(&port);
+    let candidate_showable = showable(&port);
     let directory = Path::new("build/window-presentation-parity");
     fs::create_dir_all(directory).expect("create fixture directory");
     let fixture = directory.join("fixture.c");
@@ -83,7 +115,9 @@ fn compare_library() -> CString {
     fs::write(
         &fixture,
         format!(
-            "{HEADER}{}{wrappers}{DRIVER}",
+            "{HEADER}{}{wrappers}{visibility_declarations}
+{reference_showing}{reference_showable}{visibility_adapter}
+{candidate_showing}{candidate_showable}{DRIVER}",
             reference_wrappers(&original)
         ),
     )
@@ -133,13 +167,15 @@ fn main() {
         symbol
     };
     type Probe = unsafe extern "C" fn(c_int, *const Operation, c_uint, *mut Observation);
+    type Visibility = unsafe extern "C" fn(c_int, c_uint, c_int) -> u64;
     type Check = unsafe extern "C" fn();
     // SAFETY: The fixture implements these exact function signatures.
-    let (probe, lifetime, superseded) = unsafe {
+    let (probe, lifetime, superseded, visibility) = unsafe {
         (
             std::mem::transmute::<*mut c_void, Probe>(load(c"run_presentation_fixture")),
             std::mem::transmute::<*mut c_void, Check>(load(c"check_presentation_lifetimes")),
             std::mem::transmute::<*mut c_void, Check>(load(c"check_replaced_visibility")),
+            std::mem::transmute::<*mut c_void, Visibility>(load(c"run_visibility_policy")),
         )
     };
     let run = |original, operations: &[Operation]| {
@@ -203,15 +239,29 @@ fn main() {
         superseded();
         lifetime();
     }
+    for protocol in 0..2 {
+        for flags in 0..2048 {
+            // SAFETY: The fixture owns all of the native observations.
+            unsafe {
+                assert_eq!(
+                    visibility(0, flags, protocol),
+                    visibility(1, flags, protocol),
+                    "protocol {protocol}, flags {flags:#x}"
+                );
+            }
+        }
+    }
     // SAFETY: No fixture functions will be called after this point.
     assert_eq!(unsafe { dlclose(library) }, 0);
     println!("{CASES} sequences of {STEPS} window presentation operations matched Mutter 51.1");
     println!("Current visibility and pending effect survived synchronous replacement");
     println!("Window, compositor and actor survived their native effect callback");
+    println!("4096 workspace visibility and protocol readiness traces matched Mutter 51.1");
 }
 
 const HEADER: &str = r#"
 #include <glib-object.h>
+#define HAVE_XWAYLAND 1
 typedef GObject MetaCompositor;
 typedef enum {
   META_COMP_EFFECT_CREATE, META_COMP_EFFECT_UNMINIMIZE, META_COMP_EFFECT_DESTROY,
@@ -219,7 +269,12 @@ typedef enum {
 } MetaCompEffect;
 typedef enum { GR8_PRESENT_SHOW, GR8_PRESENT_HIDE, GR8_PRESENT_DESTROY } Gr8PresentationAction;
 typedef struct { guint64 storage[3]; } Gr8WindowPresentation;
-typedef struct { Gr8WindowPresentation presentation; } MetaWindowPrivate;
+typedef struct {
+  Gr8WindowPresentation presentation;
+  guint mapped_inhibit_count, mapped_inhibition;
+} MetaWindowPrivate;
+typedef enum { META_WINDOW_CLIENT_TYPE_WAYLAND, META_WINDOW_CLIENT_TYPE_X11 } MetaWindowClientType;
+typedef struct { gboolean showing_desktop; } MetaWorkspace;
 typedef struct { MetaCompositor *compositor; } MetaDisplay;
 typedef struct _MetaWindow MetaWindow;
 typedef struct {
@@ -234,6 +289,10 @@ struct _MetaWindow {
   MetaDisplay *display;
   GObject *actor;
   gboolean original, visible_to_compositor, buffer, tied, replace_before;
+  gboolean minimized, has_workspace, desktop_role, ancestor_desktop, ancestor_minimized;
+  gboolean postponed, decorated, frame;
+  MetaWindowClientType client_type;
+  MetaWorkspace workspace;
   int pending_compositor_effect, replacement;
   guint64 trace;
   guint applied;
@@ -259,6 +318,8 @@ void gr8_window_presentation_publish (const Gr8WindowPresentation *, MetaWindow 
 
 static void window_publish_to_compositor (MetaWindow *, Gr8PresentationAction);
 #define meta_window_get_instance_private(window) (&(window)->priv)
+#define gr8_window_mapped_inhibition_blocked(state) (*(state) > 0)
+#define meta_topic(topic, ...) record (window, 0xf0)
 static GObject *meta_window_get_compositor_private (MetaWindow *window) { return window->actor; }
 static gboolean visible (MetaWindow *window) {
   return window->original ? window->visible_to_compositor : gr8_window_presentation_visible (&window->priv.presentation);
@@ -278,6 +339,34 @@ static void record (MetaWindow *window, guint event) {
 static gboolean window_has_buffer (MetaWindow *window) {
   record (window, 0x10);
   return window->buffer;
+}
+static gboolean is_desktop_or_dock_foreach (MetaWindow *window, void *data) {
+  gboolean *desktop = data;
+  *desktop |= window->desktop_role;
+  return !window->desktop_role;
+}
+static void meta_window_foreach_ancestor (MetaWindow *window,
+                                         gboolean (*visit) (MetaWindow *, void *),
+                                         void *data) {
+  MetaWindow ancestor = { .desktop_role = window->ancestor_desktop };
+  record (window, 0xa0);
+  visit (&ancestor, data);
+}
+static MetaWorkspace *meta_window_get_workspace (MetaWindow *window) {
+  record (window, 0xb0);
+  return window->has_workspace ? &window->workspace : NULL;
+}
+static gboolean ancestor_is_minimized (MetaWindow *window) {
+  record (window, 0xc0);
+  return window->ancestor_minimized;
+}
+static gboolean should_show_be_postponed (MetaWindow *window) {
+  record (window, 0xd0);
+  return window->postponed;
+}
+static gboolean meta_window_x11_is_ssd (MetaWindow *window) {
+  record (window, 0xe0);
+  return window->frame;
 }
 static gboolean meta_window_is_tied_to_drag (MetaWindow *window) {
   record (window, 0x20);
@@ -324,6 +413,32 @@ static MetaWindow *new_window (MetaDisplay *display, GObject *actor, gboolean or
   gr8_window_presentation_init (&window->priv.presentation);
   set_pending (window, META_COMP_EFFECT_NONE);
   return window;
+}
+
+guint64 run_visibility_policy (gboolean original, guint flags, MetaWindowClientType protocol) {
+  g_autoptr (MetaWindow) window = new_window (NULL, NULL, original);
+  gboolean showing, showable;
+  window->minimized = !!(flags & (1u << 0));
+  window->priv.mapped_inhibit_count = !!(flags & (1u << 1));
+  window->priv.mapped_inhibition = window->priv.mapped_inhibit_count;
+  window->desktop_role = !!(flags & (1u << 2));
+  window->ancestor_desktop = !!(flags & (1u << 3));
+  window->has_workspace = !!(flags & (1u << 4));
+  window->workspace.showing_desktop = !!(flags & (1u << 5));
+  window->ancestor_minimized = !!(flags & (1u << 6));
+  window->postponed = !!(flags & (1u << 7));
+  window->buffer = !!(flags & (1u << 8));
+  window->decorated = !!(flags & (1u << 9));
+  window->frame = !!(flags & (1u << 10));
+  window->client_type = protocol;
+  if (original) {
+    showing = reference_showing_on_workspace (window);
+    showable = reference_can_show (window);
+  } else {
+    showing = meta_window_showing_on_its_workspace (window);
+    showable = meta_window_is_showable (window);
+  }
+  return window->trace | ((guint64) showing << 63) | ((guint64) showable << 62);
 }
 
 void run_presentation_fixture (gboolean original, const Operation *operations, guint len,

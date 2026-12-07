@@ -8,6 +8,69 @@ use core::mem::{align_of, size_of};
 type Query = unsafe extern "C" fn(*mut c_void) -> c_int;
 type Apply = unsafe extern "C" fn(*mut c_void, c_int, c_int);
 
+#[repr(C)]
+enum VisibilityQuery {
+    DesktopState,
+    NotifyShowDesktop,
+    AncestorMinimized,
+    WaylandBuffer,
+    X11Frame,
+}
+
+type ObserveVisibility = unsafe extern "C" fn(*mut c_void, VisibilityQuery) -> c_uint;
+
+const SHOWING_DESKTOP: c_uint = 1 << 0;
+const DESKTOP_ROLE: c_uint = 1 << 1;
+const WAYLAND: c_int = 0;
+const X11: c_int = 1;
+
+/// # Safety
+/// The native caller keeps the window live for the synchronous observations.
+/// The diagnostic may dispatch callbacks. No window observation follows it.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_showing_on_workspace(
+    window: *mut c_void,
+    minimized: c_int,
+    inhibited: c_int,
+    observe: ObserveVisibility,
+) -> c_int {
+    // SAFETY: Each request receives the live native window and holds no Rust
+    // references to its mutable fields.
+    let observe = |query| unsafe { observe(window, query) };
+    let desktop = observe(VisibilityQuery::DesktopState);
+    if minimized != 0 || inhibited != 0 {
+        return 0;
+    }
+    if desktop & SHOWING_DESKTOP != 0 && desktop & DESKTOP_ROLE == 0 {
+        observe(VisibilityQuery::NotifyShowDesktop);
+        return 0;
+    }
+    c_int::from(observe(VisibilityQuery::AncestorMinimized) == 0)
+}
+
+/// # Safety
+/// The native caller keeps the window live and provides a synchronous
+/// observation of its protocol-specific readiness.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_can_show(
+    window: *mut c_void,
+    postponed: c_int,
+    protocol: c_int,
+    decorated: c_int,
+    observe: ObserveVisibility,
+) -> c_int {
+    if postponed != 0 {
+        return 0;
+    }
+    let query = match protocol {
+        WAYLAND => VisibilityQuery::WaylandBuffer,
+        X11 if decorated != 0 => VisibilityQuery::X11Frame,
+        _ => return 1,
+    };
+    // SAFETY: The native adapter queries only the selected protocol object.
+    c_int::from(unsafe { observe(window, query) != 0 })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Show,

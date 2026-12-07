@@ -456,6 +456,9 @@
 - Rust selects ICCCM state and EWMH state and action atoms, and
   sequences fullscreen-monitor and edge updates. The pinned source
   and paired XWayland probes cover client and frame publication.
+- Rust decides workspace visibility and protocol readiness. The
+  pinned presentation fixture compares both decisions and their
+  query order.
 - Next action: move the XWayland state requests and remaining lifecycle policy.
 
 ## Rust inventory for this tree
@@ -463,7 +466,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.90% |
+| Mutter core and backends | 5.92% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

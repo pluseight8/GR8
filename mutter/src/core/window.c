@@ -590,6 +590,32 @@ void gr8_window_queue_flush_showing (const Gr8WindowQueue *state,
                                       MetaWindow          *window,
                                       Gr8QueueEffect       flush);
 void gr8_window_queue_complete_showing (const Gr8WindowQueue *state);
+typedef enum
+{
+  GR8_VISIBILITY_DESKTOP_STATE,
+  GR8_VISIBILITY_NOTIFY_SHOW_DESKTOP,
+  GR8_VISIBILITY_ANCESTOR_MINIMIZED,
+  GR8_VISIBILITY_WAYLAND_BUFFER,
+  GR8_VISIBILITY_X11_FRAME,
+} Gr8VisibilityQuery;
+
+enum
+{
+  GR8_VISIBILITY_SHOWING_DESKTOP = 1u << 0,
+  GR8_VISIBILITY_DESKTOP_ROLE = 1u << 1,
+};
+
+typedef guint (* Gr8ObserveVisibility) (MetaWindow *, Gr8VisibilityQuery);
+
+gboolean gr8_window_showing_on_workspace (MetaWindow           *window,
+                                         gboolean              minimized,
+                                         gboolean              inhibited,
+                                         Gr8ObserveVisibility  observe);
+gboolean gr8_window_can_show (MetaWindow           *window,
+                              gboolean              postponed,
+                              MetaWindowClientType  protocol,
+                              gboolean              decorated,
+                              Gr8ObserveVisibility  observe);
 void gr8_window_presentation_init (Gr8WindowPresentation *state);
 gboolean gr8_window_presentation_visible (const Gr8WindowPresentation *state);
 gboolean gr8_window_presentation_registered (const Gr8WindowPresentation *state);
@@ -2199,6 +2225,50 @@ ancestor_is_minimized (MetaWindow *window)
   return is_minimized;
 }
 
+static gboolean window_has_buffer (MetaWindow *window);
+
+static guint
+window_observe_visibility (MetaWindow         *window,
+                           Gr8VisibilityQuery  query)
+{
+  switch (query)
+    {
+    case GR8_VISIBILITY_DESKTOP_STATE:
+      {
+        MetaWorkspace *workspace;
+        gboolean is_desktop_or_dock = FALSE;
+        guint state = 0;
+
+        is_desktop_or_dock_foreach (window, &is_desktop_or_dock);
+        meta_window_foreach_ancestor (window, is_desktop_or_dock_foreach,
+                                      &is_desktop_or_dock);
+        workspace = meta_window_get_workspace (window);
+        if (workspace && workspace->showing_desktop)
+          state |= GR8_VISIBILITY_SHOWING_DESKTOP;
+        if (is_desktop_or_dock)
+          state |= GR8_VISIBILITY_DESKTOP_ROLE;
+        return state;
+      }
+    case GR8_VISIBILITY_NOTIFY_SHOW_DESKTOP:
+      meta_topic (META_DEBUG_WINDOW_STATE,
+                  "We're showing the desktop on the workspace(s) that window "
+                  "%s is on", window->desc);
+      return 0;
+    case GR8_VISIBILITY_ANCESTOR_MINIMIZED:
+      return ancestor_is_minimized (window);
+    case GR8_VISIBILITY_WAYLAND_BUFFER:
+      return window_has_buffer (window);
+    case GR8_VISIBILITY_X11_FRAME:
+#ifdef HAVE_XWAYLAND
+      return meta_window_x11_is_ssd (window);
+#else
+      return TRUE;
+#endif
+    }
+
+  g_assert_not_reached ();
+}
+
 /**
  * meta_window_showing_on_its_workspace:
  * @window: A #MetaWindow
@@ -2208,54 +2278,12 @@ ancestor_is_minimized (MetaWindow *window)
 gboolean
 meta_window_showing_on_its_workspace (MetaWindow *window)
 {
-  gboolean showing;
-  gboolean is_desktop_or_dock;
-  MetaWorkspace *workspace_of_window;
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  showing = TRUE;
-
-  /* 1. See if we're minimized */
-  if (window->minimized)
-    showing = FALSE;
-
-  /* 2. See if mapping state is inhibited */
-  if (gr8_window_mapped_inhibition_blocked (&priv->mapped_inhibition))
-    showing = FALSE;
-
-  /* 3. See if we're in "show desktop" mode */
-  is_desktop_or_dock = FALSE;
-  is_desktop_or_dock_foreach (window,
-                              &is_desktop_or_dock);
-
-  meta_window_foreach_ancestor (window, is_desktop_or_dock_foreach,
-                                &is_desktop_or_dock);
-
-  workspace_of_window = meta_window_get_workspace (window);
-
-  if (showing &&
-      workspace_of_window && workspace_of_window->showing_desktop &&
-      !is_desktop_or_dock)
-    {
-      meta_topic (META_DEBUG_WINDOW_STATE,
-                  "We're showing the desktop on the workspace(s) that window "
-                  "%s is on",
-                  window->desc);
-      showing = FALSE;
-    }
-
-  /* 3. See if an ancestor is minimized (note that
-   *    ancestor's "mapped" field may not be up to date
-   *    since it's being computed in this same idle queue)
-   */
-
-  if (showing)
-    {
-      if (ancestor_is_minimized (window))
-        showing = FALSE;
-    }
-
-  return showing;
+  return gr8_window_showing_on_workspace (
+    window, window->minimized,
+    gr8_window_mapped_inhibition_blocked (&priv->mapped_inhibition),
+    window_observe_visibility);
 }
 
 static gboolean
@@ -2290,20 +2318,11 @@ should_show_be_postponed (MetaWindow *window)
 static gboolean
 meta_window_is_showable (MetaWindow *window)
 {
-  if (should_show_be_postponed (window))
-    return FALSE;
-
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND &&
-      !window_has_buffer (window))
-    return FALSE;
-
-#ifdef HAVE_XWAYLAND
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
-      window->decorated && !meta_window_x11_is_ssd (window))
-    return FALSE;
-#endif
-
-  return TRUE;
+  G_STATIC_ASSERT (META_WINDOW_CLIENT_TYPE_WAYLAND == 0 &&
+                   META_WINDOW_CLIENT_TYPE_X11 == 1);
+  return gr8_window_can_show (window, should_show_be_postponed (window),
+                              window->client_type, window->decorated,
+                              window_observe_visibility);
 }
 
 /**
