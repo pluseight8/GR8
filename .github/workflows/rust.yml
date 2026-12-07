@@ -42,7 +42,7 @@ jobs:
                 src/tests/native-kms-cursor-hotplug.c src/tests/test-client.c src/tests/test-runner.c \
                 src/tests/wayland-xdg-shell-tests.c \
                 src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
-                src/wayland/meta-wayland-popup.c \
+                src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-shell-surface.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
@@ -104,6 +104,7 @@ jobs:
             checks/window-queue-parity.rs checks/window-queue-signals.rs \
             checks/window-suspend-state-parity.rs checks/window-suspend-signals.rs checks/window-struts-parity.rs \
             checks/window-transient-parity.rs checks/window-transient-signals.rs \
+            checks/window-unmanage-parity.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
             checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs \
@@ -236,7 +237,7 @@ jobs:
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-icon-geometry window-identity window-initial-workspace window-mapped-inhibition window-presentation \
-            window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
+            window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient window-unmanage \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
             x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
             x11-window-property x11-workspace-requests; do

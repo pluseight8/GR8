@@ -2038,118 +2038,107 @@ detach_foreach_func (MetaWindow *window,
                      void       *data)
 {
   GList **children = data;
-  MetaWindow *parent;
+  MetaWindow *parent = meta_window_get_transient_for (window);
 
-  if (window->attached)
-    {
-      /* Only return the immediate children of the window being unmanaged */
-      parent = meta_window_get_transient_for (window);
-      if (parent->unmanaging)
-        *children = g_list_prepend (*children, window);
-    }
+  if (window->attached && parent && parent->unmanaging)
+    *children = g_list_prepend (*children, g_object_ref (window));
 
   return TRUE;
 }
 
-void
-meta_window_unmanage (MetaWindow  *window,
-                      guint32      timestamp)
+typedef enum
 {
-  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
-  MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
-#ifndef G_DISABLE_ASSERT
-  GList *tmp;
-#endif
+  GR8_UNMANAGE_CLAIM,
+  GR8_UNMANAGE_ANNOUNCE,
+  GR8_UNMANAGE_RETIRE_PRESENTATION,
+  GR8_UNMANAGE_DETACH_DIALOGS,
+  GR8_UNMANAGE_PREPARE_FOCUS,
+  GR8_UNMANAGE_CLEAR_FOCUS_APPEARANCE,
+  GR8_UNMANAGE_TRANSFER_FOCUS,
+  GR8_UNMANAGE_REPORT_NO_FOCUS,
+  GR8_UNMANAGE_RETIRE_PLACEMENT,
+  GR8_UNMANAGE_RETIRE_BACKEND,
+  GR8_UNMANAGE_COMPLETE,
+  GR8_UNMANAGE_RELEASE,
+} Gr8WindowUnmanageStep;
 
-  meta_topic (META_DEBUG_WINDOW_STATE, "Unmanaging %s", window->desc);
-  window->unmanaging = TRUE;
+enum
+{
+  GR8_UNMANAGE_HAS_FOCUS = 1 << 0,
+  GR8_UNMANAGE_APPEARS_FOCUSED = 1 << 1,
+};
 
-  reset_pending_auto_maximize (window);
-  gr8_window_suspend_cancel (&priv->suspend);
-  gr8_window_close_dialog_cancel_retry (&priv->close_dialog);
+typedef struct
+{
+  MetaWindow *window;
+  MetaDisplay *display;
+  MetaWorkspaceManager *workspace_manager;
+  guint32 timestamp;
+} Gr8WindowUnmanage;
 
-  g_signal_emit (window, window_signals[UNMANAGING], 0);
+__attribute__ ((visibility ("hidden")))
+void gr8_window_unmanage (Gr8WindowUnmanage *context,
+                           guint (* apply) (Gr8WindowUnmanage *, Gr8WindowUnmanageStep));
 
-  gr8_window_close_dialog_retire (&priv->close_dialog, TRUE);
+static void
+detach_attached_dialogs (MetaWindow *window,
+                         guint32     timestamp)
+{
+  GList *children = NULL;
 
-  window_publish_to_compositor (window, GR8_PRESENT_DESTROY);
-  meta_compositor_remove_window (window->display->compositor, window);
-  gr8_window_presentation_set_registered (&priv->presentation, FALSE);
-
-  meta_display_unregister_stamp (window->display, window->stamp);
-
-  if (meta_prefs_get_attach_modal_dialogs ())
+  /* A previous child's effects can close or reparent a later child. */
+  meta_window_foreach_transient (window, detach_foreach_func, &children);
+  while (children)
     {
-      GList *attached_children = NULL, *iter;
+      g_autoptr (MetaWindow) child = children->data;
+      MetaWindow *parent = meta_window_get_transient_for (child);
 
-      /* Detach any attached dialogs by unmapping and letting them
-       * be remapped after @window is destroyed.
-       */
-      meta_window_foreach_transient (window,
-                                     detach_foreach_func,
-                                     &attached_children);
-      for (iter = attached_children; iter; iter = iter->next)
-        meta_window_unmanage (iter->data, timestamp);
-      g_list_free (attached_children);
+      children = g_list_delete_link (children, children);
+      if (!child->unmanaging && child->attached && parent && parent->unmanaging)
+        meta_window_unmanage (child, timestamp);
     }
+}
 
-  /* Make sure to only show window on all workspaces if requested, to
-   * not confuse other window managers that may take over
-   */
+static guint
+prepare_unmanage_focus (MetaWindow  *window,
+                         MetaDisplay *display)
+{
+  /* Restore the requested workspace scope for a replacement window manager. */
   if (meta_prefs_get_workspaces_only_on_primary ())
     meta_window_on_all_workspaces_changed (window);
 
 #ifdef HAVE_XWAYLAND
   if (meta_window_is_fullscreen (window))
     {
-      MetaGroup *group = NULL;
-      /* If the window is fullscreen, it may be forcing
-       * other windows in its group to a higher layer
-       */
-
-      meta_stack_freeze (window->display->stack);
+      /* A fullscreen window can raise the other members of its X11 group. */
+      meta_stack_freeze (display->stack);
       if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
         {
-          group = meta_window_x11_get_group (window);
+          MetaGroup *group = meta_window_x11_get_group (window);
           if (group)
             meta_group_update_layers (group);
         }
-      meta_stack_thaw (window->display->stack);
+      meta_stack_thaw (display->stack);
     }
 #endif
 
-  meta_display_remove_pending_pings_for_window (window->display, window);
+  meta_display_remove_pending_pings_for_window (display, window);
 
-  /* safe to do this early as group.c won't re-add to the
-   * group if window->unmanaging */
 #ifdef HAVE_XWAYLAND
+  /* The unmanaging latch prevents the window from rejoining its group. */
   if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
     meta_window_x11_shutdown_group (window);
 #endif
 
-  /* If we have the focus, focus some other window.
-   * This is done first, so that if the unmap causes
-   * an EnterNotify the EnterNotify will have final say
-   * on what gets focused, maintaining sloppy focus
-   * invariants.
-   */
-  if (window->appears_focused)
-    meta_window_propagate_focus_appearance (window, FALSE);
-  if (window->has_focus)
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "Focusing default window since we're unmanaging %s",
-                  window->desc);
-      meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager),
-                                           window,
-                                           timestamp);
-    }
-  else
-    {
-      meta_topic (META_DEBUG_FOCUS,
-                  "Unmanaging window %s which doesn't currently have focus",
-                  window->desc);
-    }
+  return (window->has_focus ? GR8_UNMANAGE_HAS_FOCUS : 0) |
+         (window->appears_focused ? GR8_UNMANAGE_APPEARS_FOCUSED : 0);
+}
+
+static void
+retire_window_placement (MetaWindow           *window,
+                         MetaWorkspaceManager *workspace_manager)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
   g_assert (meta_display_get_focus_window (window->display) != window);
 
@@ -2164,56 +2153,126 @@ meta_window_unmanage (MetaWindow  *window,
   if (meta_window_config_is_any_maximized (window->config))
     unmaximize_window_before_freeing (window);
 
-  meta_window_unqueue (window,
-                       (META_QUEUE_CALC_SHOWING |
-                        META_QUEUE_MOVE_RESIZE));
-
+  meta_window_unqueue (window, META_QUEUE_CALC_SHOWING | META_QUEUE_MOVE_RESIZE);
   set_workspace_state (window, FALSE, NULL);
 
   g_assert (window->workspace == NULL);
 
 #ifndef G_DISABLE_ASSERT
-  tmp = meta_workspace_manager_get_workspaces (workspace_manager);
-  while (tmp != NULL)
-    {
-      MetaWorkspace *workspace = tmp->data;
-
-      g_assert (!meta_workspace_contains_window (workspace, window));
-
-      tmp = tmp->next;
-    }
+  for (GList *l = meta_workspace_manager_get_workspaces (workspace_manager); l; l = l->next)
+    g_assert (!meta_workspace_contains_window (l->data, window));
 #endif
 
   if (window->monitor)
     {
-      const MetaLogicalMonitor *old = window->monitor;
+      g_autoptr (MetaLogicalMonitor) old = g_steal_pointer (&window->monitor);
 
-      g_clear_object (&window->monitor);
       meta_window_main_monitor_changed (window, old);
     }
+}
 
-  if (meta_window_is_in_stack (window))
-    meta_stack_remove (window->display->stack, window);
+static guint
+apply_window_unmanage (Gr8WindowUnmanage     *context,
+                        Gr8WindowUnmanageStep  step)
+{
+  MetaWindow *window = context->window;
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  MetaDisplay *display = context->display;
 
-  /* If an undecorated window is being withdrawn, that will change the
-   * stack as presented to the compositing manager, without actually
-   * changing the stacking order of X windows.
-   */
-  meta_stack_tracker_queue_sync_stack (window->display->stack_tracker);
+  switch (step)
+    {
+    case GR8_UNMANAGE_CLAIM:
+      if (window->unmanaging)
+        return FALSE;
 
-  if (meta_display_is_autoraise_target (window->display, window))
-    meta_display_remove_autoraise_callback (window->display);
+      /* A diagnostic handler can reenter teardown before UNMANAGING. */
+      window->unmanaging = TRUE;
+      context->display = g_object_ref (window->display);
+      context->workspace_manager = g_object_ref (context->display->workspace_manager);
+      meta_topic (META_DEBUG_WINDOW_STATE, "Unmanaging %s", window->desc);
+      reset_pending_auto_maximize (window);
+      gr8_window_suspend_cancel (&priv->suspend);
+      gr8_window_close_dialog_cancel_retry (&priv->close_dialog);
+      return TRUE;
 
-  META_WINDOW_GET_CLASS (window)->unmanage (window);
+    case GR8_UNMANAGE_ANNOUNCE:
+      g_signal_emit (window, window_signals[UNMANAGING], 0);
+      gr8_window_close_dialog_retire (&priv->close_dialog, TRUE);
+      break;
 
-  meta_prefs_remove_listener (prefs_changed_callback, window);
-  meta_display_queue_check_fullscreen (window->display);
+    case GR8_UNMANAGE_RETIRE_PRESENTATION:
+      window_publish_to_compositor (window, GR8_PRESENT_DESTROY);
+      meta_compositor_remove_window (display->compositor, window);
+      gr8_window_presentation_set_registered (&priv->presentation, FALSE);
+      meta_display_unregister_stamp (display, window->stamp);
+      return meta_prefs_get_attach_modal_dialogs ();
 
-  g_signal_emit (window, window_signals[UNMANAGED], 0);
+    case GR8_UNMANAGE_DETACH_DIALOGS:
+      detach_attached_dialogs (window, context->timestamp);
+      break;
 
-  window_replace_transient_parent (window, NULL);
+    case GR8_UNMANAGE_PREPARE_FOCUS:
+      return prepare_unmanage_focus (window, display);
 
-  g_object_unref (window);
+    case GR8_UNMANAGE_CLEAR_FOCUS_APPEARANCE:
+      meta_window_propagate_focus_appearance (window, FALSE);
+      return window->has_focus ? GR8_UNMANAGE_HAS_FOCUS : 0;
+
+    case GR8_UNMANAGE_TRANSFER_FOCUS:
+      /* Focus before backend unmap so a later EnterNotify has the final say. */
+      meta_topic (META_DEBUG_FOCUS,
+                  "Focusing default window since we're unmanaging %s",
+                  window->desc);
+      meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (context->workspace_manager),
+                                           window, context->timestamp);
+      break;
+
+    case GR8_UNMANAGE_REPORT_NO_FOCUS:
+      meta_topic (META_DEBUG_FOCUS,
+                  "Unmanaging window %s which doesn't currently have focus",
+                  window->desc);
+      break;
+
+    case GR8_UNMANAGE_RETIRE_PLACEMENT:
+      retire_window_placement (window, context->workspace_manager);
+      break;
+
+    case GR8_UNMANAGE_RETIRE_BACKEND:
+      if (meta_window_is_in_stack (window))
+        meta_stack_remove (display->stack, window);
+
+      /* Withdrawal changes the compositor's stack even without an X restack. */
+      meta_stack_tracker_queue_sync_stack (display->stack_tracker);
+      if (meta_display_is_autoraise_target (display, window))
+        meta_display_remove_autoraise_callback (display);
+
+      META_WINDOW_GET_CLASS (window)->unmanage (window);
+      break;
+
+    case GR8_UNMANAGE_COMPLETE:
+      meta_prefs_remove_listener (prefs_changed_callback, window);
+      meta_display_queue_check_fullscreen (display);
+      g_signal_emit (window, window_signals[UNMANAGED], 0);
+      window_replace_transient_parent (window, NULL);
+      break;
+
+    case GR8_UNMANAGE_RELEASE:
+      g_object_unref (window);
+      break;
+    }
+
+  return 0;
+}
+
+void
+meta_window_unmanage (MetaWindow *window,
+                      guint32     timestamp)
+{
+  Gr8WindowUnmanage context = { .window = window, .timestamp = timestamp };
+
+  gr8_window_unmanage (&context, apply_window_unmanage);
+  g_clear_object (&context.workspace_manager);
+  g_clear_object (&context.display);
 }
 
 static void

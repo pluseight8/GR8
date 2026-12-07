@@ -854,6 +854,18 @@ parent getter and borrowed child-array contract remain available.
 The paired XWayland [close fixtures](CHECKS.md#transient-window-relationships)
 wait for native events before checking the post-close relationship.
 
+Rust drives the window teardown phases from claiming the existing
+`unmanaging` flag through the final release of the managed reference.
+The native adapter still delivers both lifecycle signals and runs the
+Wayland or X11 unmanage method. It reads the active workspace after
+the focus diagnostic. GR8 claims before the first diagnostic so the
+same window cannot be retired twice. The native Wayland role can clear
+an already-claimed window binding through its existing cleanup path.
+Attached dialogs and the old logical monitor stay alive across their
+notifications. Synchronous display shutdown during an unmanage callback
+remains a separate lifetime case because both operations share display
+resources.
+
 Rust decides workspace visibility and native presentation readiness.
 The adapter supplies desktop-role ancestry, minimized ancestry, Wayland
 buffer presence and XWayland frame readiness. The show-desktop
@@ -1053,7 +1065,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 14248 | 219528 | 6.09% |
+| Mutter core and backends | 14309 | 219595 | 6.12% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
