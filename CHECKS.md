@@ -912,6 +912,10 @@ changes, and focus handoff to the next managed candidate.
 
 ## Managed window stamps
 
+The identity allocator probe compares 4,096 archived operations,
+including sequence wrapping, the initial stamp, and capture-ID
+random retries at the unsigned boundary.
+
 The stamp registry probe drives 64 sequences of 512 operations through
 the original C registry and the Rust owner. It compares registration,
 duplicate rejection, missing lookup, removal and display independence.

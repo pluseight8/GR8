@@ -35,6 +35,10 @@ mod display_wayland_windows;
 mod display_window_stamps;
 
 #[cfg(test)]
+#[path = "../../src/core/window-identity.rs"]
+mod window_identity;
+
+#[cfg(test)]
 #[path = "../../src/x11/sync-alarms.rs"]
 mod sync_alarms;
 

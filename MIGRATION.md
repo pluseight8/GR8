@@ -853,7 +853,7 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | Pending autoraise source and target | [AutoraiseState](mutter/src/core/display-autoraise.rs) owns the source ID and observed window together. The former C fields were removed. The display binds the native Mtk timer and window unmanage cancels it. Only the matching source and target can consume a registration before any stack or pointer effects. |
 | Deferred grab focus | A separate [ObservedWindow](mutter/src/core/observed-window.rs) owns the deferred target and its unmanaging handler. GObject delivers the signal and performs the focus effect. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. |
 | Deferred work areas and fullscreen coverage | [RepaintLaters](mutter/src/core/display-repaint-laters.rs) coalesces each phase and clears the running registration before the original effects. Close detaches both registrations in work-area then fullscreen order. The native `MetaLaters` dispatcher keeps the original phases. The work-area diagnostic now runs after registration so a logging callback observes the pending phase. |
-| Window stamp registry | [WindowStamps](mutter/src/core/display-window-stamps.rs) owns the map from the internal 64-bit stamp to the borrowed managed window. It copies the immutable key and removes the entry between `unmanaging` and `unmanaged`. Window enumeration, XID lookup, the display's public stable sequence and the capture ID retain their existing owners. |
+| Window identities | Rust allocates the process-wide stamp and capture ID and the per-display stable sequence. [WindowStamps](mutter/src/core/display-window-stamps.rs) maps each immutable stamp to a borrowed managed window and removes it between `unmanaging` and `unmanaged`. Window enumeration and XID lookup keep their native interfaces. |
 | Wayland window registry | [WaylandWindows](mutter/src/core/display-wayland-windows.rs) owns the managed Wayland membership set. Enumeration uses a temporary identity snapshot, applies existing visibility filters, sorts by pointer, removes aliases and applies the optional stable MRU sort. The X11 index retains its original ownership and participates in the same enumeration. |
 
 The display runs the GObject effects. The Rust emission scope stores only
@@ -930,7 +930,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 10833 | 219131 | 4.71% |
+| Mutter core and backends | 10917 | 219131 | 4.75% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

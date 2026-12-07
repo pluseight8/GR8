@@ -19,6 +19,8 @@ mod geometry;
 mod pending_configurations;
 #[path = "../x11/sync-alarms.rs"]
 mod sync_alarms;
+#[path = "window-identity.rs"]
+mod window_identity;
 #[path = "workspace-members.rs"]
 mod workspace_members;
 use cache::{Cache, Edge, Strut, Warning};

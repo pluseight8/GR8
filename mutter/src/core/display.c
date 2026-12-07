@@ -323,6 +323,10 @@ void gr8_display_repaint_laters_cancel (const Gr8DisplayRepaintLaters *state,
 
 typedef struct _Gr8DisplayWindowStamps Gr8DisplayWindowStamps;
 typedef struct _Gr8DisplayWaylandWindows Gr8DisplayWaylandWindows;
+typedef struct
+{
+  guint32 storage[1];
+} Gr8DisplayWindowSequence;
 
 typedef GSList *(* Gr8PrependWaylandWindows) (MetaWindow *const  *windows,
                                               gsize               n_windows,
@@ -330,6 +334,9 @@ typedef GSList *(* Gr8PrependWaylandWindows) (MetaWindow *const  *windows,
                                               MetaListWindowsFlags flags);
 
 #pragma GCC visibility push(hidden)
+void gr8_display_window_sequence_init (Gr8DisplayWindowSequence *sequence);
+guint32 gr8_display_window_sequence_allocate (const Gr8DisplayWindowSequence *sequence);
+guint64 gr8_capture_window_id_allocate (guint32 (*random) (void));
 Gr8DisplayWindowStamps *gr8_display_window_stamps_new (void);
 void gr8_display_window_stamps_free (Gr8DisplayWindowStamps *stamps);
 MetaWindow *gr8_display_window_stamps_lookup (const Gr8DisplayWindowStamps *stamps,
@@ -367,6 +374,7 @@ typedef struct _MetaDisplayPrivate
   Gr8DisplayRepaintLaters repaint_laters;
   Gr8DisplayWindowStamps *window_stamps;
   Gr8DisplayWaylandWindows *wayland_windows;
+  Gr8DisplayWindowSequence window_sequence;
 
   Gr8ObservedWindow pointer_window;
   Gr8ObservedWindow focus_on_grab_dismissed;
@@ -840,6 +848,7 @@ meta_display_init (MetaDisplay *display)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
+  gr8_display_window_sequence_init (&priv->window_sequence);
   gr8_display_focus_state_init (&priv->focus_state);
   gr8_display_window_queues_init (&priv->window_queues);
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
@@ -3691,14 +3700,15 @@ meta_display_get_window_from_id (MetaDisplay *display,
 uint64_t
 meta_display_generate_window_id (MetaDisplay *display)
 {
-  static uint64_t base_window_id;
-  static uint64_t last_window_id;
+  return gr8_capture_window_id_allocate (g_random_int);
+}
 
-  if (!base_window_id)
-    base_window_id = g_random_int () + 1;
+guint32
+meta_display_allocate_window_sequence (MetaDisplay *display)
+{
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  /* We can overflow here, that's fine */
-  return (base_window_id + last_window_id++);
+  return gr8_display_window_sequence_allocate (&priv->window_sequence);
 }
 
 /**

@@ -130,11 +130,8 @@ enum
   GR8_FIRST_SHOW_INTERACTABLE = 2,
 };
 
-/* Each window has a "stamp" which is a non-recycled 64-bit ID. They
- * start after the end of the XID space so that, for stacking
- * we can keep a guint64 that represents one or the other
- */
-static guint64 next_window_stamp = G_GUINT64_CONSTANT (0x100000000);
+__attribute__ ((visibility ("hidden")))
+guint64 gr8_window_stamp_allocate (void);
 
 static void     invalidate_work_areas     (MetaWindow     *window);
 static void     set_wm_state              (MetaWindow     *window);
@@ -1241,7 +1238,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_presentation_init (&priv->presentation);
   gr8_window_first_show_init (&priv->first_show);
   gr8_window_transient_init (&priv->transient);
-  window->stamp = next_window_stamp++;
+  window->stamp = gr8_window_stamp_allocate ();
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
   priv->external_constraints =
@@ -1655,7 +1652,7 @@ meta_window_constructed (GObject *object)
   /* Assign this #MetaWindow a sequence number which can be used
    * for sorting.
    */
-  window->stable_sequence = ++display->window_sequence_counter;
+  window->stable_sequence = meta_display_allocate_window_sequence (display);
 
   window->opacity = 0xFF;
 

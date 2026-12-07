@@ -346,14 +346,18 @@
   each build. Twenty Wayland and XWayland focus sessions and four
   ELF/GIR comparisons matched. The workspace passed 145 Rust tests.
   The isolated Shell Super and swipe checks matched.
-- Next action: move the window identity allocators and display pings.
+- Rust allocates window stamps, capture IDs and per-display stable
+  sequences. The archive probe matched 4,096 operations. Both builds
+  passed five native cases and four ELF/GIR comparisons. The workspace
+  passed 148 Rust tests and the isolated Shell checks matched.
+- Next action: move display pings and input dispatch state.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.71% |
+| Mutter core and backends | 4.75% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

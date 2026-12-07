@@ -82,15 +82,6 @@ struct _MetaDisplay
 
   guint32 current_time;
 
-  /* We maintain a sequence counter, incremented for each #MetaWindow
-   * created.  This is exposed by meta_window_get_stable_sequence()
-   * but is otherwise not used inside mutter.
-   *
-   * It can be useful to plugins which want to sort windows in a
-   * stable fashion.
-   */
-  guint32 window_sequence_counter;
-
   /* Pings which we're waiting for a reply from */
   GSList     *pending_pings;
 
@@ -263,6 +254,7 @@ void meta_display_queue_check_fullscreen (MetaDisplay *display);
 
 MetaWindow *meta_display_get_window_from_id (MetaDisplay *display,
                                              uint64_t     window_id);
+guint32     meta_display_allocate_window_sequence (MetaDisplay *display);
 uint64_t    meta_display_generate_window_id (MetaDisplay *display);
 
 void meta_display_init_x11 (MetaDisplay         *display,
