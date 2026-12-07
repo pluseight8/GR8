@@ -61,3 +61,5 @@ mod xdg_surface_geometry;
 mod popup_reposition;
 #[path = "../wayland/xdg-popup-lifecycle.rs"]
 mod xdg_popup_lifecycle;
+#[path = "../wayland/popup-grab.rs"]
+mod popup_grab;

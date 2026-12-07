@@ -51,23 +51,48 @@
 G_DEFINE_INTERFACE (MetaWaylandPopupSurface, meta_wayland_popup_surface,
                     G_TYPE_OBJECT);
 
-struct _MetaWaylandPopupGrab
+typedef struct
 {
-  MetaWaylandSeat *seat;
-  MetaWaylandEventHandler *handler;
+  MetaWaylandSurface *(*get_surface) (MetaWaylandPopupSurface *surface);
+  MetaWaylandClient *(*surface_client) (MetaWaylandSurface *surface);
+  gboolean (*surface_has_resource) (MetaWaylandSurface *surface);
+  MetaWaylandInput *(*get_input) (MetaWaylandSeat *seat);
+  MetaWaylandEventHandler *(*attach) (MetaWaylandInput     *input,
+                                      MetaWaylandPopupGrab *grab);
+  void (*detach) (MetaWaylandInput        *input,
+                   MetaWaylandEventHandler *handler);
+  MetaWaylandSurface *(*chain_focus) (MetaWaylandEventHandler *handler,
+                                      ClutterFocus            *focus);
+  gboolean (*is_current_handler) (MetaWaylandInput        *input,
+                                   MetaWaylandEventHandler *handler);
+  MetaWaylandSurface *(*current_surface) (MetaWaylandSeat    *seat,
+                                           const ClutterEvent *event);
+  void (*repick_focus) (MetaWaylandSeat *seat);
+  void (*done) (MetaWaylandPopupSurface *surface);
+  void (*dismiss) (MetaWaylandPopupSurface *surface);
+  gboolean (*finish) (MetaWaylandPopupSurface *surface);
+} Gr8PopupGrabCallbacks;
 
-  MetaWaylandClient      *grab_client;
-  struct wl_list          all_popups;
-};
-
-struct _MetaWaylandPopup
-{
-  MetaWaylandPopupGrab *grab;
-  MetaWaylandPopupSurface *popup_surface;
-  struct wl_list link;
-};
-
-static void meta_wayland_popup_grab_finish (MetaWaylandPopupGrab *grab);
+#pragma GCC visibility push(hidden)
+MetaWaylandPopupGrab *gr8_wayland_popup_grab_create (MetaWaylandSeat             *seat,
+                                                      MetaWaylandPopupSurface     *surface,
+                                                      const Gr8PopupGrabCallbacks *callbacks);
+void gr8_wayland_popup_grab_destroy (MetaWaylandPopupGrab *grab);
+gboolean gr8_wayland_popup_grab_has_popups (const MetaWaylandPopupGrab *grab);
+MetaWaylandSurface *gr8_wayland_popup_grab_get_top (const MetaWaylandPopupGrab *grab);
+MetaWaylandPopup *gr8_wayland_popup_create (MetaWaylandPopupSurface *surface,
+                                             MetaWaylandPopupGrab    *grab);
+void gr8_wayland_popup_destroy (MetaWaylandPopup *popup);
+void gr8_wayland_popup_dismiss (MetaWaylandPopup *popup);
+MetaWaylandSurface *gr8_wayland_popup_get_top (const MetaWaylandPopup *popup);
+MetaWaylandSurface *gr8_wayland_popup_focus_surface (MetaWaylandPopupGrab    *grab,
+                                                      MetaWaylandEventHandler *handler,
+                                                      ClutterFocus            *focus,
+                                                      gboolean                 keyboard);
+gboolean gr8_wayland_popup_release (MetaWaylandPopupGrab *grab,
+                                     const ClutterEvent   *event,
+                                     guint                 buttons);
+#pragma GCC visibility pop
 
 static void
 meta_wayland_popup_surface_default_init (MetaWaylandPopupSurfaceInterface *iface)
@@ -98,34 +123,19 @@ meta_wayland_popup_surface_get_surface (MetaWaylandPopupSurface *popup_surface)
   return META_WAYLAND_POPUP_SURFACE_GET_IFACE (popup_surface)->get_surface (popup_surface);
 }
 
+static gboolean
+popup_surface_has_resource (MetaWaylandSurface *surface)
+{
+  return surface->resource != NULL;
+}
+
 static MetaWaylandSurface *
 popup_grab_get_focus_surface (MetaWaylandEventHandler *handler,
                               ClutterFocus            *focus,
                               gpointer                 user_data)
 {
-  MetaWaylandPopupGrab *popup_grab = user_data;
-  MetaWaylandSurface *surface;
-
-  if (CLUTTER_IS_KEY_FOCUS (focus) &&
-      !wl_list_empty (&popup_grab->all_popups))
-    {
-      /* Keyboard focus must always go to the topmost surface */
-      return meta_wayland_popup_grab_get_top_popup (popup_grab);
-    }
-  else
-    {
-      MetaWaylandInput *input = meta_wayland_seat_get_input (popup_grab->seat);
-
-      surface = meta_wayland_event_handler_chain_up_get_focus_surface (handler,
-                                                                       focus);
-
-      if (!meta_wayland_input_is_current_handler (input, handler) ||
-          (surface && surface->resource &&
-           meta_wayland_surface_get_client (surface) == popup_grab->grab_client))
-        return surface;
-    }
-
-  return NULL;
+  return gr8_wayland_popup_focus_surface (user_data, handler, focus,
+                                          CLUTTER_IS_KEY_FOCUS (focus));
 }
 
 static void
@@ -142,41 +152,12 @@ popup_grab_release (MetaWaylandEventHandler *handler,
                     const ClutterEvent      *event,
                     gpointer                 user_data)
 {
-  MetaWaylandPopupGrab *popup_grab = user_data;
-  gboolean close_popup;
+  guint buttons = clutter_event_get_state (event) &
+                  (CLUTTER_BUTTON1_MASK | CLUTTER_BUTTON2_MASK |
+                   CLUTTER_BUTTON3_MASK | CLUTTER_BUTTON4_MASK |
+                   CLUTTER_BUTTON5_MASK);
 
-  close_popup = __builtin_popcount (clutter_event_get_state (event) &
-				    (CLUTTER_BUTTON1_MASK |
-				     CLUTTER_BUTTON2_MASK |
-				     CLUTTER_BUTTON3_MASK |
-				     CLUTTER_BUTTON4_MASK |
-				     CLUTTER_BUTTON5_MASK)) <= 1;
-
-  if (close_popup)
-    {
-      MetaWaylandSeat *seat = popup_grab->seat;
-      MetaContext *context =
-        meta_wayland_compositor_get_context (seat->compositor);
-      MetaBackend *backend = meta_context_get_backend (context);
-      ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
-      ClutterBackend *clutter_backend =
-        meta_backend_get_clutter_backend (backend);
-      ClutterFocus *focus;
-      MetaWaylandSurface *surface;
-
-      focus = CLUTTER_FOCUS (clutter_backend_get_sprite (clutter_backend,
-                                                         stage, event));
-      surface = meta_wayland_seat_get_current_surface (popup_grab->seat, focus);
-
-      if (!surface ||
-          meta_wayland_surface_get_client (surface) != popup_grab->grab_client)
-        {
-          meta_wayland_popup_grab_finish (popup_grab);
-          return CLUTTER_EVENT_STOP;
-        }
-    }
-
-  return CLUTTER_EVENT_PROPAGATE;
+  return gr8_wayland_popup_release (user_data, event, buttons);
 }
 
 static MetaWaylandEventInterface popup_event_interface = {
@@ -187,91 +168,34 @@ static MetaWaylandEventInterface popup_event_interface = {
   popup_grab_release,
 };
 
-MetaWaylandPopupGrab *
-meta_wayland_popup_grab_create (MetaWaylandSeat         *seat,
-                                MetaWaylandPopupSurface *popup_surface)
+static MetaWaylandEventHandler *
+popup_grab_attach (MetaWaylandInput     *input,
+                   MetaWaylandPopupGrab *grab)
 {
-  MetaWaylandSurface *surface =
-    meta_wayland_popup_surface_get_surface (popup_surface);
-  MetaWaylandInput *input = meta_wayland_seat_get_input (seat);
-  MetaWaylandPopupGrab *grab;
-
-  grab = g_new0 (MetaWaylandPopupGrab, 1);
-  grab->seat = seat;
-  g_set_object (&grab->grab_client, meta_wayland_surface_get_client (surface));
-  wl_list_init (&grab->all_popups);
-
-  grab->handler =
-    meta_wayland_input_attach_event_handler (input,
-                                             &popup_event_interface,
-                                             TRUE, grab);
-
-  return grab;
+  return meta_wayland_input_attach_event_handler (input, &popup_event_interface,
+                                                   TRUE, grab);
 }
 
-void
-meta_wayland_popup_grab_finish (MetaWaylandPopupGrab *grab)
+static MetaWaylandSurface *
+popup_grab_current_surface (MetaWaylandSeat    *seat,
+                             const ClutterEvent *event)
 {
-  while (!wl_list_empty (&grab->all_popups))
-    {
-      MetaWaylandPopup *popup = wl_container_of (grab->all_popups.next,
-                                                 popup, link);
-      MetaWaylandPopupSurface *popup_surface = popup->popup_surface;
+  MetaContext *context =
+    meta_wayland_compositor_get_context (seat->compositor);
+  MetaBackend *backend = meta_context_get_backend (context);
+  ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
+  ClutterBackend *clutter_backend =
+    meta_backend_get_clutter_backend (backend);
+  ClutterFocus *focus;
 
-      meta_wayland_popup_surface_done (popup_surface);
-      meta_wayland_popup_destroy (popup);
-
-      if (meta_wayland_popup_surface_finish (popup_surface))
-        break;
-    }
-}
-
-void
-meta_wayland_popup_grab_destroy (MetaWaylandPopupGrab *grab)
-{
-  g_assert (wl_list_empty (&grab->all_popups));
-
-  if (grab->handler)
-    {
-      MetaWaylandInput *input = meta_wayland_seat_get_input (grab->seat);
-
-      meta_wayland_input_detach_event_handler (input, grab->handler);
-      grab->handler = NULL;
-    }
-
-  g_clear_object (&grab->grab_client);
-  g_free (grab);
-}
-
-gboolean
-meta_wayland_popup_grab_has_popups (MetaWaylandPopupGrab *grab)
-{
-  return !wl_list_empty (&grab->all_popups);
-}
-
-MetaWaylandSurface *
-meta_wayland_popup_grab_get_top_popup (MetaWaylandPopupGrab *grab)
-{
-  MetaWaylandPopup *popup;
-
-  g_assert (!wl_list_empty (&grab->all_popups));
-  popup = wl_container_of (grab->all_popups.next, popup, link);
-
-  return meta_wayland_popup_surface_get_surface (popup->popup_surface);
-}
-
-void
-meta_wayland_popup_destroy (MetaWaylandPopup *popup)
-{
-  meta_wayland_popup_surface_dismiss (popup->popup_surface);
-  wl_list_remove (&popup->link);
-  g_free (popup);
+  focus = CLUTTER_FOCUS (clutter_backend_get_sprite (clutter_backend,
+                                                     stage, event));
+  return meta_wayland_seat_get_current_surface (seat, focus);
 }
 
 static void
-meta_wayland_popup_grab_repick_keyboard_focus (MetaWaylandPopupGrab *popup_grab)
+popup_grab_repick_keyboard_focus (MetaWaylandSeat *seat)
 {
-  MetaWaylandSeat *seat = popup_grab->seat;
   MetaContext *context =
     meta_wayland_compositor_get_context (seat->compositor);
   MetaBackend *backend = meta_context_get_backend (context);
@@ -286,43 +210,70 @@ meta_wayland_popup_grab_repick_keyboard_focus (MetaWaylandPopupGrab *popup_grab)
   meta_wayland_input_invalidate_focus (input, CLUTTER_FOCUS (key_focus));
 }
 
-void
-meta_wayland_popup_dismiss (MetaWaylandPopup *popup)
+static const Gr8PopupGrabCallbacks popup_grab_callbacks = {
+  .get_surface = meta_wayland_popup_surface_get_surface,
+  .surface_client = meta_wayland_surface_get_client,
+  .surface_has_resource = popup_surface_has_resource,
+  .get_input = meta_wayland_seat_get_input,
+  .attach = popup_grab_attach,
+  .detach = meta_wayland_input_detach_event_handler,
+  .chain_focus = meta_wayland_event_handler_chain_up_get_focus_surface,
+  .is_current_handler = meta_wayland_input_is_current_handler,
+  .current_surface = popup_grab_current_surface,
+  .repick_focus = popup_grab_repick_keyboard_focus,
+  .done = meta_wayland_popup_surface_done,
+  .dismiss = meta_wayland_popup_surface_dismiss,
+  .finish = meta_wayland_popup_surface_finish,
+};
+
+MetaWaylandPopupGrab *
+meta_wayland_popup_grab_create (MetaWaylandSeat         *seat,
+                                MetaWaylandPopupSurface *popup_surface)
 {
-  MetaWaylandPopupSurface *popup_surface = popup->popup_surface;
-  MetaWaylandPopupGrab *popup_grab = popup->grab;
+  return gr8_wayland_popup_grab_create (seat, popup_surface, &popup_grab_callbacks);
+}
 
-  meta_wayland_popup_destroy (popup);
+void
+meta_wayland_popup_grab_destroy (MetaWaylandPopupGrab *grab)
+{
+  g_assert (!gr8_wayland_popup_grab_has_popups (grab));
+  gr8_wayland_popup_grab_destroy (grab);
+}
 
-  if (!meta_wayland_popup_surface_finish (popup_surface))
-    meta_wayland_popup_grab_repick_keyboard_focus (popup_grab);
+gboolean
+meta_wayland_popup_grab_has_popups (MetaWaylandPopupGrab *grab)
+{
+  return gr8_wayland_popup_grab_has_popups (grab);
 }
 
 MetaWaylandSurface *
-meta_wayland_popup_get_top_popup (MetaWaylandPopup *popup)
+meta_wayland_popup_grab_get_top_popup (MetaWaylandPopupGrab *grab)
 {
-  return meta_wayland_popup_grab_get_top_popup (popup->grab);
+  g_assert (gr8_wayland_popup_grab_has_popups (grab));
+  return gr8_wayland_popup_grab_get_top (grab);
 }
 
 MetaWaylandPopup *
 meta_wayland_popup_create (MetaWaylandPopupSurface *popup_surface,
                            MetaWaylandPopupGrab    *grab)
 {
-  MetaWaylandSurface *surface =
-    meta_wayland_popup_surface_get_surface (popup_surface);
-  MetaWaylandPopup *popup;
+  return gr8_wayland_popup_create (popup_surface, grab);
+}
 
-  /* Don't allow creating popups if the grab has a different client. */
-  if (grab->grab_client != meta_wayland_surface_get_client (surface))
-    return NULL;
+void
+meta_wayland_popup_destroy (MetaWaylandPopup *popup)
+{
+  gr8_wayland_popup_destroy (popup);
+}
 
-  popup = g_new0 (MetaWaylandPopup, 1);
-  popup->grab = grab;
-  popup->popup_surface = popup_surface;
+void
+meta_wayland_popup_dismiss (MetaWaylandPopup *popup)
+{
+  gr8_wayland_popup_dismiss (popup);
+}
 
-  wl_list_insert (&grab->all_popups, &popup->link);
-
-  meta_wayland_popup_grab_repick_keyboard_focus (grab);
-
-  return popup;
+MetaWaylandSurface *
+meta_wayland_popup_get_top_popup (MetaWaylandPopup *popup)
+{
+  return gr8_wayland_popup_get_top (popup);
 }

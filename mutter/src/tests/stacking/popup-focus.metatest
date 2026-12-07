@@ -93,3 +93,34 @@ assert_keyboard_focus w/1
 assert_pointer_focus w/p4
 
 dismiss w/p4
+
+# Closing the top grab restores the parent popup before the original toplevel.
+move_cursor_to 150 150
+click_and_hold
+popup_at w/p5 1 right 100 100 grab
+release_click
+assert_keyboard_focus w/p5
+
+move_cursor_to 250 150
+click_and_hold
+popup_at w/p6 p5 right 100 100 grab
+release_click
+assert_position w/p6 300 100
+assert_keyboard_focus w/p6
+
+dismiss w/p6
+assert_keyboard_focus w/p5
+
+# An outside click closes the nested grab from its top.
+move_cursor_to 250 150
+click_and_hold
+popup_at w/p7 p5 right 100 100 grab
+release_click
+assert_keyboard_focus w/p7
+
+move_cursor_to 450 250
+click_and_hold
+release_click
+wait
+assert_stacking w/1
+assert_keyboard_focus w/1
