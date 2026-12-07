@@ -183,6 +183,12 @@
   and its hosted Rust job passes. That follow-up's native run encountered
   the inherited XSync draw-time warning in `unminimize` on both builds.
   The affected native job was rerun for comparison.
+- The `unminimize` fixture now waits for all views to present the
+  maximized XWayland window before hiding it. Both builds run the same
+  existing geometry and stacking assertions. On isolated native builds,
+  each side passed 12 repetitions with animations disabled and one
+  animated diagnostic after adding the fence. The composed main-tree
+  verification also passed six repeats and one animated run per build.
 - Rust owns managed Wayland membership. The differential probe matched
   65,536 lists and the mixed client observer checks Wayland and XWayland
   through the same public enumeration. The workspace passed 125 Rust tests.
@@ -231,8 +237,8 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: add the X11 fixture presentation fence, then move the
-  pending Wayland acknowledgment and its window configure queue.
+- Next action: move the pending Wayland acknowledgment and its window
+  configure queue.
 
 ## Rust inventory for this tree
 

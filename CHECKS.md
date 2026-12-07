@@ -411,11 +411,12 @@ focus before waiting for the real focus event.
 
 Both builds run the same `unminimize` assertions in the required job
 with test-plugin animations disabled. They also run the animated case
-once as a separate diagnostic. The fixture waits for the minimize effect
-before reconfiguring the hidden X11 window. A hosted reference run
-failed while waiting for that effect, with an assigned XSync frame
-counter and no recorded draw time. Failed runs preserve the JUnit results
-from both builds.
+once as a separate diagnostic. The fixture waits for presentation of the
+maximized X11 window before minimizing it. It then waits for the minimize
+effect before reconfiguring the hidden window. Earlier hosted runs hit a
+frame assigned an XSync counter before any draw time was recorded on both
+builds. The same geometry and stacking assertions still run, and failed
+runs preserve the JUnit results from both builds.
 
 The focus activation probe compares the Rust policy to C extracted from
 51.1. It checks 16,616 X server time pairs, 19,128 display timestamps and

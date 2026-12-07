@@ -1958,6 +1958,16 @@ test_case_do (TestCase    *test,
       if (!test_case_wait (test, error))
         return FALSE;
     }
+  else if (strcmp (argv[0], "wait_presented") == 0)
+    {
+      if (argc != 1)
+        BAD_COMMAND ("usage: %s", argv[0]);
+
+      if (!test_case_wait (test, error))
+        return FALSE;
+
+      meta_wait_for_presented (test->context);
+    }
   else if (strcmp (argv[0], "wait_reconfigure") == 0)
     {
       MetaTestClient *client;
