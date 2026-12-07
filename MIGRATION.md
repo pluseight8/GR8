@@ -233,6 +233,11 @@ and Mesa software rendering. They leave physical hotplug, output color and
 timing, Wayland focus under a physical pointer, XWayland at mixed scales and
 the complete upstream test suite as separate verification work.
 
+Rust owns the startup workspace hint and the placement order. Explicit
+desktop hints, sticky windows, transient inheritance and active-workspace
+fallback reuse the live workspace membership path. The native adapter
+re-reads parent and active workspace at the original effect boundaries.
+
 ## Workspace work-area ownership
 
 `MetaWorkspace` initializes one Rust cache owner. Its typed collections
@@ -1009,7 +1014,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 13500 | 219190 | 5.80% |
+| Mutter core and backends | 13596 | 219257 | 5.84% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -93,6 +93,7 @@ jobs:
             checks/window-frame-extents-parity.rs checks/window-frame-transitions-parity.rs checks/window-geometry-parity.rs \
             checks/window-feature-policy-parity.rs \
             checks/window-first-show-parity.rs checks/window-first-show-signals.rs checks/window-identity-parity.rs \
+            checks/window-initial-workspace-parity.rs \
             checks/window-geometry-scale-parity.rs checks/workspace-layout-parity.rs \
             checks/window-auto-maximize-parity.rs checks/window-icon-geometry-parity.rs \
             checks/window-close-dialog-parity.rs \
@@ -231,7 +232,7 @@ jobs:
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition sticky-focus \
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
-            window-auto-maximize window-close-dialog window-first-show window-icon-geometry window-identity window-mapped-inhibition window-presentation \
+            window-auto-maximize window-close-dialog window-first-show window-icon-geometry window-identity window-initial-workspace window-mapped-inhibition window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
             x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request; do
@@ -520,7 +521,7 @@ jobs:
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
                 tile-partner window-stamps window-registry-mixed visibility-queue visibility-queue-mixed \
-                first-show icon-geometry requested-geometry x11-edges x11-features x11-suspend x11-frame-feedback; do
+                first-show icon-geometry requested-geometry x11-edges x11-features x11-initial-workspace x11-suspend x11-frame-feedback; do
                 case "$mode:$backend" in
                   *-geometry:wayland|x11-*:wayland|*-mixed:wayland) continue ;;
                 esac
@@ -563,7 +564,7 @@ jobs:
           (
             cd "$native_build"
             if "$reproduce_removal"; then export G_DEBUG=fatal-criticals; fi
-            if [[ "$2" == requested-geometry || "$2" == x11-edges || "$2" == x11-features ]]; then
+            if [[ "$2" == requested-geometry || "$2" == x11-edges || "$2" == x11-features || "$2" == x11-initial-workspace ]]; then
               unset GR8_FOCUS_TRACE
             fi
             exec env LD_PRELOAD="$observer" ./src/mutter \
@@ -620,6 +621,9 @@ jobs:
             kill -0 "$compositor"
             grep '^suspend-state ' "$log-observer.log" > "$log-suspend.log"
             test "$(wc -l < "$log-suspend.log")" -eq 8
+          elif [[ "$2" == x11-initial-workspace ]]; then
+            env -u GR8_FOCUS_TRACE GR8_XWAYLAND_STATE_TEST=initial-workspace "$client" > "$log-wire.log" 2>&1
+            test "$(grep -c '^initial workspace ' "$log-wire.log")" -eq 4
           elif [[ "$2" == x11-frame-feedback ]]; then
             "$client" > "$log-wire.log" 2>&1
             wait "$compositor"
@@ -691,6 +695,7 @@ jobs:
           diff -u build/focus-reentry/{original,mutter}/xwayland-requested-geometry-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-edges-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-features-wire.log || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-x11-initial-workspace-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-suspend-suspend.log || status=1
           for trace in wire sync; do
             diff -u build/focus-reentry/{original,mutter}/xwayland-x11-frame-feedback-"$trace".log || status=1
