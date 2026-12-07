@@ -1542,7 +1542,7 @@ acquire_acked_configuration (MetaWindowWayland       *wl_window,
 
           g_warning ("Buggy client (%s) committed initial non-empty content "
                      "without acknowledging configuration, working around.",
-                     toplevel_window->res_class);
+                     meta_window_get_wm_class (toplevel_window));
           meta_window_wayland_get_oldest_pending_serial (wl_window,
                                                          &acked_serial);
         }
