@@ -61,6 +61,7 @@ jobs:
           rustfmt +stable --edition 2024 --check \
             checks/{constraint,constraint-geometry,monitor-selection,rectangle,transform,window-state}-parity.rs \
             checks/click-focus-parity.rs \
+            checks/display-focus-state-parity.rs \
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/modal-focus-parity.rs \
@@ -81,6 +82,9 @@ jobs:
           rustc +stable --edition 2024 -D warnings checks/migration-inventory.rs -o "$RUNNER_TEMP/gr8-inventory"
           awk '/^<!-- rust-inventory:end -->$/{p=0} p; /^<!-- rust-inventory:start -->$/{p=1}' MIGRATION.md \
             | diff -u - <("$RUNNER_TEMP/gr8-inventory")
+          diff -u \
+            <(awk -F'|' '$5 ~ /^ [0-9]+\.[0-9]+% $/ { printf "|%s|%s|\n", $2, $5 }' MIGRATION.md) \
+            <(awk -F'|' '$3 ~ /^ [0-9]+\.[0-9]+% $/' PROGRESS.md)
 
   native-mutter:
     runs-on: ubuntu-24.04
@@ -217,6 +221,9 @@ jobs:
             -Clink-arg=-Wl,--export-dynamic-symbol=gr8_work_area_warning \
             -Clink-arg=-Wl,-rpath-link,build/original/mtk/mtk -o "$comparison/check"
           G_DEBUG=fatal-warnings LD_LIBRARY_PATH="$comparison:build/original/mtk/mtk" "$comparison/check"
+          rustc --edition 2024 -D warnings checks/display-focus-state-parity.rs \
+            -o build/probe-display-focus-state
+          build/probe-display-focus-state
       - name: Compare upstream stacking and protocol tests
         id: native-scenarios
         env:

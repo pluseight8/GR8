@@ -462,6 +462,14 @@ clients disconnect.
 | A loses focus and activates C | Display and MRU report B, both B and C have focus, seat reports C | Display, only focus flag, MRU and seat agree on C |
 | B closes during `focus-window` | Display retains closed B and seat has no focus | Display, only focus flag, MRU and seat agree on A |
 
+The display focus owner probe additionally compares the production Rust
+owner with the C storage operations extracted from GR8 immediately before
+the port. Pinned Mutter 51.1 does not have this generation or publication
+slot. The probe checks 512 seeded sequences and a directed case for nested
+emission, superseded operation requests and notification coalescing. A Rust
+unit test checks generation wrap. The native cases above check the
+corresponding client and compositor effects through real GObjects.
+
 The attached-modal appearance probe checks the inherited focus and blur
 notifications. It also checks four lifetime guards for callbacks that
 change focus, detach a child, unmanage a parent or reparent an ancestor.

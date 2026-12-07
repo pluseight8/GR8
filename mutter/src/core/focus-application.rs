@@ -3,6 +3,10 @@
 
 use core::ffi::{c_int, c_uint, c_void};
 
+#[path = "display-focus-state.rs"]
+mod display_focus_state;
+use display_focus_state::{DisplayFocusState, with_emission};
+
 const CURRENT: c_uint = 1 << 0;
 const AVAILABLE: c_uint = 1 << 1;
 const SAME_TARGET: c_uint = 1 << 2;
@@ -65,11 +69,33 @@ fn display_focus(mut effect: impl FnMut(DisplayEffect) -> c_uint) {
 
 type DisplayCallback = unsafe extern "C" fn(*mut c_void, DisplayEffect) -> c_uint;
 
+/// SAFETY: C pins the initialized display state, the initialized stack
+/// generation slot and the native operation context throughout dispatch.
+/// The generation slot belongs to that same context and is separate from the owner.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_apply_display_focus(context: *mut c_void, callback: DisplayCallback) {
+unsafe extern "C" fn gr8_apply_display_focus(
+    context: *mut c_void,
+    state: *const DisplayFocusState,
+    generation: *mut u64,
+    callback: DisplayCallback,
+) {
+    // SAFETY: Snapshot the generation into the native operation before calling out.
+    unsafe { generation.write((&*state).generation()) };
     display_focus(|effect| {
         // SAFETY: The adapter and its operation context live through this synchronous call.
-        unsafe { callback(context, effect) }
+        let run = || unsafe { callback(context, effect) };
+        let facts = if effect == DisplayEffect::RequestBackend {
+            // SAFETY: C retains the display while the native signal is delivered.
+            unsafe { with_emission(state, run) }
+        } else {
+            run()
+        };
+        // SAFETY: Read the live owner and the operation slot only after reentry ends.
+        if unsafe { generation.read() == (&*state).generation() } {
+            facts
+        } else {
+            facts & !CURRENT
+        }
     });
 }
 
