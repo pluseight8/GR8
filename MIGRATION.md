@@ -844,6 +844,8 @@ the 51.1 close-dialog paths. The ordinary plugin effects match the reference.
 GR8 clears the old retry before invoking show, so a response during show
 can schedule a new retry. Retirement prevents callbacks from a retained
 dialog and holds the object through an in-progress native hook.
+The native proxy supplies one static service table, so standalone
+differential probes can link the Rust object with GLib and GObject.
 
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
@@ -984,7 +986,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 12603 | 219309 | 5.43% |
+| Mutter core and backends | 12616 | 219332 | 5.44% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

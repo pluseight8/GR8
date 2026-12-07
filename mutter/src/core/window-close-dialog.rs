@@ -10,7 +10,7 @@ use core::{
 
 type Object = *mut c_void;
 
-// SAFETY: These signatures match the GLib, GObject and private window APIs.
+// SAFETY: These signatures match the GLib and GObject APIs.
 unsafe extern "C" {
     fn g_object_ref(object: Object) -> Object;
     fn g_object_unref(object: Object);
@@ -36,15 +36,18 @@ unsafe extern "C" {
     fn g_source_unref(source: Object);
     fn g_main_context_get_thread_default() -> Object;
     fn g_main_current_source() -> Object;
+}
 
-    fn gr8_close_dialog_create(window: Object) -> Object;
-    fn gr8_close_dialog_can_focus(window: Object) -> c_int;
-    fn gr8_close_dialog_retry_interval(window: Object) -> c_uint;
-    fn meta_window_kill(window: Object);
-    fn meta_close_dialog_show(dialog: Object);
-    fn meta_close_dialog_hide(dialog: Object);
-    fn meta_close_dialog_focus(dialog: Object);
-    fn meta_close_dialog_is_visible(dialog: Object) -> c_int;
+#[repr(C)]
+struct Services {
+    create: unsafe extern "C" fn(Object) -> Object,
+    can_focus: unsafe extern "C" fn(Object) -> c_int,
+    retry_interval: unsafe extern "C" fn(Object) -> c_uint,
+    kill: unsafe extern "C" fn(Object),
+    show: unsafe extern "C" fn(Object),
+    hide: unsafe extern "C" fn(Object),
+    focus: unsafe extern "C" fn(Object),
+    is_visible: unsafe extern "C" fn(Object) -> c_int,
 }
 
 #[derive(Clone, Copy)]
@@ -57,13 +60,14 @@ enum Dialog {
 
 struct CloseDialog {
     window: Object,
+    services: &'static Services,
     dialog: Cell<Dialog>,
     retry: Cell<Object>,
 }
 
 const _: () = {
-    assert!(size_of::<CloseDialog>() <= size_of::<[usize; 5]>());
-    assert!(align_of::<CloseDialog>() <= align_of::<[usize; 5]>());
+    assert!(size_of::<CloseDialog>() <= size_of::<[usize; 6]>());
+    assert!(align_of::<CloseDialog>() <= align_of::<[usize; 6]>());
 };
 
 struct ObjectRef(Object);
@@ -85,13 +89,19 @@ impl CloseDialog {
     }
 }
 
-/// SAFETY: Initialization provides aligned storage and a live owner window.
+/// SAFETY: Initialization provides aligned storage, a live owner window
+/// and a static table of native services.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_window_close_dialog_init(state: *mut CloseDialog, window: Object) {
+unsafe extern "C" fn gr8_window_close_dialog_init(
+    state: *mut CloseDialog,
+    window: Object,
+    services: &'static Services,
+) {
     // SAFETY: GObject initialization provides uniquely writable storage.
     unsafe {
         state.write(CloseDialog {
             window,
+            services,
             dialog: Cell::new(Dialog::Empty),
             retry: Cell::new(ptr::null_mut()),
         });
@@ -156,7 +166,8 @@ unsafe extern "C" fn retry_dispatch(data: Object) -> c_int {
 unsafe extern "C" fn respond(dialog: Object, response: c_int, data: Object) {
     let state = data.cast::<CloseDialog>();
     // SAFETY: The signal handler's data is live until disconnection.
-    let (window, current) = unsafe { ((*state).window, (*state).current()) };
+    let (window, current, services) =
+        unsafe { ((*state).window, (*state).current(), (*state).services) };
     if current != dialog {
         return;
     }
@@ -165,14 +176,14 @@ unsafe extern "C" fn respond(dialog: Object, response: c_int, data: Object) {
     // META_CLOSE_DIALOG_RESPONSE_FORCE_CLOSE. Other responses wait.
     if response == 1 {
         // SAFETY: The signal has supplied the current dialog for this window.
-        unsafe { meta_window_kill(window.0) };
+        unsafe { (services.kill)(window.0) };
         return;
     }
     // SAFETY: The pinned window and owner remain live. Native code only reads
     // liveness, management and the timeout preference.
     let (interval, pending) = unsafe {
         (
-            gr8_close_dialog_retry_interval(window.0),
+            (services.retry_interval)(window.0),
             !(*state).retry.get().is_null(),
         )
     };
@@ -197,10 +208,11 @@ unsafe extern "C" fn respond(dialog: Object, response: c_int, data: Object) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_window_close_dialog_show(state: *const CloseDialog) {
     // SAFETY: The caller holds a window reference; pin it for native reentry.
-    let (window, dialog) = unsafe {
+    let (window, dialog, services) = unsafe {
         (
             ObjectRef(g_object_ref((*state).window)),
             (*state).dialog.get(),
+            (*state).services,
         )
     };
     if matches!(dialog, Dialog::Empty) {
@@ -208,7 +220,7 @@ unsafe extern "C" fn gr8_window_close_dialog_show(state: *const CloseDialog) {
         // or unmanage the window before returning its full reference.
         let object = unsafe {
             (*state).dialog.set(Dialog::Creating);
-            gr8_close_dialog_create(window.0)
+            (services.create)(window.0)
         };
         // SAFETY: The window pin keeps its owner readable after plugin creation.
         if !matches!(unsafe { &*state }.dialog.get(), Dialog::Creating) {
@@ -247,9 +259,9 @@ unsafe extern "C" fn gr8_window_close_dialog_show(state: *const CloseDialog) {
     // SAFETY: The dialog and window are pinned. The plugin may retire the
     // dialog during show, so check the current identity before focusing.
     unsafe {
-        meta_close_dialog_show(dialog.0);
-        if (*state).current() == dialog.0 && gr8_close_dialog_can_focus(window.0) != 0 {
-            meta_close_dialog_focus(dialog.0);
+        (services.show)(dialog.0);
+        if (*state).current() == dialog.0 && (services.can_focus)(window.0) != 0 {
+            (services.focus)(dialog.0);
         }
     }
 }
@@ -265,7 +277,7 @@ unsafe extern "C" fn gr8_window_close_dialog_dismiss(state: *const CloseDialog) 
     if !dialog.is_null() {
         let dialog = ObjectRef(dialog);
         // SAFETY: A local reference keeps the object alive through hide.
-        unsafe { meta_close_dialog_hide(dialog.0) };
+        unsafe { ((*state).services.hide)(dialog.0) };
     }
 }
 
@@ -286,8 +298,9 @@ unsafe extern "C" fn gr8_window_close_dialog_retire(state: *const CloseDialog, h
     // dialog cannot issue responses once its window owner has retired.
     unsafe {
         g_signal_handler_disconnect(dialog.0, handler);
-        if hide != 0 && meta_close_dialog_is_visible(dialog.0) != 0 {
-            meta_close_dialog_hide(dialog.0);
+        let services = (*state).services;
+        if hide != 0 && (services.is_visible)(dialog.0) != 0 {
+            (services.hide)(dialog.0);
         }
     }
 }

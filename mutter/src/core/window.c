@@ -325,8 +325,20 @@ typedef struct
 
 typedef struct
 {
-  guintptr storage[5];
+  guintptr storage[6];
 } Gr8WindowCloseDialog;
+
+typedef struct
+{
+  MetaCloseDialog * (* create) (MetaWindow *);
+  gboolean (* can_focus) (MetaWindow *);
+  guint (* retry_interval) (MetaWindow *);
+  void (* kill) (MetaWindow *);
+  void (* show) (MetaCloseDialog *);
+  void (* hide) (MetaCloseDialog *);
+  void (* focus) (MetaCloseDialog *);
+  gboolean (* is_visible) (MetaCloseDialog *);
+} Gr8CloseDialogServices;
 
 typedef struct
 {
@@ -541,8 +553,9 @@ void gr8_window_first_show_complete (const Gr8WindowFirstShow *state,
                                       MetaWindow               *window,
                                       gboolean                  request_focus,
                                       guint                    (* apply) (MetaWindow *, guint, guint32));
-void gr8_window_close_dialog_init (Gr8WindowCloseDialog *state,
-                                   MetaWindow          *window);
+void gr8_window_close_dialog_init (Gr8WindowCloseDialog         *state,
+                                   MetaWindow                   *window,
+                                   const Gr8CloseDialogServices *services);
 MetaCloseDialog *gr8_window_close_dialog_ref (const Gr8WindowCloseDialog *state);
 gboolean gr8_window_close_dialog_matches (const Gr8WindowCloseDialog *state,
                                          MetaCloseDialog            *dialog);
@@ -551,9 +564,6 @@ void gr8_window_close_dialog_show (const Gr8WindowCloseDialog *state);
 void gr8_window_close_dialog_dismiss (const Gr8WindowCloseDialog *state);
 void gr8_window_close_dialog_retire (const Gr8WindowCloseDialog *state,
                                      gboolean                   hide);
-MetaCloseDialog *gr8_close_dialog_create (MetaWindow *window);
-gboolean gr8_close_dialog_can_focus (MetaWindow *window);
-guint gr8_close_dialog_retry_interval (MetaWindow *window);
 void gr8_window_transient_init (Gr8WindowTransient *state);
 void gr8_window_transient_finalize (const Gr8WindowTransient *state);
 MetaWindow *gr8_window_transient_parent (const Gr8WindowTransient *state);
@@ -612,6 +622,21 @@ typedef struct _MetaWindowPrivate
   Gr8WindowEdgeConstraints edge_constraints;
   Gr8WindowFrameExtents frame_extents;
 } MetaWindowPrivate;
+
+static MetaCloseDialog *close_dialog_create (MetaWindow *window);
+static gboolean close_dialog_can_focus (MetaWindow *window);
+static guint close_dialog_retry_interval (MetaWindow *window);
+
+static const Gr8CloseDialogServices close_dialog_services = {
+  .create = close_dialog_create,
+  .can_focus = close_dialog_can_focus,
+  .retry_interval = close_dialog_retry_interval,
+  .kill = meta_window_kill,
+  .show = meta_close_dialog_show,
+  .hide = meta_close_dialog_hide,
+  .focus = meta_close_dialog_focus,
+  .is_visible = meta_close_dialog_is_visible,
+};
 
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (MetaWindow, meta_window, G_TYPE_OBJECT,
                                   G_ADD_PRIVATE (MetaWindow)
@@ -1297,7 +1322,8 @@ meta_window_init (MetaWindow *window)
   gr8_window_presentation_init (&priv->presentation);
   gr8_window_first_show_init (&priv->first_show);
   G_STATIC_ASSERT (META_CLOSE_DIALOG_RESPONSE_FORCE_CLOSE == 1);
-  gr8_window_close_dialog_init (&priv->close_dialog, window);
+  gr8_window_close_dialog_init (&priv->close_dialog, window,
+                                &close_dialog_services);
   gr8_window_frame_transitions_init (&priv->frame_transitions);
   gr8_window_struts_init (&priv->struts);
   gr8_window_transient_init (&priv->transient);
@@ -9156,8 +9182,8 @@ meta_window_get_client_type (MetaWindow *window)
   return window->client_type;
 }
 
-MetaCloseDialog *
-gr8_close_dialog_create (MetaWindow *window)
+static MetaCloseDialog *
+close_dialog_create (MetaWindow *window)
 {
   if (window->unmanaging || window->display->closing)
     return NULL;
@@ -9166,16 +9192,16 @@ gr8_close_dialog_create (MetaWindow *window)
                                               window);
 }
 
-gboolean
-gr8_close_dialog_can_focus (MetaWindow *window)
+static gboolean
+close_dialog_can_focus (MetaWindow *window)
 {
   return !window->unmanaging && window->display && !window->display->closing &&
          !meta_compositor_get_current_window_drag (window->display->compositor) &&
          window == meta_display_get_focus_window (window->display);
 }
 
-guint
-gr8_close_dialog_retry_interval (MetaWindow *window)
+static guint
+close_dialog_retry_interval (MetaWindow *window)
 {
   if (window->is_alive || window->unmanaging)
     return 0;

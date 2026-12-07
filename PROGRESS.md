@@ -425,6 +425,10 @@
   Eight Wayland and XWayland ping sessions matched. Four native cases
   per build, four ELF/GIR comparisons, 166 Rust tests and isolated Shell
   passed. The live ping probe uses Mutter's default plugin.
+- The standalone native comparisons exposed a link dependency on the
+  compositor's dialog methods. The native window now supplies those
+  methods through a static service table. The full differential probe
+  step, paired liveness and ABI checks passed.
 - Next action: move the Wayland popup grab stack.
 
 ## Rust inventory for this tree
@@ -432,7 +436,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.43% |
+| Mutter core and backends | 5.44% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

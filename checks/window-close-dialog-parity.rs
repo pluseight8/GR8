@@ -50,7 +50,7 @@ unsafe extern "C" {
     fn g_main_context_unref(context: Object);
     fn g_main_current_source() -> Object;
     fn g_source_is_destroyed(source: Object) -> c_int;
-    fn gr8_window_close_dialog_init(state: Object, window: Object);
+    fn gr8_window_close_dialog_init(state: Object, window: Object, services: &CandidateServices);
     fn gr8_window_close_dialog_show(state: Object);
     fn gr8_window_close_dialog_dismiss(state: Object);
     fn gr8_window_close_dialog_retire(state: Object, hide: c_int);
@@ -72,7 +72,6 @@ fn record(effect: &'static str) {
     TRACE.with_borrow_mut(|trace| trace.push(effect));
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn gr8_close_dialog_create(_: Object) -> Object {
     record("create");
     // SAFETY: The base GObject type is initialized before running the fixture.
@@ -81,22 +80,18 @@ extern "C" fn gr8_close_dialog_create(_: Object) -> Object {
     dialog
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn gr8_close_dialog_can_focus(_: Object) -> c_int {
     1
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn gr8_close_dialog_retry_interval(_: Object) -> u32 {
     1
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn meta_window_kill(_: Object) {
     record("force-close");
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn meta_close_dialog_show(dialog: Object) {
     VISIBLE.set(true);
     record("show");
@@ -121,21 +116,41 @@ extern "C" fn meta_close_dialog_show(dialog: Object) {
     }
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn meta_close_dialog_hide(_: Object) {
     VISIBLE.set(false);
     record("hide");
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn meta_close_dialog_focus(_: Object) {
     record("focus");
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn meta_close_dialog_is_visible(_: Object) -> c_int {
     c_int::from(VISIBLE.get())
 }
+
+#[repr(C)]
+struct CandidateServices {
+    create: extern "C" fn(Object) -> Object,
+    can_focus: extern "C" fn(Object) -> c_int,
+    retry_interval: extern "C" fn(Object) -> u32,
+    kill: extern "C" fn(Object),
+    show: extern "C" fn(Object),
+    hide: extern "C" fn(Object),
+    focus: extern "C" fn(Object),
+    is_visible: extern "C" fn(Object) -> c_int,
+}
+
+static SERVICES: CandidateServices = CandidateServices {
+    create: gr8_close_dialog_create,
+    can_focus: gr8_close_dialog_can_focus,
+    retry_interval: gr8_close_dialog_retry_interval,
+    kill: meta_window_kill,
+    show: meta_close_dialog_show,
+    hide: meta_close_dialog_hide,
+    focus: meta_close_dialog_focus,
+    is_visible: meta_close_dialog_is_visible,
+};
 
 #[repr(C)]
 struct Hooks {
@@ -300,9 +315,9 @@ fn main() {
             visible: meta_close_dialog_is_visible,
         };
         let original = original_init(&hooks);
-        let mut storage = [0usize; 5];
+        let mut storage = [0usize; 6];
         let candidate = storage.as_mut_ptr().cast();
-        gr8_window_close_dialog_init(candidate, window);
+        gr8_window_close_dialog_init(candidate, window, &SERVICES);
 
         let run = |show: unsafe extern "C" fn(Object), state, original| {
             show(state);
@@ -346,7 +361,7 @@ fn main() {
             ]
         );
 
-        gr8_window_close_dialog_init(candidate, window);
+        gr8_window_close_dialog_init(candidate, window, &SERVICES);
         gr8_window_close_dialog_show(candidate);
         let retained = g_object_ref(DIALOG.get());
         g_signal_emit_by_name(retained, c"response".as_ptr(), 0 as c_int);
@@ -362,7 +377,7 @@ fn main() {
         );
         g_object_unref(retained);
 
-        gr8_window_close_dialog_init(candidate, window);
+        gr8_window_close_dialog_init(candidate, window, &SERVICES);
         RETIRE_ON_SHOW.set(candidate);
         gr8_window_close_dialog_show(candidate);
         assert_eq!(TRACE.with_borrow_mut(mem::take), ["create", "show", "hide"]);
