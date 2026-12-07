@@ -154,18 +154,14 @@ static gboolean
 application_is_in_pattern_array (MetaWindow *window,
                                  GPtrArray  *pattern_array)
 {
-  const char *class;
-  const char *name;
+  const char *class = meta_window_get_wm_class (window);
+  const char *name = meta_window_get_wm_class_instance (window);
   guint i;
 
-  if (window->res_class)
-    class = window->res_class;
-  else
+  if (!class)
     class = "";
 
-  if (window->res_name)
-    name = window->res_name;
-  else
+  if (!name)
     name = "";
 
   for (i = 0; pattern_array && i < pattern_array->len; i++)

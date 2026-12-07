@@ -2108,7 +2108,7 @@ meta_wayland_xdg_surface_post_apply_state (MetaWaylandSurfaceRole  *surface_role
               g_warning ("Client provided invalid window geometry for "
                          "xdg_surface#%d (%s - %s). Working around.",
                          wl_resource_get_id (priv->resource),
-                         window ? window->res_class : "N\\A",
+                         window ? meta_window_get_wm_class (window) : "N\\A",
                          window ? window->desc : "N\\A");
             }
           meta_wayland_shell_surface_calculate_geometry (shell_surface,

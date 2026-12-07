@@ -475,14 +475,16 @@
   cases cover the ordering.
 - Rust owns tags, roles and accessibility metadata. The archive comparison
   covers property notifications and nested accessibility changes.
-- Next action: move title, WM_CLASS and GTK application metadata.
+- Rust owns title and WM_CLASS. The pinned fixture and paired first-show
+  fixtures cover borrowed getters, notification order and client metadata.
+- Next action: move GTK application metadata.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.19% |
+| Mutter core and backends | 6.22% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
