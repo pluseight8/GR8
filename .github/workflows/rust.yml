@@ -67,6 +67,7 @@ jobs:
             checks/{constraint,constraint-geometry,monitor-selection,rectangle,transform,window-state}-parity.rs \
             checks/click-focus-parity.rs \
             checks/display-focus-state-parity.rs checks/display-repaint-laters-parity.rs \
+            checks/display-window-stamp-parity.rs checks/window-stamp-signals.rs \
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/modal-focus-parity.rs \
@@ -191,7 +192,7 @@ jobs:
           GSETTINGS_BACKEND: memory
         run: |
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
-          for probe in click-focus constraint constraint-geometry display-repaint-laters \
+          for probe in click-focus constraint constraint-geometry display-repaint-laters display-window-stamp \
             focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement pointer-rest sticky-focus \
             window-state window-dispatch window-geometry window-auto-maximize window-icon-geometry window-mapped-inhibition \
@@ -388,7 +389,7 @@ jobs:
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
-                tile-partner icon-geometry requested-geometry; do
+                tile-partner window-stamps icon-geometry requested-geometry; do
                 if [[ "$mode" == *-geometry && "$backend" == wayland ]]; then continue; fi
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/gr8-icon-ready-*
@@ -452,6 +453,9 @@ jobs:
             stale=false
             if [[ "$1" == original ]]; then stale=true; fi
             grep -Fxq "tile partner after inactive close stale=$stale" "$log-observer.log"
+          fi
+          if [[ "$2" == window-stamps ]]; then
+            grep -Fxq "window stamps $3 live=3 unmanaging=present unmanaged=absent" "$log-observer.log"
           fi
           if [[ "$2" == icon-geometry ]]; then
             grep '^icon geometry ' "$log-observer.log" > "$log-icon.log"

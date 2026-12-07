@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `9e95576a13a37ebb100115377db56939d99482a9`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47874914058)
-  passed both jobs for the workspace manager collection. The earlier
+- Latest hosted-green revision: `3c34a3cbb0396beed496dd6932cd7053ac611461`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47876072920)
+  passed both jobs for nested mapping inhibition. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -142,6 +142,13 @@
   Each build passed six native scenarios, including first-show
   maximization on Wayland and XWayland. Four ELF/GIR comparisons passed.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- Rust owns the display's managed-window stamp map. The native comparison
+  checked the transition from visible during `unmanaging` to removed by
+  `unmanaged` on Wayland and XWayland. The archival test matched 32,768
+  operations including duplicate and missing entries. The workspace passed
+  118 Rust tests. Both builds passed 14 native cases and four ELF/GIR
+  comparisons. The isolated Shell Super and workspace swipe checks
+  matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -151,15 +158,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the display's stamp index, then continue with Wayland
-  client size hints and window suspension.
+- Next action: move committed Wayland size hints, then continue with
+  pending hints, window suspension and the display's Wayland window index.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.74% |
+| Mutter core and backends | 3.77% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

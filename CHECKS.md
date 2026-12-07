@@ -733,6 +733,15 @@ queues three strut changes before a frame and schedules another change
 from its first notification. Both builds publish one notification for
 the initial batch and one for the subsequent update.
 
+## Managed window stamps
+
+The stamp registry probe drives 64 sequences of 512 operations through
+the original C registry and the Rust owner. It compares registration,
+duplicate rejection, missing lookup, removal and display independence.
+A native observer checks three managed windows, the borrowed stamp
+lookup before and after unmanage, and the original enumeration order.
+The XWayland run also verifies the separate XID lookup.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered

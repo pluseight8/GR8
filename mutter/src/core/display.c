@@ -293,6 +293,20 @@ void gr8_display_repaint_laters_cancel (const Gr8DisplayRepaintLaters *state,
                                         void                         (* remove) (MetaLaters *, guint));
 #pragma GCC visibility pop
 
+typedef struct _Gr8DisplayWindowStamps Gr8DisplayWindowStamps;
+
+#pragma GCC visibility push(hidden)
+Gr8DisplayWindowStamps *gr8_display_window_stamps_new (void);
+void gr8_display_window_stamps_free (Gr8DisplayWindowStamps *stamps);
+MetaWindow *gr8_display_window_stamps_lookup (const Gr8DisplayWindowStamps *stamps,
+                                               guint64                       stamp);
+gboolean gr8_display_window_stamps_register (const Gr8DisplayWindowStamps *stamps,
+                                             guint64                       stamp,
+                                             MetaWindow                   *window);
+gboolean gr8_display_window_stamps_unregister (const Gr8DisplayWindowStamps *stamps,
+                                               guint64                       stamp);
+#pragma GCC visibility pop
+
 typedef struct _MetaDisplayPrivate
 {
   MetaContext *context;
@@ -308,6 +322,7 @@ typedef struct _MetaDisplayPrivate
 
   Gr8DisplayAutoraise autoraise;
   Gr8DisplayRepaintLaters repaint_laters;
+  Gr8DisplayWindowStamps *window_stamps;
 
   Gr8ObservedWindow pointer_window;
   Gr8ObservedWindow focus_on_grab_dismissed;
@@ -454,6 +469,7 @@ meta_display_finalize (GObject *object)
   gr8_display_autoraise_finalize (&priv->autoraise);
   gr8_sticky_mouse_focus_finalize (&priv->mouse_focus);
   gr8_display_repaint_laters_finalize (&priv->repaint_laters);
+  g_clear_pointer (&priv->window_stamps, gr8_display_window_stamps_free);
   gr8_observed_window_finalize (&priv->pointer_window);
   gr8_observed_window_finalize (&priv->focus_on_grab_dismissed);
   gr8_display_focus_state_finalize (&priv->focus_state);
@@ -1008,8 +1024,7 @@ meta_display_new (MetaContext  *context,
   /* Get events */
   meta_display_init_events (display);
 
-  display->stamps = g_hash_table_new (g_int64_hash,
-                                      g_int64_equal);
+  priv->window_stamps = gr8_display_window_stamps_new ();
   display->wayland_windows = g_hash_table_new (NULL, NULL);
 
   monitor_manager = meta_backend_get_monitor_manager (backend);
@@ -1248,7 +1263,7 @@ meta_display_close (MetaDisplay *display,
    * unregister windows
    */
   g_hash_table_destroy (display->wayland_windows);
-  g_hash_table_destroy (display->stamps);
+  g_clear_pointer (&priv->window_stamps, gr8_display_window_stamps_free);
 
   meta_display_shutdown_keys (display);
 
@@ -1790,26 +1805,30 @@ MetaWindow*
 meta_display_lookup_stamp (MetaDisplay *display,
                            guint64       stamp)
 {
-  return g_hash_table_lookup (display->stamps, &stamp);
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  return gr8_display_window_stamps_lookup (priv->window_stamps, stamp);
 }
 
 void
 meta_display_register_stamp (MetaDisplay *display,
-                             guint64     *stampp,
+                             guint64      stamp,
                              MetaWindow  *window)
 {
-  g_return_if_fail (g_hash_table_lookup (display->stamps, stampp) == NULL);
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  g_hash_table_insert (display->stamps, stampp, window);
+  if (!gr8_display_window_stamps_register (priv->window_stamps, stamp, window))
+    g_return_if_reached ();
 }
 
 void
 meta_display_unregister_stamp (MetaDisplay *display,
                                guint64      stamp)
 {
-  g_return_if_fail (g_hash_table_lookup (display->stamps, &stamp) != NULL);
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  g_hash_table_remove (display->stamps, &stamp);
+  if (!gr8_display_window_stamps_unregister (priv->window_stamps, stamp))
+    g_return_if_reached ();
 }
 
 MetaWindow*

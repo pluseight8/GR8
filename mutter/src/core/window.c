@@ -1366,7 +1366,7 @@ meta_window_constructed (GObject *object)
 
   window->constructing = TRUE;
 
-  meta_display_register_stamp (display, &window->stamp, window);
+  meta_display_register_stamp (display, window->stamp, window);
 
   window->workspace = NULL;
 
