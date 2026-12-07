@@ -111,6 +111,7 @@ jobs:
             checks/x11-server-focus-parity.rs checks/xwayland-server-focus.rs \
             checks/x11-group-registry-parity.rs checks/x11-group-signals.rs checks/xwayland-group-client.rs \
             checks/x11-sync-request-parity.rs checks/x11-sync-resize-signals.rs checks/x11-managed-xids-parity.rs
+          rustfmt +stable --edition 2024 --check checks/x11-window-property-parity.rs
           rustc +stable --edition 2024 -D warnings --test checks/xdg-toplevel-size-hints-parity.rs \
             -o "$RUNNER_TEMP/xdg-size-wire-tests"
           "$RUNNER_TEMP/xdg-size-wire-tests"
@@ -235,7 +236,7 @@ jobs:
             window-auto-maximize window-close-dialog window-first-show window-icon-geometry window-identity window-initial-workspace window-mapped-inhibition window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
-            x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request; do
+            x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request x11-window-property; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
           done
@@ -616,6 +617,7 @@ jobs:
             env -u GR8_FOCUS_TRACE GR8_XWAYLAND_STATE_TEST=window-features "$client" > "$log-wire.log" 2>&1
             kill -0 "$compositor"
             test "$(grep -c '^window features ' "$log-wire.log")" -eq 4
+            test "$(grep -c '^window property ' "$log-wire.log")" -eq 2
           elif [[ "$2" == x11-suspend ]]; then
             GR8_XWAYLAND_STATE_TEST=suspend "$client" > "$log-wire.log" 2>&1
             kill -0 "$compositor"

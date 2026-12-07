@@ -947,6 +947,20 @@ rustc --edition 2024 -D warnings checks/window-feature-policy-parity.rs -o build
 build/probe-window-features
 ```
 
+## X11 window property publication
+
+The [source probe](checks/x11-window-property-parity.rs) compares 4,164
+ICCCM and EWMH payloads with the pinned Mutter 51.1 selectors. It also
+checks the fullscreen-monitor set and clear paths and edge update ordering.
+The existing paired `window-features` XWayland scenario checks action
+publication on both the client and frame, and the complete ordered state
+properties during focused and minimized transitions.
+
+```sh
+rustc --edition 2024 -D warnings checks/x11-window-property-parity.rs -o build/probe-x11-window-property
+build/probe-x11-window-property
+```
+
 ## Display event state
 
 The archive probe compares 2,048 dispatches. Native Clutter and
