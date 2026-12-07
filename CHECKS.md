@@ -622,6 +622,16 @@ scales. The five isolated [Shell scale and buffer cases](DISPLAY-CHECKS.md)
 exercise both integer scale changes, output removal, and follow-up buffers
 arriving while the older constraint is active.
 
+## Unconstrained window rectangle
+
+The two Rust owner tests check that initial and protocol updates preserve
+validity, publication sets it, and monitor relocation preserves it. The
+exact-source geometry probe compares 8,192 move and resize sequences,
+8,192 monitor transfers, 15,360 frame/client/buffer conversions and 24,576
+X11 gravity conversions. Native cases cover viewport, Wayland fractional
+scale and popup placement, XWayland resizing, initial window mapping and
+restoration across output changes.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered

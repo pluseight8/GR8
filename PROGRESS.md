@@ -2,11 +2,12 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `a863d9f0892a9326ecd695727e5ca6b563d21508`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47860354726)
-  passed both the Rust and native jobs for the clock ownership increment.
-- Active stage: Window Geometry Ownership. The next slice covers the
-  unconstrained rectangle and its validity.
+- Latest hosted-green revision: `8e5c286d8c30c851d9de063e68768f76ddda1425`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47864240612)
+  passed both jobs for the pointer-rest increment with the repaired clock
+  and workspace focus fixtures.
+- Active stage: Window Geometry Ownership. The next slice covers saved
+  maximize and fullscreen restore geometry.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -51,6 +52,12 @@
   scale and buffer cases passed. The root workspace passed 95 Rust tests,
   and the isolated Shell Super and workspace swipe checks matched the
   reference.
+- The unconstrained window rectangle and its validity now belong together
+  to Rust. The source probe matched move/resize and monitor placement, frame
+  conversions and X11 gravity. The workspace passed 97 Rust tests, and both
+  native builds passed 19 scenarios including viewport and XWayland. The
+  isolated Shell Super and workspace swipe checks matched the reference.
+  A valid rectangle is published only by the current move/resize completion.
 - Open in display: pointer-window observation, sticky mouse focus, the
   observed focused window and native display/backend registration and
   teardown. Window geometry and workspace collection ownership are the
@@ -59,16 +66,16 @@
   Cache and reference geometry probes ran under sanitizers, while the full
   display server used its normal build. Miri was unavailable. The upstream
   work-area reentry abort is tracked separately from ordinary parity checks.
-- Next action: move the unconstrained rectangle and its validity together.
-  Compare Wayland viewport and scale conversion, X11 frame extents, and
-  restoration after resizing or moving a window between outputs.
+- Next action: move saved maximize and fullscreen restoration geometry
+  together. Compare axis-specific saves, scale changes and restoration
+  after dragging a window across outputs.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.17% |
+| Mutter core and backends | 3.21% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -587,6 +587,14 @@ in its existing Rust configuration slot. Start and rebase take a combined
 snapshot. The frequent move and monitor predicates use boolean Rust queries
 that compare only the generations relevant to that operation.
 
+[UnconstrainedGeometry](mutter/src/core/window-unconstrained.rs) owns the
+unconstrained frame rectangle and its validity. Successful current
+move/resize publication writes both together. Initial geometry, monitor
+relocation, scaling, popup placement, viewport conversion and X11 frame
+extents preserve the current validity when updating the rectangle. Native
+conversions use stack copies, so no reference into the Rust store crosses
+the protocol or backend boundary.
+
 These process-local counters have separate lifetimes from the Wayland
 configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -643,7 +651,7 @@ traces show the client buffer scale sequence 1, 2 and 1.
 
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
-| [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. It stores frame restore rectangles, unconstrained and buffer geometry, placement state, size hints, edge constraints, visibility, focus and workspace flags. Protocol subclasses still own the surface and configure queue or the X11 and frame state. | Move geometry and restore data behind one owner first. Keep native virtual methods and C-facing accessors while protocol stores still read or update it. Keep workspace identity and focus changes transactional across objects. |
+| [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns the geometry generations and unconstrained rectangle. Frame restore rectangles, buffer geometry, placement state, size hints, edge constraints, visibility, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move restore and buffer geometry in independent slices. Keep native virtual methods and C-facing accessors while protocol stores read or update them. Keep workspace identity and focus changes transactional across objects. |
 | [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Its focused and pointer-target windows are observed identities with unmanage handling. Rust owns the bounded focus transaction and both display timestamps. | Move the related source and target owners in separate slices. Reuse managed window identities and the backend handoffs. Move display registration and session teardown later. |
 | [MetaWorkspace](mutter/src/core/workspace-private.h) | Owns membership and MRU list nodes with borrowed windows. Rust owns the immutable work-area snapshots and builtin struts. The workspace borrows its manager and display. | Move membership and MRU with a single transaction across the affected workspace and window. |
 | [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | The final GObject owns the workspace collection and the scoped activation adapter. The active pointer identifies a workspace in the collection. Rust owns layout and independent activation, lifecycle and work-area generations. | Port the collection and active identity together after the workspace APIs can publish membership and notifications without exposing list links. |
@@ -718,7 +726,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 7158 | 218595 | 3.17% |
+| Mutter core and backends | 7248 | 218645 | 3.21% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

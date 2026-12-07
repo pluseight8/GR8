@@ -253,6 +253,26 @@ guint64 gr8_window_geometry_update_layout (Gr8WindowGeometryState *state);
 guint64 gr8_window_geometry_select_monitor (Gr8WindowGeometryState *state);
 #pragma GCC visibility pop
 
+/* Rust initializes and drops the opaque state in this aligned storage. */
+typedef struct
+{
+  int storage[5];
+} Gr8WindowUnconstrained;
+
+#pragma GCC visibility push(hidden)
+void gr8_window_unconstrained_init (Gr8WindowUnconstrained *state);
+void gr8_window_unconstrained_finalize (Gr8WindowUnconstrained *state);
+gboolean gr8_window_unconstrained_read (const Gr8WindowUnconstrained *state,
+                                        MtkRectangle                *rect);
+void gr8_window_unconstrained_update (const Gr8WindowUnconstrained *state,
+                                       MtkRectangle                 rect);
+void gr8_window_unconstrained_publish (const Gr8WindowUnconstrained *state,
+                                        MtkRectangle                 rect);
+MtkRectangle gr8_window_unconstrained_relocate (const Gr8WindowUnconstrained *state,
+                                                const MtkRectangle          *old_area,
+                                                const MtkRectangle          *new_area);
+#pragma GCC visibility pop
+
 typedef struct _MetaWindowPrivate
 {
   MetaQueueType queued_types;
@@ -277,6 +297,9 @@ typedef struct _MetaWindowPrivate
   guint64 membership_serial;
 
   gboolean is_ready;
+
+  /* Requested geometry before constraints, in stage coordinates. */
+  Gr8WindowUnconstrained unconstrained;
 } MetaWindowPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (MetaWindow, meta_window, G_TYPE_OBJECT,
@@ -480,6 +503,7 @@ meta_window_finalize (GObject *object)
   g_clear_object (&window->config);
   gr8_finalize_window_config_slot (&priv->config_slot);
   gr8_window_geometry_finalize (&priv->geometry_state);
+  gr8_window_unconstrained_finalize (&priv->unconstrained);
 
   if (priv->transient_children)
     {
@@ -945,6 +969,7 @@ meta_window_init (MetaWindow *window)
 
   gr8_init_window_config_slot (&priv->config_slot);
   gr8_window_geometry_init (&priv->geometry_state);
+  gr8_window_unconstrained_init (&priv->unconstrained);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -1257,7 +1282,7 @@ meta_window_constructed (GObject *object)
   meta_window_set_normal_hints (window, NULL);
 
   frame_rect = meta_window_config_get_rect (window->config);
-  window->unconstrained_rect = frame_rect;
+  meta_window_update_unconstrained_rect (window, frame_rect);
 
   window->title = NULL;
 
@@ -2340,6 +2365,34 @@ window_would_mostly_be_covered_by_always_above_window (MetaWindow *window)
     return TRUE;
 }
 
+/* Apply implicit moves using the geometry requested before constraints. */
+static gboolean
+meta_window_read_unconstrained_rect (MetaWindow   *window,
+                                     MtkRectangle *rect)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_unconstrained_read (&priv->unconstrained, rect);
+}
+
+MtkRectangle
+meta_window_get_unconstrained_rect (MetaWindow *window)
+{
+  MtkRectangle rect;
+
+  meta_window_read_unconstrained_rect (window, &rect);
+  return rect;
+}
+
+void
+meta_window_update_unconstrained_rect (MetaWindow   *window,
+                                       MtkRectangle  rect)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_unconstrained_update (&priv->unconstrained, rect);
+}
+
 void
 meta_window_force_placement (MetaWindow    *window,
                              MetaPlaceFlag  place_flags)
@@ -2364,7 +2417,7 @@ meta_window_force_placement (MetaWindow    *window,
   if (!meta_window_move_resize_internal (window,
                                          flags,
                                          place_flags | META_PLACE_FLAG_CALCULATE,
-                                         window->unconstrained_rect,
+                                         meta_window_get_unconstrained_rect (window),
                                          NULL))
     return;
 
@@ -3691,13 +3744,14 @@ unmaximize_window (Gr8ConfigDispatch *dispatch)
         .frame = old_frame_rect,
         .saved = window->saved_rect,
         .work_area = work_area,
-        .unconstrained = window->unconstrained_rect,
         .min_width = window->size_hints.min_width,
         .min_height = window->size_hints.min_height,
         .axes = directions,
         .placed = window->placed,
-        .unconstrained_valid = window->unconstrained_rect_valid,
       };
+
+      restore.unconstrained_valid =
+        meta_window_read_unconstrained_rect (window, &restore.unconstrained);
 
       /* Window's size hints may have changed while maximized, making
        * saved_rect invalid.  #329152
@@ -3873,11 +3927,11 @@ unfullscreen_window (Gr8ConfigDispatch *dispatch)
 
       Gr8RestoreGeometry restore = {
         .saved = window->saved_rect_fullscreen,
-        .unconstrained = window->unconstrained_rect,
         .placed = window->placed,
-        .unconstrained_valid = window->unconstrained_rect_valid,
         .restore_fullscreen = TRUE,
       };
+      restore.unconstrained_valid =
+        meta_window_read_unconstrained_rect (window, &restore.unconstrained);
       has_target_size = prepare_restore_geometry (&restore, &target_rect,
                                                    &place_flags, &flags);
 
@@ -4797,9 +4851,13 @@ gr8_apply_geometry_effect (gpointer     context,
       gr8_notify_geometry (window, TRUE);
       break;
     case GR8_GEOMETRY_SAVE_UNCONSTRAINED:
-      window->unconstrained_rect = geometry->unconstrained;
-      window->unconstrained_rect_valid = TRUE;
-      break;
+      {
+        MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+        gr8_window_unconstrained_publish (&priv->unconstrained,
+                                         geometry->unconstrained);
+        break;
+      }
     case GR8_GEOMETRY_SYNC_COMPOSITOR:
       if (window->known_to_compositor)
         meta_compositor_sync_window_geometry (window->display->compositor,
@@ -4906,25 +4964,22 @@ meta_window_move_frame (MetaWindow *window,
   meta_window_move_resize (window, flags, rect);
 }
 
-__attribute__ ((visibility ("hidden")))
-void gr8_move_rect_between_rects (MtkRectangle       *rect,
-                                 const MtkRectangle *old_area,
-                                 const MtkRectangle *new_area);
-
 static void
 meta_window_move_between_rects (MetaWindow          *window,
                                 MetaMoveResizeFlags  move_resize_flags,
                                 const MtkRectangle  *old_area,
                                 const MtkRectangle  *new_area)
 {
-  gr8_move_rect_between_rects (&window->unconstrained_rect, old_area, new_area);
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  MtkRectangle unconstrained_rect =
+    gr8_window_unconstrained_relocate (&priv->unconstrained, old_area, new_area);
 
   meta_window_move_resize (window,
                            (move_resize_flags |
                             META_MOVE_RESIZE_MOVE_ACTION |
                             META_MOVE_RESIZE_RESIZE_ACTION |
                             META_MOVE_RESIZE_CONSTRAIN),
-                           window->unconstrained_rect);
+                           unconstrained_rect);
 }
 
 /**
@@ -5034,6 +5089,7 @@ meta_window_idle_move_resize (MetaWindow *window)
   g_autoptr (MetaWindowConfig) pending = NULL;
   Gr8TakenConfig taken;
   MetaMoveResizeFlags flags;
+  MtkRectangle unconstrained_rect;
 
   meta_window_unqueue (window, META_QUEUE_MOVE_RESIZE);
 
@@ -5063,10 +5119,10 @@ meta_window_idle_move_resize (MetaWindow *window)
   flags = (META_MOVE_RESIZE_MOVE_ACTION |
            META_MOVE_RESIZE_RESIZE_ACTION |
            META_MOVE_RESIZE_CONSTRAIN);
-  if (!window->unconstrained_rect_valid ||
+  if (!meta_window_read_unconstrained_rect (window, &unconstrained_rect) ||
       !meta_window_config_is_floating (window->config))
     flags |= META_MOVE_RESIZE_RECT_INVALID;
-  meta_window_move_resize (window, flags, window->unconstrained_rect);
+  meta_window_move_resize (window, flags, unconstrained_rect);
 }
 
 /**
@@ -9489,7 +9545,7 @@ gr8_maximize_apply (gpointer context,
                                 META_MOVE_RESIZE_STATE_CHANGED |
                                 META_MOVE_RESIZE_CONSTRAIN |
                                 META_MOVE_RESIZE_RECT_INVALID),
-                               dispatch->window->unconstrained_rect);
+                               meta_window_get_unconstrained_rect (dispatch->window));
       return;
     case GR8_NOTIFY_UNMAXIMIZE:
       notify_maximize_axes (dispatch->window);
@@ -9584,7 +9640,8 @@ gr8_mode_apply (gpointer context,
       flags |= META_MOVE_RESIZE_RECT_INVALID;
       G_GNUC_FALLTHROUGH;
     case GR8_MODE_RESIZE_TILE:
-      meta_window_move_resize (window, flags, window->unconstrained_rect);
+      meta_window_move_resize (window, flags,
+                               meta_window_get_unconstrained_rect (window));
       break;
     case GR8_MODE_ANIMATE_FULLSCREEN:
       animate_fullscreen_window (window);
