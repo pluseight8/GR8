@@ -321,6 +321,13 @@ allocation bounds in six directed GR8 cases. Rust looks up neighbors
 and switch directions without allocating a grid. The sound lookup
 retains the original row-major search limit within the available cells.
 
+The layout and lifecycle probes initialize the actual inline Rust manager
+owner. They compare nested layout notifications and vary layout, override
+and each generation independently. The Rust suite includes 256 generated
+sequences of 64 state operations and reuse of the same GObject storage.
+ASan covered the Rust state and UBSan covered the extracted C reference
+fixtures. Native lifecycle checks exercise the GObject entry points.
+
 The native workspace observer switches three real client windows across
 three workspaces. Wayland reads seat focus, and XWayland checks X input
 focus and `_NET_ACTIVE_WINDOW`. The usual transition preserves the order

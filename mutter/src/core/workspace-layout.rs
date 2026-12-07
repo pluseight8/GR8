@@ -2,13 +2,13 @@
 // Derived from Mutter 51.1's meta-workspace-manager.c and workspace.c.
 // Upstream copyright and license notices are retained in the original files.
 
+use super::workspace_manager_state::{LayoutParameters, WorkspaceManagerState};
 use core::cmp::Ordering::{Equal, Greater, Less};
 use core::ffi::{c_int, c_uint};
 use core::mem::{MaybeUninit, size_of};
 use core::num::NonZeroU32;
 use core::ptr;
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 struct GridSpec {
     rows: c_int,
@@ -16,6 +16,18 @@ struct GridSpec {
     workspaces: c_int,
     corner: c_uint,
     vertical: c_int,
+}
+
+impl GridSpec {
+    fn new(layout: LayoutParameters, workspaces: c_int) -> Self {
+        Self {
+            rows: layout.rows,
+            columns: layout.columns,
+            workspaces,
+            corner: layout.corner,
+            vertical: layout.vertical,
+        }
+    }
 }
 
 enum Corner {
@@ -228,12 +240,14 @@ struct MaterializedLayout {
 
 /// # Safety
 ///
+/// The manager state is initialized and live on the compositor thread.
 /// The synchronous allocator returns null or a unique writable array of the
 /// requested number of C ints. Its storage is GLib-owned and the caller
 /// frees it through the ordinary MetaWorkspaceLayout API.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_workspace_layout_build(
-    spec: GridSpec,
+    state: *const WorkspaceManagerState,
+    workspaces: c_int,
     current: c_int,
     allocate: unsafe extern "C" fn(usize) -> *mut c_int,
 ) -> MaterializedLayout {
@@ -244,6 +258,8 @@ unsafe extern "C" fn gr8_workspace_layout_build(
         area: 0,
         current: Cell::default(),
     };
+    // SAFETY: Read a copy before invoking the caller's allocator.
+    let spec = GridSpec::new(unsafe { &*state }.layout(), workspaces);
     let Some(layout) = Grid::new(spec) else {
         return empty;
     };
@@ -272,9 +288,11 @@ unsafe extern "C" fn gr8_workspace_layout_build(
     }
 }
 
+/// SAFETY: The manager state is initialized and live on the compositor thread.
 #[unsafe(no_mangle)]
-extern "C" fn gr8_workspace_layout_neighbor(
-    spec: GridSpec,
+unsafe extern "C" fn gr8_workspace_layout_neighbor(
+    state: *const WorkspaceManagerState,
+    workspaces: c_int,
     current: c_int,
     direction: c_int,
     ltr: c_int,
@@ -286,6 +304,8 @@ extern "C" fn gr8_workspace_layout_neighbor(
         -4 => Motion::Right,
         _ => Motion::None,
     };
+    // SAFETY: This reads the live manager's layout and returns no borrow.
+    let spec = GridSpec::new(unsafe { &*state }.layout(), workspaces);
     let Some(layout) = Grid::new(spec) else {
         return Neighbor {
             index: current,
@@ -295,13 +315,17 @@ extern "C" fn gr8_workspace_layout_neighbor(
     layout.neighbor(current, direction, ltr != 0)
 }
 
+/// SAFETY: The manager state is initialized and live on the compositor thread.
 #[unsafe(no_mangle)]
-extern "C" fn gr8_workspace_layout_switch_direction(
-    spec: GridSpec,
+unsafe extern "C" fn gr8_workspace_layout_switch_direction(
+    state: *const WorkspaceManagerState,
+    workspaces: c_int,
     from: c_int,
     to: c_int,
     rtl: c_int,
 ) -> c_int {
+    // SAFETY: This reads the live manager's layout and returns no borrow.
+    let spec = GridSpec::new(unsafe { &*state }.layout(), workspaces);
     Grid::new(spec).map_or(Motion::None, |layout| {
         layout.switch_direction(from, to, rtl != 0)
     }) as c_int
@@ -313,12 +337,16 @@ struct SoundDirection {
     direction: c_int,
 }
 
+/// SAFETY: The manager state is initialized and live on the compositor thread.
 #[unsafe(no_mangle)]
-extern "C" fn gr8_workspace_layout_sound_direction(
-    spec: GridSpec,
+unsafe extern "C" fn gr8_workspace_layout_sound_direction(
+    state: *const WorkspaceManagerState,
+    workspaces: c_int,
     from: c_int,
     to: c_int,
 ) -> SoundDirection {
+    // SAFETY: This reads the live manager's layout and returns no borrow.
+    let spec = GridSpec::new(unsafe { &*state }.layout(), workspaces);
     let direction = Grid::new(spec).and_then(|layout| layout.sound_direction(from, to));
     SoundDirection {
         found: c_int::from(direction.is_some()),

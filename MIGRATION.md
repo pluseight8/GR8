@@ -33,7 +33,7 @@ ownership or new non-Rust implementation code.
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
 | Window state | Rust owns MetaWindowConfig data and the pending request, dispatches config operations, sequences maximize, tile and fullscreen effects, and computes edge and restore geometry | Consolidate remaining dispatch adapters and port the remaining restoration and focus effects |
-| Workspaces | Rust computes layout and neighbors and controls activation, window membership, family and sticky moves, and manager lifecycle | Validate physical input and hotplug. Reduce native object adapters during the state ownership migration |
+| Workspaces | Rust owns the manager layout and its three generations and controls activation, window membership, family and sticky moves, and manager lifecycle | Port the work-area cache and its borrowed consumers. Validate physical input and hotplug |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
 | Settings | Original Rust window editor only | Test persistence and accessibility across apps. Map and port Control Center panels and settings services |
@@ -89,6 +89,17 @@ they still belong to the manager, and derives notification indices from
 the current list. An independent lifecycle generation drops stale count
 targets after nested structural changes. The Shell WorkspaceTracker
 continues to coordinate dynamic workspaces.
+
+The manager GObject initializes and drops an inline Rust owner for layout
+rows, columns, starting corner, orientation, the override flag, and the
+independent activation, lifecycle and work-area generations. The C fields
+were removed. Layout calculation and neighbor selection use the same Rust
+owner. Native constraints read all three generations in one snapshot.
+The C manager still owns the ordered workspace list and active identity.
+The activation payload remains a stack-scoped C adapter with strong
+GObject references for synchronous compositor callbacks. The current
+`gnome-51` tip `a9b9d117e975d493e3a649ca0d55d6e8e5507c7b` has the same
+original workspace, manager and constraint sources as pinned 51.1.
 
 Rust replaces the sequencing in `meta_window_focus` and
 `meta_display_set_input_focus`, including unset and the former
@@ -584,10 +595,10 @@ traces show the client buffer scale sequence 1, 2 and 1.
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. It stores frame restore rectangles, unconstrained and buffer geometry, placement state, size hints, edge constraints, visibility, focus and workspace flags. Protocol subclasses still own the surface and configure queue or the X11 and frame state. | Move geometry and restore data behind one owner first. Keep native virtual methods and C-facing accessors while protocol stores still read or update it. Keep workspace identity and focus changes transactional across objects. |
 | [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Its focused and pointer-target windows are observed identities with unmanage handling. [Private storage](mutter/src/core/display.c) holds the focus operation, notification and pointer-rest state. | Port the bounded focus transaction state first. Reuse managed window identities and the existing backend handoff for X11 and Wayland. Leave display registration and session teardown as a later slice. |
 | [MetaWorkspace](mutter/src/core/workspace-private.h) | Owns membership and MRU list nodes with borrowed windows. It owns work-area rectangles, edge and region lists, strut copies and cache entries keyed by current logical monitors. It borrows its manager and display. | Start with the work-area cache and its invalidation contract. Keep membership and MRU as a separate port with a single transaction across the affected workspace and window. |
-| [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | The final GObject owns the workspace collection. The active pointer identifies a workspace in it. The manager stores layout, activation, lifecycle and work-area generations and the scoped activation adapter. | Move layout and generations first. Port the collection and active identity together after the workspace APIs can publish membership and notifications without exposing list links. |
+| [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | The final GObject owns the workspace collection and the scoped activation adapter. The active pointer identifies a workspace in the collection. Rust owns layout and independent activation, lifecycle and work-area generations. | Port the collection and active identity together after the workspace APIs can publish membership and notifications without exposing list links. |
 
-Begin with the manager layout and generations. Port the workspace work-area
-cache after converting its borrowed region consumers, then port the display
+Port the workspace work-area cache after converting its borrowed region
+consumers, then port the display
 focus transaction and the window geometry store. Keep membership and manager
 collection changes paired across their notification boundaries.
 Leave the backend objects for separate ports once the common owners are
@@ -616,7 +627,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 5613 | 218851 | 2.50% |
+| Mutter core and backends | 5804 | 218861 | 2.58% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

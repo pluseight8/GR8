@@ -163,9 +163,7 @@ typedef struct
   MetaMoveResizeFlags  flags;
   MetaWindow *window;
   MetaWorkspace *workspace;
-  guint64 switch_generation;
-  guint64 lifecycle_generation;
-  guint64 work_area_generation;
+  Gr8WorkspaceGenerations workspace_generations;
   guint64 membership_serial;
   Gr8GeometryCurrent is_current;
   gconstpointer operation;
@@ -193,16 +191,19 @@ constraint_snapshot_is_current (gconstpointer context)
 {
   const ConstraintInfo *info = context;
   MetaWorkspaceManager *manager;
+  Gr8WorkspaceGenerations generations;
 
   if (!info->is_current (info->operation))
     return FALSE;
 
   manager = info->workspace->display->workspace_manager;
-  return manager &&
-         info->workspace == manager->active_workspace &&
-         info->switch_generation == meta_workspace_get_switch_generation (manager) &&
-         info->lifecycle_generation == manager->lifecycle_generation &&
-         info->work_area_generation == manager->work_area_generation &&
+  if (!manager || info->workspace != manager->active_workspace)
+    return FALSE;
+
+  generations = gr8_workspace_manager_get_generations (&manager->state);
+  return info->workspace_generations.activation == generations.activation &&
+         info->workspace_generations.lifecycle == generations.lifecycle &&
+         info->workspace_generations.work_area == generations.work_area &&
          info->membership_serial == meta_window_get_workspace_membership_serial (info->window);
 }
 
@@ -533,9 +534,7 @@ setup_constraint_info (MetaBackend         *backend,
     return FALSE;
 
   info->workspace = g_object_ref (cur_workspace);
-  info->switch_generation = meta_workspace_get_switch_generation (workspace_manager);
-  info->lifecycle_generation = workspace_manager->lifecycle_generation;
-  info->work_area_generation = workspace_manager->work_area_generation;
+  info->workspace_generations = gr8_workspace_manager_get_generations (&workspace_manager->state);
   info->membership_serial = meta_window_get_workspace_membership_serial (window);
 
   meta_window_get_work_area_for_logical_monitor (window,

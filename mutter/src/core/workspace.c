@@ -608,7 +608,7 @@ defer_workspace_animation (Gr8WorkspaceActivation *activation)
 guint64
 meta_workspace_get_switch_generation (MetaWorkspaceManager *manager)
 {
-  return manager->activation_generation;
+  return gr8_workspace_manager_get_generations (&manager->state).activation;
 }
 
 static gboolean
@@ -655,7 +655,7 @@ activation_is_current (Gr8WorkspaceActivation *activation)
 {
   MetaWorkspaceManager *manager = activation->manager;
 
-  return activation->generation == manager->activation_generation &&
+  return activation->generation == meta_workspace_get_switch_generation (manager) &&
          activation->closing == manager->display->closing &&
          activation_has_workspace (activation, activation->target) &&
          (!activation->installed || manager->active_workspace == activation->target);
@@ -700,7 +700,7 @@ apply_workspace_activation (gpointer           data,
         break;
       }
     case GR8_WORKSPACE_SET_ACTIVE:
-      activation->generation = ++manager->activation_generation;
+      activation->generation = gr8_workspace_manager_advance_activation (&manager->state);
       activation->installed = TRUE;
       manager->active_workspace = target;
       if (!previous && !activation->scope->presented)
@@ -875,7 +875,7 @@ meta_workspace_activate_with_focus (MetaWorkspace *workspace,
     .target = g_object_ref (workspace),
     .focus = focus_this ? g_object_ref (focus_this) : NULL,
     .timestamp = timestamp,
-    .generation = manager->activation_generation,
+    .generation = meta_workspace_get_switch_generation (manager),
     .focus_generation = meta_display_get_focus_operation (manager->display),
     .closing = manager->display->closing,
   };
@@ -988,7 +988,7 @@ meta_workspace_invalidate_work_area (MetaWorkspace *workspace)
               meta_workspace_index (workspace));
 
   /* Sticky windows combine work areas from every workspace. */
-  workspace->manager->work_area_generation++;
+  gr8_workspace_manager_invalidate_work_area (&workspace->manager->state);
 
   window_drag =
     meta_compositor_get_current_window_drag (workspace->display->compositor);

@@ -25,6 +25,7 @@
 #include <glib.h>
 
 #include "core/display-private.h"
+#include "core/workspace-manager-state.h"
 #include "meta/common.h"
 #include "meta/types.h"
 #include "meta/meta-workspace-manager.h"
@@ -40,16 +41,8 @@ struct _MetaWorkspaceManager
 
   GList *workspaces;
 
-  guint64 activation_generation;
+  Gr8WorkspaceManagerState state;
   Gr8WorkspaceActivationScope *activation_scope;
-  guint64 lifecycle_generation;
-  guint64 work_area_generation;
-
-  int rows_of_workspaces;
-  int columns_of_workspaces;
-  MetaDisplayCorner starting_corner;
-  guint vertical_workspaces : 1;
-  guint workspace_layout_overridden : 1;
 };
 
 MetaWorkspaceManager *meta_workspace_manager_new (MetaDisplay *display);

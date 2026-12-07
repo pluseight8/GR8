@@ -11,6 +11,7 @@ const REFERENCE: &str = "9134e3a5869ce232bf95b77519005865747ba603";
 const SEED: u64 = 0xd5cc_81a1_bda4_d70a;
 const CASES: u32 = 4096;
 const CELLS: usize = 64;
+const OVERRIDE_TRACE: usize = 40;
 
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -72,11 +73,7 @@ fn section<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
 fn adapter(path: &Path, name: &str, manager: &str, workspace: &str, original: bool) {
     let manager = section(
         manager,
-        if original {
-            "void\nmeta_workspace_manager_calc_workspace_layout"
-        } else {
-            "typedef struct\n{\n  int rows;\n  int columns;\n  int workspaces;"
-        },
+        "void\nmeta_workspace_manager_update_workspace_layout",
         "static void\nqueue_windows_showing",
     );
     let sound = section(
@@ -107,6 +104,8 @@ fn adapter(path: &Path, name: &str, manager: &str, workspace: &str, original: bo
             .into()
     };
     let remap = [
+        "meta_workspace_manager_update_workspace_layout",
+        "meta_workspace_manager_override_workspace_layout",
         "meta_workspace_manager_calc_workspace_layout",
         "meta_workspace_manager_free_workspace_layout",
         "meta_workspace_manager_get_neighbor_index",
@@ -114,12 +113,14 @@ fn adapter(path: &Path, name: &str, manager: &str, workspace: &str, original: bo
         "meta_workspace_manager_get_switch_sound_direction",
         "meta_workspace_get_neighbor",
         "run_probe",
+        "run_override_probe",
     ]
     .map(|symbol| format!("#define {symbol} {name}_{symbol}\n"))
     .concat();
+    let variant = if original { "" } else { "#define GR8_FORK 1\n" };
     fs::write(
         path,
-        format!("{remap}{HEADER}{manager}{sound}{neighbor}{motion}{BODY}"),
+        format!("{remap}{variant}{HEADER}{manager}{sound}{neighbor}{motion}{BODY}"),
     )
     .expect("write fixture in ignored build directory");
 }
@@ -155,6 +156,7 @@ fn prepare() -> CString {
     assert!(
         Command::new(compiler)
             .args(["-std=c17", "-O2", "-shared", "-fPIC", "-Wl,-z,defs"])
+            .arg("-Imutter/src")
             .arg(directory.join("original.c"))
             .arg(directory.join("fork.c"))
             .arg(object)
@@ -245,6 +247,28 @@ fn main() {
     };
     let original = load(c"original_run_probe");
     let fork = load(c"fork_run_probe");
+    let run_override = |name: &CStr| {
+        // SAFETY: The live handle contains the named probe with the layout trace ABI.
+        let symbol = unsafe { dlsym(handle, name.as_ptr()) };
+        assert!(!symbol.is_null(), "missing probe {name:?}");
+        // SAFETY: The symbol has the stated C signature and the output has 40 live ints.
+        let mut trace = [0; OVERRIDE_TRACE];
+        unsafe {
+            let probe =
+                std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_int)>(symbol);
+            probe(trace.as_mut_ptr());
+        }
+        trace
+    };
+    let override_trace = run_override(c"fork_run_override_probe");
+    assert_eq!(override_trace, run_override(c"original_run_override_probe"));
+    assert_eq!(
+        override_trace,
+        [
+            0, 2, 3, 1, 1, 1, 2, 3, 1, 1, 0, 3, 2, 2, 0, 0, 2, 4, 3, 1, 1, 2, 4, 3, 1, 1, 2, 4, 3,
+            1, 0, 4, 2, 0, 0, 1, 4, 2, 0, 0,
+        ]
+    );
     let mut generator = Generator(SEED);
     for _ in 0..CASES {
         let input = generator.input();
@@ -317,12 +341,16 @@ fn main() {
     // SAFETY: No probe calls follow closing this live handle.
     assert_eq!(unsafe { dlclose(handle) }, 0);
     println!("{CASES} generated workspace layouts matched Mutter 51.1 (seed {SEED:#x})");
+    println!("Eight layout notifications matched through a nested update during override");
     println!("GR8 guarded six invalid-grid, allocation-failure and undersized-sound cases");
 }
 
 const HEADER: &str = r#"
 #include <glib.h>
 #include <string.h>
+#ifdef GR8_FORK
+#include "core/workspace-manager-state.h"
+#endif
 
 typedef enum {
   META_DISPLAY_TOPLEFT, META_DISPLAY_TOPRIGHT,
@@ -349,7 +377,12 @@ typedef struct {
   int grid_area, current_row, current_col;
 } MetaWorkspaceLayout;
 typedef struct {
+#ifdef GR8_FORK
+  Gr8WorkspaceManagerState state;
+#else
   int rows_of_workspaces, columns_of_workspaces, starting_corner, vertical_workspaces;
+  gboolean workspace_layout_overridden;
+#endif
 } MetaWorkspaceManager;
 typedef struct { MetaWorkspaceManager *manager; gpointer display; int index; } MetaWorkspace;
 typedef void MetaSoundPlayer;
@@ -357,8 +390,40 @@ typedef void MetaSoundPlayer;
 static const Input *input;
 static Output *output;
 static MetaWorkspace neighbor;
+static int *override_trace;
+static int override_count;
+static gboolean nested_update;
+
+void meta_workspace_manager_update_workspace_layout (MetaWorkspaceManager *, MetaDisplayCorner,
+                                                     gboolean, int, int);
+
+static void layout_notify (MetaWorkspaceManager *manager, const char *property)
+{
+  int *entry = &override_trace[5 * override_count++];
+  g_assert (override_count <= 8);
+  entry[0] = strcmp (property, "layout-columns") != 0;
+#ifdef GR8_FORK
+  Gr8WorkspaceLayoutParameters layout = gr8_workspace_manager_get_layout (&manager->state);
+  entry[1] = layout.rows;
+  entry[2] = layout.columns;
+  entry[3] = layout.corner;
+  entry[4] = layout.vertical;
+#else
+  entry[1] = manager->rows_of_workspaces;
+  entry[2] = manager->columns_of_workspaces;
+  entry[3] = manager->starting_corner;
+  entry[4] = manager->vertical_workspaces;
+#endif
+  if (nested_update) {
+    nested_update = FALSE;
+    meta_workspace_manager_update_workspace_layout (manager, META_DISPLAY_BOTTOMRIGHT, TRUE, 2, 4);
+  }
+}
 
 #define _(name) (name)
+#define META_IS_WORKSPACE_MANAGER(manager) ((manager) != NULL)
+#define G_OBJECT(manager) (manager)
+#define g_object_notify layout_notify
 #define meta_topic(...) ((void) 0)
 #define meta_bug(...) g_assert_not_reached ()
 #undef g_warning
@@ -402,16 +467,47 @@ static MetaMotionDirection switch_direction (MetaWorkspace *old, MetaWorkspace *
 "#;
 
 const BODY: &str = r#"
+void run_override_probe (int *trace)
+{
+  MetaWorkspaceManager manager = { 0 };
+#ifdef GR8_FORK
+  gr8_workspace_manager_state_init (&manager.state);
+#endif
+  override_trace = trace;
+  override_count = 0;
+  nested_update = FALSE;
+  meta_workspace_manager_update_workspace_layout (&manager, META_DISPLAY_TOPRIGHT, TRUE, 2, 3);
+  nested_update = TRUE;
+  meta_workspace_manager_override_workspace_layout (&manager, META_DISPLAY_BOTTOMLEFT, FALSE, 3, 2);
+  meta_workspace_manager_update_workspace_layout (&manager, META_DISPLAY_TOPRIGHT, FALSE, 3, 2);
+  meta_workspace_manager_override_workspace_layout (&manager, META_DISPLAY_TOPLEFT, FALSE, 4, 2);
+  g_assert_cmpint (override_count, ==, 8);
+#ifdef GR8_FORK
+  gr8_workspace_manager_state_finalize (&manager.state);
+#endif
+}
+
 void run_probe (const Input *test, Output *result)
 {
   input = test;
   output = result;
+#ifdef GR8_FORK
+  MetaWorkspaceManager manager;
+  gr8_workspace_manager_state_init (&manager.state);
+  gr8_workspace_manager_update_layout (&manager.state, (Gr8WorkspaceLayoutParameters) {
+    .rows = input->rows,
+    .columns = input->columns,
+    .corner = input->corner,
+    .vertical = input->vertical,
+  });
+#else
   MetaWorkspaceManager manager = {
     .rows_of_workspaces = input->rows,
     .columns_of_workspaces = input->columns,
     .starting_corner = input->corner,
     .vertical_workspaces = input->vertical,
   };
+#endif
   MetaWorkspace from = { .manager = &manager, .index = input->from };
   MetaWorkspace to = { .manager = &manager, .index = input->to };
   MetaWorkspaceLayout layout;
@@ -437,5 +533,8 @@ void run_probe (const Input *test, Output *result)
       (input->to >= 0 && input->to < input->count && input->to < layout.grid_area))
     workspace_switch_sound (&from, &to);
   meta_workspace_manager_free_workspace_layout (&layout);
+#ifdef GR8_FORK
+  gr8_workspace_manager_state_finalize (&manager.state);
+#endif
 }
 "#;

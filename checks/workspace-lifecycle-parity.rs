@@ -67,8 +67,16 @@ fn adapter(path: &Path, name: &str, source: &str, start: &str) {
     ]
     .map(|symbol| format!("#define {symbol} {name}_{symbol}\n"))
     .concat();
-    fs::write(path, format!("{remap}{HEADER}{start}{functions}{BODY}"))
-        .expect("write fixture in ignored build directory");
+    let variant = if name == "fork" {
+        "#define GR8_FORK 1\n"
+    } else {
+        ""
+    };
+    fs::write(
+        path,
+        format!("{remap}{variant}{HEADER}{start}{functions}{BODY}"),
+    )
+    .expect("write fixture in ignored build directory");
 }
 
 fn prepare() -> CString {
@@ -108,6 +116,7 @@ fn prepare() -> CString {
     assert!(
         Command::new(compiler)
             .args(["-std=c17", "-O2", "-shared", "-fPIC", "-Wl,-z,defs"])
+            .arg("-Imutter/src")
             .arg(directory.join("original.c"))
             .arg(directory.join("fork.c"))
             .arg(object)
@@ -245,6 +254,9 @@ fn main() {
 
 const HEADER: &str = r#"
 #include <glib-object.h>
+#ifdef GR8_FORK
+#include "core/workspace-manager-state.h"
+#endif
 #include <stdarg.h>
 typedef struct { guint action, subject, argument; } Step;
 typedef struct { guint initial_count, initial_active, dynamic, nested, count; Step steps[40]; } Input;
@@ -257,7 +269,11 @@ struct _MetaWorkspaceManager {
   GList *workspaces;
   MetaWorkspace *active_workspace;
   MetaDisplay *display;
-  guint64 lifecycle_generation, activation_generation;
+#ifdef GR8_FORK
+  Gr8WorkspaceManagerState state;
+#else
+  guint64 activation_generation;
+#endif
 };
 struct _MetaWorkspace {
   MetaWorkspaceManager *manager;
@@ -314,7 +330,11 @@ static MetaWorkspace *meta_workspace_manager_get_workspace_by_index (MetaWorkspa
   return g_list_nth_data (manager->workspaces, index);
 }
 static guint64 meta_workspace_get_switch_generation (MetaWorkspaceManager *manager) {
+#ifdef GR8_FORK
+  return gr8_workspace_manager_get_generations (&manager->state).activation;
+#else
   return manager->activation_generation;
+#endif
 }
 static void emit_signal (MetaWorkspaceManager *manager, guint signal, guint detail, ...) {
   if (signal == workspace_manager_signals[ACTIVE_WORKSPACE_CHANGED]) {
@@ -363,7 +383,11 @@ static void meta_workspace_activate (MetaWorkspace *workspace, guint32 timestamp
   MetaWorkspaceManager *manager = workspace->manager;
   g_assert (g_list_find (manager->workspaces, workspace));
   manager->active_workspace = workspace;
+#ifdef GR8_FORK
+  gr8_workspace_manager_advance_activation (&manager->state);
+#else
   manager->activation_generation++;
+#endif
   record (ACTIVATE, workspace->id, timestamp);
   emit_signal (manager, workspace_manager_signals[ACTIVE_WORKSPACE_CHANGED], 0);
 }
@@ -421,6 +445,9 @@ void run_probe (const Input *test, Output *result)
   nested_fired = FALSE;
   MetaDisplay display = { 0 };
   MetaWorkspaceManager manager = { .display = &display };
+#ifdef GR8_FORK
+  gr8_workspace_manager_state_init (&manager.state);
+#endif
   for (guint index = 0; index < input->initial_count; index++) {
     MetaWorkspace *workspace = meta_workspace_new (&manager);
     MetaWindow *window = &windows[next_window++];
@@ -456,5 +483,8 @@ void run_probe (const Input *test, Output *result)
   for (GList *link = manager.workspaces; link; link = link->next)
     g_list_free (((MetaWorkspace *) link->data)->windows);
   g_list_free (manager.workspaces);
+#ifdef GR8_FORK
+  gr8_workspace_manager_state_finalize (&manager.state);
+#endif
 }
 "#;

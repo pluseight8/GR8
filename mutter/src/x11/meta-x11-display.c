@@ -2203,7 +2203,7 @@ meta_x11_display_update_workspace_layout (MetaX11Display *x11_display)
   uint32_t *list;
   int n_items;
 
-  if (workspace_manager->workspace_layout_overridden)
+  if (gr8_workspace_manager_layout_overridden (&workspace_manager->state))
     return;
 
   list = NULL;

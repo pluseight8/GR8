@@ -100,6 +100,7 @@ meta_workspace_manager_finalize (GObject *object)
   while (workspace_manager->workspaces)
     meta_workspace_remove (workspace_manager->workspaces->data);
 
+  gr8_workspace_manager_state_finalize (&workspace_manager->state);
   G_OBJECT_CLASS (meta_workspace_manager_parent_class)->finalize (object);
 }
 
@@ -191,6 +192,7 @@ meta_workspace_manager_class_init (MetaWorkspaceManagerClass *klass)
 static void
 meta_workspace_manager_init (MetaWorkspaceManager *workspace_manager)
 {
+  gr8_workspace_manager_state_init (&workspace_manager->state);
 }
 
 void
@@ -216,10 +218,6 @@ meta_workspace_manager_new (MetaDisplay *display)
   workspace_manager->display = display;
   workspace_manager->active_workspace = NULL;
   workspace_manager->workspaces = NULL;
-  workspace_manager->rows_of_workspaces = 1;
-  workspace_manager->columns_of_workspaces = -1;
-  workspace_manager->vertical_workspaces = FALSE;
-  workspace_manager->starting_corner = META_DISPLAY_TOPLEFT;
 
   /* This is the default layout extracted from default
    * variable values in update_num_workspaces ()
@@ -397,6 +395,7 @@ apply_workspace_lifecycle (gpointer                    data,
   MetaWorkspaceManager *manager = lifecycle->manager;
   MetaDisplay *display = lifecycle->display;
   Gr8WorkspaceLifecycleState state = { .index = -1 };
+  Gr8WorkspaceGenerations generations;
 
   if (display->closing != lifecycle->closing)
     return state;
@@ -511,9 +510,10 @@ apply_workspace_lifecycle (gpointer                    data,
     return state;
 
   state.flags |= GR8_WORKSPACE_LIFECYCLE_LIVE;
-  if (manager->lifecycle_generation == lifecycle->generation)
+  generations = gr8_workspace_manager_get_generations (&manager->state);
+  if (generations.lifecycle == lifecycle->generation)
     state.flags |= GR8_WORKSPACE_LIFECYCLE_CURRENT;
-  if (meta_workspace_get_switch_generation (manager) != lifecycle->activation_generation)
+  if (generations.activation != lifecycle->activation_generation)
     state.flags |= GR8_WORKSPACE_LIFECYCLE_NEWER_ACTIVATION;
 
   state.index = g_list_index (manager->workspaces, lifecycle->subject);
@@ -555,7 +555,7 @@ run_workspace_lifecycle (MetaWorkspaceManager       *manager,
     .affected = affected,
     .created = created,
     .timestamp = timestamp,
-    .generation = ++manager->lifecycle_generation,
+    .generation = gr8_workspace_manager_advance_lifecycle (&manager->state),
     .activation_generation = meta_workspace_get_switch_generation (manager),
     .closing = manager->display->closing,
     .action = action,
@@ -668,7 +668,7 @@ apply_workspace_reorder (gpointer                  data,
         int first = MIN (reorder->original_index, index);
         int last = MAX (reorder->original_index, index);
 
-        manager->lifecycle_generation++;
+        gr8_workspace_manager_advance_lifecycle (&manager->state);
         manager->workspaces = g_list_delete_link (manager->workspaces, node);
         manager->workspaces = g_list_insert (manager->workspaces,
                                              reorder->workspace, index);
@@ -760,24 +760,23 @@ meta_workspace_manager_update_workspace_layout (MetaWorkspaceManager *workspace_
                                                 int                   n_rows,
                                                 int                   n_columns)
 {
+  Gr8WorkspaceLayoutParameters layout = {
+    .rows = n_rows,
+    .columns = n_columns,
+    .corner = starting_corner,
+    .vertical = vertical_layout != FALSE,
+  };
+
   g_return_if_fail (META_IS_WORKSPACE_MANAGER (workspace_manager));
   g_return_if_fail (n_rows > 0 || n_columns > 0);
   g_return_if_fail (n_rows != 0 && n_columns != 0);
 
-  if (workspace_manager->workspace_layout_overridden)
+  if (!gr8_workspace_manager_update_layout (&workspace_manager->state, layout))
     return;
-
-  workspace_manager->vertical_workspaces = vertical_layout != FALSE;
-  workspace_manager->starting_corner = starting_corner;
-  workspace_manager->rows_of_workspaces = n_rows;
-  workspace_manager->columns_of_workspaces = n_columns;
 
   meta_topic (META_DEBUG_WORKSPACES,
               "Workspace layout rows = %d cols = %d orientation = %d starting corner = %u",
-              workspace_manager->rows_of_workspaces,
-              workspace_manager->columns_of_workspaces,
-              workspace_manager->vertical_workspaces,
-              workspace_manager->starting_corner);
+              layout.rows, layout.columns, layout.vertical, layout.corner);
   g_object_notify (G_OBJECT (workspace_manager), "layout-columns");
   g_object_notify (G_OBJECT (workspace_manager), "layout-rows");
 }
@@ -802,7 +801,7 @@ meta_workspace_manager_override_workspace_layout (MetaWorkspaceManager *workspac
                                                   int                   n_rows,
                                                   int                   n_columns)
 {
-  workspace_manager->workspace_layout_overridden = FALSE;
+  gr8_workspace_manager_set_layout_overridden (&workspace_manager->state, FALSE);
 
   meta_workspace_manager_update_workspace_layout (workspace_manager,
                                                   starting_corner,
@@ -810,7 +809,7 @@ meta_workspace_manager_override_workspace_layout (MetaWorkspaceManager *workspac
                                                   n_rows,
                                                   n_columns);
 
-  workspace_manager->workspace_layout_overridden = TRUE;
+  gr8_workspace_manager_set_layout_overridden (&workspace_manager->state, TRUE);
 }
 
 #ifdef WITH_VERBOSE_MODE
@@ -832,15 +831,6 @@ meta_workspace_manager_corner_to_string (MetaDisplayCorner corner)
   return "Unknown";
 }
 #endif /* WITH_VERBOSE_MODE */
-
-typedef struct
-{
-  int rows;
-  int columns;
-  int workspaces;
-  guint corner;
-  gboolean vertical;
-} Gr8WorkspaceGrid;
 
 typedef struct
 {
@@ -877,39 +867,30 @@ G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWorkspaceLayout, current_col) ==
                  4 * sizeof (int) + sizeof (int *));
 
 __attribute__ ((visibility ("hidden")))
-MetaWorkspaceLayout gr8_workspace_layout_build (Gr8WorkspaceGrid grid,
-                                                int              current,
-                                                int *          (*allocate) (gsize));
+MetaWorkspaceLayout gr8_workspace_layout_build (const Gr8WorkspaceManagerState *state,
+                                                int                            num_workspaces,
+                                                int                            current,
+                                                int *                        (*allocate) (gsize));
 
 __attribute__ ((visibility ("hidden")))
-Gr8WorkspaceNeighbor gr8_workspace_layout_neighbor (Gr8WorkspaceGrid grid,
-                                                   int              current,
-                                                   int              direction,
-                                                   gboolean         ltr);
+Gr8WorkspaceNeighbor gr8_workspace_layout_neighbor (const Gr8WorkspaceManagerState *state,
+                                                    int                            num_workspaces,
+                                                    int                            current,
+                                                    int                            direction,
+                                                    gboolean                       ltr);
 
 __attribute__ ((visibility ("hidden")))
-int gr8_workspace_layout_switch_direction (Gr8WorkspaceGrid grid,
-                                           int              from,
-                                           int              to,
-                                           gboolean         rtl);
+int gr8_workspace_layout_switch_direction (const Gr8WorkspaceManagerState *state,
+                                            int                            num_workspaces,
+                                            int                            from,
+                                            int                            to,
+                                            gboolean                       rtl);
 
 __attribute__ ((visibility ("hidden")))
-Gr8WorkspaceSoundDirection gr8_workspace_layout_sound_direction (Gr8WorkspaceGrid grid,
-                                                                 int              from,
-                                                                 int              to);
-
-static Gr8WorkspaceGrid
-get_workspace_grid (MetaWorkspaceManager *workspace_manager,
-                    int                   num_workspaces)
-{
-  return (Gr8WorkspaceGrid) {
-    .rows = workspace_manager->rows_of_workspaces,
-    .columns = workspace_manager->columns_of_workspaces,
-    .workspaces = num_workspaces,
-    .corner = workspace_manager->starting_corner,
-    .vertical = workspace_manager->vertical_workspaces,
-  };
-}
+Gr8WorkspaceSoundDirection gr8_workspace_layout_sound_direction (const Gr8WorkspaceManagerState *state,
+                                                                  int                            num_workspaces,
+                                                                  int                            from,
+                                                                  int                            to);
 
 static int *
 allocate_workspace_grid (gsize area)
@@ -923,22 +904,23 @@ meta_workspace_manager_calc_workspace_layout (MetaWorkspaceManager *workspace_ma
                                               int                   current_space,
                                               MetaWorkspaceLayout  *layout)
 {
-  *layout = gr8_workspace_layout_build (get_workspace_grid (workspace_manager, num_workspaces),
+  *layout = gr8_workspace_layout_build (&workspace_manager->state, num_workspaces,
                                         current_space,
                                         allocate_workspace_grid);
-
-  meta_topic (META_DEBUG_WORKSPACES,
-              "Getting layout rows = %d cols = %d current = %d "
-              "num_spaces = %d vertical = %s corner = %s",
-              layout->rows, layout->cols, current_space, num_workspaces,
-              workspace_manager->vertical_workspaces ? "(true)" : "(false)",
-              meta_workspace_manager_corner_to_string (workspace_manager->starting_corner));
 
 #ifdef WITH_VERBOSE_MODE
   if (meta_is_topic_enabled (META_DEBUG_WORKSPACES))
     {
+      Gr8WorkspaceLayoutParameters parameters = gr8_workspace_manager_get_layout (&workspace_manager->state);
       g_autoptr (GString) str = NULL;
       int r, c;
+
+      meta_topic (META_DEBUG_WORKSPACES,
+                  "Getting layout rows = %d cols = %d current = %d "
+                  "num_spaces = %d vertical = %s corner = %s",
+                  layout->rows, layout->cols, current_space, num_workspaces,
+                  parameters.vertical ? "(true)" : "(false)",
+                  meta_workspace_manager_corner_to_string (parameters.corner));
 
       str = g_string_new ("Workspace layout:");
       r = 0;
@@ -984,7 +966,7 @@ meta_workspace_manager_get_neighbor_index (MetaWorkspaceManager *workspace_manag
   int num_workspaces =
     meta_workspace_manager_get_n_workspaces (workspace_manager);
   Gr8WorkspaceNeighbor neighbor =
-    gr8_workspace_layout_neighbor (get_workspace_grid (workspace_manager, num_workspaces),
+    gr8_workspace_layout_neighbor (&workspace_manager->state, num_workspaces,
                                    current, direction, ltr);
 
   if (neighbor.index >= num_workspaces)
@@ -1007,8 +989,7 @@ meta_workspace_manager_get_switch_direction (MetaWorkspaceManager *workspace_man
   int num_workspaces =
     meta_workspace_manager_get_n_workspaces (workspace_manager);
 
-  return gr8_workspace_layout_switch_direction (get_workspace_grid (workspace_manager,
-                                                                    num_workspaces),
+  return gr8_workspace_layout_switch_direction (&workspace_manager->state, num_workspaces,
                                                 from, to, rtl);
 }
 
@@ -1021,7 +1002,7 @@ meta_workspace_manager_get_switch_sound_direction (MetaWorkspaceManager *workspa
   int num_workspaces =
     meta_workspace_manager_get_n_workspaces (workspace_manager);
   Gr8WorkspaceSoundDirection result =
-    gr8_workspace_layout_sound_direction (get_workspace_grid (workspace_manager, num_workspaces),
+    gr8_workspace_layout_sound_direction (&workspace_manager->state, num_workspaces,
                                           from, to);
 
   *direction = result.direction;
@@ -1183,7 +1164,7 @@ meta_workspace_manager_get_layout_columns (MetaWorkspaceManager *workspace_manag
 {
   g_return_val_if_fail (META_IS_WORKSPACE_MANAGER (workspace_manager), -1);
 
-  return workspace_manager->columns_of_workspaces;
+  return gr8_workspace_manager_get_layout (&workspace_manager->state).columns;
 }
 
 int
@@ -1191,5 +1172,5 @@ meta_workspace_manager_get_layout_rows (MetaWorkspaceManager *workspace_manager)
 {
   g_return_val_if_fail (META_IS_WORKSPACE_MANAGER (workspace_manager), -1);
 
-  return workspace_manager->rows_of_workspaces;
+  return gr8_workspace_manager_get_layout (&workspace_manager->state).rows;
 }
