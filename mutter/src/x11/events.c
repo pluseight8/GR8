@@ -964,7 +964,7 @@ handle_input_xevent (MetaX11Display *x11_display,
                           "Focus got set to None, probably due to "
                           "brain-damage in the X protocol (see bug "
                           "125492).  Setting the default focus window.");
-              meta_workspace_focus_default_window (workspace_manager->active_workspace,
+              meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager),
                                                    NULL,
                                                    meta_x11_display_get_current_time_roundtrip (x11_display));
             }
@@ -976,7 +976,7 @@ handle_input_xevent (MetaX11Display *x11_display,
                           "Focus got set to root window, probably due to "
                           "gnome-session logout dialog usage (see bug "
                           "153220).  Setting the default focus window.");
-              meta_workspace_focus_default_window (workspace_manager->active_workspace,
+              meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager),
                                                    NULL,
                                                    meta_x11_display_get_current_time_roundtrip (x11_display));
             }
@@ -1484,14 +1484,14 @@ handle_other_xevent (MetaX11Display *x11_display,
           if (window->minimized && !frame_was_receiver)
             {
               meta_window_unminimize (window);
-              if (window->workspace != workspace_manager->active_workspace)
+              if (window->workspace != meta_workspace_manager_get_active_workspace (workspace_manager))
                 {
                   meta_topic (META_DEBUG_X11,
                               "Changing workspace due to MapRequest "
                               "mapped = %d minimized = %d",
                               window->mapped, window->minimized);
                   meta_window_change_workspace (window,
-                                                workspace_manager->active_workspace);
+                                                meta_workspace_manager_get_active_workspace (workspace_manager));
                 }
             }
         }
@@ -1685,7 +1685,7 @@ handle_other_xevent (MetaX11Display *x11_display,
                   else
                     {
                       meta_workspace_manager_unshow_desktop (workspace_manager);
-                      meta_workspace_focus_default_window (workspace_manager->active_workspace, NULL, timestamp);
+                      meta_workspace_focus_default_window (meta_workspace_manager_get_active_workspace (workspace_manager), NULL, timestamp);
                     }
                 }
               else if (event->xclient.message_type ==

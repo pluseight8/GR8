@@ -93,12 +93,13 @@ static void
 meta_workspace_manager_finalize (GObject *object)
 {
   MetaWorkspaceManager *workspace_manager = META_WORKSPACE_MANAGER (object);
+  MetaWorkspace *workspace;
 
   meta_prefs_remove_listener (prefs_changed_callback, workspace_manager);
 
-  workspace_manager->active_workspace = NULL;
-  while (workspace_manager->workspaces)
-    meta_workspace_remove (workspace_manager->workspaces->data);
+  gr8_workspace_collection_set_active (&workspace_manager->state, NULL);
+  while ((workspace = meta_workspace_manager_get_workspace_by_index (workspace_manager, 0)))
+    meta_workspace_remove (workspace);
 
   gr8_workspace_manager_state_finalize (&workspace_manager->state);
   G_OBJECT_CLASS (meta_workspace_manager_parent_class)->finalize (object);
@@ -195,18 +196,33 @@ meta_workspace_manager_init (MetaWorkspaceManager *workspace_manager)
   gr8_workspace_manager_state_init (&workspace_manager->state);
 }
 
+static gpointer
+ref_workspace (gconstpointer workspace,
+               gpointer      user_data)
+{
+  return g_object_ref ((gpointer) workspace);
+}
+
+GList *
+meta_workspace_manager_ref_snapshot (MetaWorkspaceManager *manager)
+{
+  /* The collection holds an ordinary GObject reference to every entry. */
+  return g_list_copy_deep (meta_workspace_manager_get_workspaces (manager),
+                           ref_workspace, NULL);
+}
+
 void
 meta_workspace_manager_reload_work_areas (MetaWorkspaceManager *workspace_manager)
 {
-  g_autolist (GObject) workspaces = g_list_copy (workspace_manager->workspaces);
-  GList *l;
+  g_autoptr (MetaWorkspaceManager) hold_manager = g_object_ref (workspace_manager);
+  g_autolist (GObject) workspaces = meta_workspace_manager_ref_snapshot (workspace_manager);
 
-  /* Invalidation can release the last snapshot reference to a monitor.
-   * Keep the workspace iteration safe across any resulting callbacks. */
-  for (l = workspaces; l; l = l->next)
-    g_object_ref (l->data);
-  for (l = workspaces; l; l = l->next)
-    meta_workspace_invalidate_work_area (l->data);
+  /* Invalidation can release the last snapshot reference to a monitor. */
+  for (GList *l = workspaces; l; l = l->next)
+    {
+      if (meta_workspace_manager_has_workspace (hold_manager, l->data))
+        meta_workspace_invalidate_work_area (l->data);
+    }
 }
 
 MetaWorkspaceManager *
@@ -217,8 +233,6 @@ meta_workspace_manager_new (MetaDisplay *display)
   workspace_manager = g_object_new (META_TYPE_WORKSPACE_MANAGER, NULL);
 
   workspace_manager->display = display;
-  workspace_manager->active_workspace = NULL;
-  workspace_manager->workspaces = NULL;
 
   /* This is the default layout extracted from default
    * variable values in update_num_workspaces ()
@@ -258,7 +272,8 @@ meta_workspace_manager_init_workspaces (MetaWorkspaceManager *workspace_manager)
 
   meta_workspace_manager_update_num_workspaces (workspace_manager, META_CURRENT_TIME, num);
 
-  meta_workspace_activate (workspace_manager->workspaces->data, META_CURRENT_TIME);
+  meta_workspace_activate (meta_workspace_manager_get_workspace_by_index (workspace_manager, 0),
+                           META_CURRENT_TIME);
 
   meta_workspace_manager_reload_work_areas (workspace_manager);
 }
@@ -266,7 +281,7 @@ meta_workspace_manager_init_workspaces (MetaWorkspaceManager *workspace_manager)
 int
 meta_workspace_manager_get_n_workspaces (MetaWorkspaceManager *workspace_manager)
 {
-  return g_list_length (workspace_manager->workspaces);
+  return gr8_workspace_collection_count (&workspace_manager->state);
 }
 
 /**
@@ -285,7 +300,7 @@ MetaWorkspace *
 meta_workspace_manager_get_workspace_by_index (MetaWorkspaceManager *workspace_manager,
                                                int                   idx)
 {
-  return g_list_nth_data (workspace_manager->workspaces, idx);
+  return gr8_workspace_collection_at (&workspace_manager->state, idx);
 }
 
 typedef enum
@@ -417,7 +432,7 @@ apply_workspace_lifecycle (gpointer                    data,
         break;
       }
     case GR8_WORKSPACE_LIFECYCLE_ACTIVATE_SUBJECT:
-      if (g_list_find (manager->workspaces, lifecycle->subject))
+      if (meta_workspace_manager_has_workspace (manager, lifecycle->subject))
         meta_workspace_activate (lifecycle->subject, lifecycle->timestamp);
       break;
     case GR8_WORKSPACE_LIFECYCLE_SELECT_NEIGHBOR:
@@ -425,26 +440,27 @@ apply_workspace_lifecycle (gpointer                    data,
                     meta_workspace_manager_get_workspace_by_index (manager, index));
       break;
     case GR8_WORKSPACE_LIFECYCLE_RELOCATE:
-      if (g_list_find (manager->workspaces, lifecycle->subject) &&
-          g_list_find (manager->workspaces, lifecycle->replacement))
+      if (meta_workspace_manager_has_workspace (manager, lifecycle->subject) &&
+          meta_workspace_manager_has_workspace (manager, lifecycle->replacement))
         meta_workspace_relocate_windows (lifecycle->subject, lifecycle->replacement);
       break;
     case GR8_WORKSPACE_LIFECYCLE_ACTIVATE_REPLACEMENT:
-      if (g_list_find (manager->workspaces, lifecycle->replacement))
+      if (meta_workspace_manager_has_workspace (manager, lifecycle->replacement))
         meta_workspace_activate (lifecycle->replacement, lifecycle->timestamp);
       break;
     case GR8_WORKSPACE_LIFECYCLE_DETACH:
       {
         MetaWorkspace *workspace = lifecycle->subject;
-        GList *link = g_list_find (manager->workspaces, workspace);
+        GList *workspaces = meta_workspace_manager_get_workspaces (manager);
+        GList *link = g_list_find (workspaces, workspace);
 
-        if (!link || workspace == manager->active_workspace ||
+        if (!link || workspace == meta_workspace_manager_get_active_workspace (manager) ||
             (!link->prev && !link->next) || !workspace_has_only_sticky_windows (workspace))
           break;
 
         if (lifecycle->action == GR8_WORKSPACE_LIFECYCLE_REMOVE)
           {
-            lifecycle->removed_index = g_list_position (manager->workspaces, link);
+            lifecycle->removed_index = g_list_position (workspaces, link);
             if (lifecycle->removed_index < meta_workspace_manager_get_active_workspace_index (manager))
               state.flags |= GR8_WORKSPACE_LIFECYCLE_ACTIVE_INDEX_CHANGED;
 
@@ -464,7 +480,7 @@ apply_workspace_lifecycle (gpointer                    data,
       {
         MetaWorkspace *workspace = g_ptr_array_index (lifecycle->affected, index);
 
-        if (g_list_find (manager->workspaces, workspace))
+        if (meta_workspace_manager_has_workspace (manager, workspace))
           meta_workspace_index_changed (workspace);
         break;
       }
@@ -473,7 +489,7 @@ apply_workspace_lifecycle (gpointer                    data,
       break;
     case GR8_WORKSPACE_LIFECYCLE_ADDED:
       {
-        int position = g_list_index (manager->workspaces, lifecycle->subject);
+        int position = gr8_workspace_collection_index (&manager->state, lifecycle->subject);
 
         if (position >= 0)
           g_signal_emit (manager, workspace_manager_signals[WORKSPACE_ADDED], 0, position);
@@ -488,7 +504,7 @@ apply_workspace_lifecycle (gpointer                    data,
       break;
     case GR8_WORKSPACE_LIFECYCLE_CAPTURE_TAIL:
       {
-        GList *anchor = g_list_nth (manager->workspaces, index);
+        GList *anchor = g_list_nth (meta_workspace_manager_get_workspaces (manager), index);
 
         if (anchor)
           {
@@ -501,7 +517,7 @@ apply_workspace_lifecycle (gpointer                    data,
       g_set_object (&lifecycle->subject, g_ptr_array_index (lifecycle->affected, index));
       break;
     case GR8_WORKSPACE_LIFECYCLE_INSPECT_ACTIVE_TAIL:
-      if (g_ptr_array_find (lifecycle->affected, manager->active_workspace, NULL))
+      if (g_ptr_array_find (lifecycle->affected, meta_workspace_manager_get_active_workspace (manager), NULL))
         state.flags |= GR8_WORKSPACE_LIFECYCLE_ACTIVE_IN_TAIL;
       break;
     case GR8_WORKSPACE_LIFECYCLE_SELECT_CREATED_WORKSPACE:
@@ -519,18 +535,18 @@ apply_workspace_lifecycle (gpointer                    data,
   if (generations.activation != lifecycle->activation_generation)
     state.flags |= GR8_WORKSPACE_LIFECYCLE_NEWER_ACTIVATION;
 
-  state.index = g_list_index (manager->workspaces, lifecycle->subject);
+  state.index = gr8_workspace_collection_index (&manager->state, lifecycle->subject);
   if (state.index >= 0)
     {
       state.flags |= GR8_WORKSPACE_LIFECYCLE_MEMBER;
-      if (manager->active_workspace == lifecycle->subject)
+      if (meta_workspace_manager_get_active_workspace (manager) == lifecycle->subject)
         state.flags |= GR8_WORKSPACE_LIFECYCLE_ACTIVE;
       if (lifecycle->action != GR8_WORKSPACE_LIFECYCLE_APPEND &&
           workspace_has_only_sticky_windows (lifecycle->subject))
         state.flags |= GR8_WORKSPACE_LIFECYCLE_EMPTY;
     }
 
-  if (g_list_find (manager->workspaces, lifecycle->replacement))
+  if (meta_workspace_manager_has_workspace (manager, lifecycle->replacement))
     state.flags |= GR8_WORKSPACE_LIFECYCLE_REPLACEMENT_MEMBER;
   if (!meta_prefs_get_dynamic_workspaces ())
     state.flags |= GR8_WORKSPACE_LIFECYCLE_STATIC;
@@ -578,8 +594,8 @@ meta_workspace_manager_remove_workspace (MetaWorkspaceManager *workspace_manager
                                          MetaWorkspace        *workspace,
                                          guint32               timestamp)
 {
-  if (!g_list_find (workspace_manager->workspaces, workspace) ||
-      !workspace_manager->workspaces->next)
+  if (!meta_workspace_manager_has_workspace (workspace_manager, workspace) ||
+      meta_workspace_manager_get_n_workspaces (workspace_manager) <= 1)
     return;
 
   run_workspace_lifecycle (workspace_manager, workspace, timestamp, GR8_WORKSPACE_LIFECYCLE_REMOVE, 0);
@@ -667,21 +683,20 @@ apply_workspace_reorder (gpointer                  data,
     {
     case GR8_WORKSPACE_REORDER_COMMIT:
       {
-        GList *node = g_list_find (manager->workspaces, reorder->workspace);
+        GList *workspaces;
         int first = MIN (reorder->original_index, index);
         int last = MAX (reorder->original_index, index);
 
+        if (!gr8_workspace_collection_reorder (&manager->state, reorder->workspace, index))
+          return state;
         gr8_workspace_manager_advance_lifecycle (&manager->state);
-        manager->workspaces = g_list_delete_link (manager->workspaces, node);
-        manager->workspaces = g_list_insert (manager->workspaces,
-                                             reorder->workspace, index);
 
         /* Pin the affected identities before a signal can remove or
          * rearrange their GList links.
          */
-        node = g_list_nth (manager->workspaces, first);
-        capture_workspace_links (reorder->affected, node,
-                                 g_list_nth (manager->workspaces, last + 1), FALSE);
+        workspaces = meta_workspace_manager_get_workspaces (manager);
+        capture_workspace_links (reorder->affected, g_list_nth (workspaces, first),
+                                 g_list_nth (workspaces, last + 1), FALSE);
 
         state.affected = reorder->affected->len;
         state.active_index = meta_workspace_manager_get_active_workspace_index (manager);
@@ -694,7 +709,7 @@ apply_workspace_reorder (gpointer                  data,
       {
         MetaWorkspace *workspace = g_ptr_array_index (reorder->affected, index);
 
-        if (g_list_find (manager->workspaces, workspace))
+        if (meta_workspace_manager_has_workspace (manager, workspace))
           meta_workspace_index_changed (workspace);
         break;
       }
@@ -736,9 +751,9 @@ meta_workspace_manager_reorder_workspace (MetaWorkspaceManager *workspace_manage
 
   g_return_if_fail (META_IS_WORKSPACE_MANAGER (workspace_manager));
   g_return_if_fail (new_index >= 0 &&
-                    new_index < g_list_length (workspace_manager->workspaces));
+                    new_index < meta_workspace_manager_get_n_workspaces (workspace_manager));
 
-  index = g_list_index (workspace_manager->workspaces, workspace);
+  index = gr8_workspace_collection_index (&workspace_manager->state, workspace);
   g_return_if_fail (index >= 0);
 
   hold_manager = g_object_ref (workspace_manager);
@@ -1037,7 +1052,7 @@ void
 meta_workspace_manager_minimize_all_on_active_workspace_except (MetaWorkspaceManager *workspace_manager,
                                                                 MetaWindow           *keep)
 {
-  MetaWorkspace *workspace = workspace_manager->active_workspace;
+  MetaWorkspace *workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
   g_autoptr (GObject) hold_workspace = g_object_ref (G_OBJECT (workspace));
   g_autolist (GObject) windows = meta_workspace_ref_member_snapshot (workspace);
 
@@ -1057,17 +1072,17 @@ meta_workspace_manager_show_desktop (MetaWorkspaceManager *workspace_manager,
 {
   g_autolist (GObject) mru = NULL;
 
-  if (workspace_manager->active_workspace->showing_desktop)
+  if (meta_workspace_manager_get_active_workspace (workspace_manager)->showing_desktop)
     return;
 
-  workspace_manager->active_workspace->showing_desktop = TRUE;
+  meta_workspace_manager_get_active_workspace (workspace_manager)->showing_desktop = TRUE;
 
   queue_windows_showing (workspace_manager);
 
   /* Focus the most recently used META_WINDOW_DESKTOP window, if there is one;
    * see bug 159257.
    */
-  mru = meta_workspace_ref_mru_snapshot (workspace_manager->active_workspace);
+  mru = meta_workspace_ref_mru_snapshot (meta_workspace_manager_get_active_workspace (workspace_manager));
   for (GList *l = mru; l; l = l->next)
     {
       MetaWindow *w = l->data;
@@ -1087,10 +1102,10 @@ meta_workspace_manager_show_desktop (MetaWorkspaceManager *workspace_manager,
 void
 meta_workspace_manager_unshow_desktop (MetaWorkspaceManager *workspace_manager)
 {
-  if (!workspace_manager->active_workspace->showing_desktop)
+  if (!meta_workspace_manager_get_active_workspace (workspace_manager)->showing_desktop)
     return;
 
-  workspace_manager->active_workspace->showing_desktop = FALSE;
+  meta_workspace_manager_get_active_workspace (workspace_manager)->showing_desktop = FALSE;
 
   queue_windows_showing (workspace_manager);
 
@@ -1108,13 +1123,13 @@ meta_workspace_manager_unshow_desktop (MetaWorkspaceManager *workspace_manager)
 GList *
 meta_workspace_manager_get_workspaces (MetaWorkspaceManager *workspace_manager)
 {
-  return workspace_manager->workspaces;
+  return gr8_workspace_collection_list (&workspace_manager->state);
 }
 
 int
 meta_workspace_manager_get_active_workspace_index (MetaWorkspaceManager *workspace_manager)
 {
-  MetaWorkspace *active = workspace_manager->active_workspace;
+  MetaWorkspace *active = meta_workspace_manager_get_active_workspace (workspace_manager);
 
   if (!active)
     return -1;
@@ -1131,7 +1146,7 @@ meta_workspace_manager_get_active_workspace_index (MetaWorkspaceManager *workspa
 MetaWorkspace *
 meta_workspace_manager_get_active_workspace (MetaWorkspaceManager *workspace_manager)
 {
-  return workspace_manager->active_workspace;
+  return gr8_workspace_collection_active (&workspace_manager->state);
 }
 
 void

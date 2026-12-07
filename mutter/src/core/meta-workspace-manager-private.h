@@ -37,15 +37,22 @@ struct _MetaWorkspaceManager
   GObject parent;
 
   MetaDisplay *display;
-  MetaWorkspace *active_workspace;
-
-  GList *workspaces;
 
   Gr8WorkspaceManagerState state;
   Gr8WorkspaceActivationScope *activation_scope;
 };
 
 MetaWorkspaceManager *meta_workspace_manager_new (MetaDisplay *display);
+
+/* Callers own the copied links and one reference per workspace. */
+GList *meta_workspace_manager_ref_snapshot (MetaWorkspaceManager *manager);
+
+static inline gboolean
+meta_workspace_manager_has_workspace (MetaWorkspaceManager *manager,
+                                      MetaWorkspace        *workspace)
+{
+  return gr8_workspace_collection_index (&manager->state, workspace) >= 0;
+}
 
 void meta_workspace_manager_update_workspace_layout (MetaWorkspaceManager *workspace_manager,
                                                      MetaDisplayCorner     starting_corner,

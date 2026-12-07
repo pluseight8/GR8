@@ -139,6 +139,7 @@ fn prepare() -> CString {
     let symbols = std::str::from_utf8(&symbols.stdout).expect("symbol names");
     assert!(!symbols.contains("gr8_workspace_lifecycle"));
     assert!(!symbols.contains("gr8_reorder_workspaces"));
+    assert!(!symbols.contains("gr8_workspace_collection_"));
     CString::new(library.as_os_str().as_encoded_bytes()).expect("shared library path")
 }
 
@@ -266,12 +267,12 @@ typedef struct _MetaWorkspaceManager MetaWorkspaceManager;
 typedef struct { int closing; } MetaDisplay;
 typedef struct { MetaWorkspace *workspace; gboolean on_all_workspaces; } MetaWindow;
 struct _MetaWorkspaceManager {
-  GList *workspaces;
-  MetaWorkspace *active_workspace;
   MetaDisplay *display;
 #ifdef GR8_FORK
   Gr8WorkspaceManagerState state;
 #else
+  GList *workspaces;
+  MetaWorkspace *active_workspace;
   guint64 activation_generation;
 #endif
 };
@@ -284,11 +285,13 @@ struct _MetaWorkspace {
 static void discard_ref (void *object) {}
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaWorkspaceManager, discard_ref)
 static void discard_gobject_ref (GObject **object) { *object = NULL; }
+static void discard_gobject_list (GList **list) { g_list_free (*list); }
 #undef G_OBJECT
 #define G_OBJECT(object) ((GObject *) (object))
 #define META_DISPLAY(object) ((MetaDisplay *) (object))
 #define META_IS_WORKSPACE_MANAGER(object) ((object) != NULL)
 #define glib_autoptr_cleanup_GObject discard_gobject_ref
+#define glib_listautoptr_cleanup_GObject discard_gobject_list
 #undef g_set_object
 #define g_set_object(dest, src) (*(dest) = (src))
 #undef g_clear_object
@@ -296,6 +299,9 @@ static void discard_gobject_ref (GObject **object) { *object = NULL; }
 #undef g_object_ref
 #define g_object_ref(object) (object)
 #define g_object_unref discard_ref
+static GList *meta_workspace_ref_member_snapshot (MetaWorkspace *workspace) {
+  return g_list_copy (workspace->windows);
+}
 
 enum { ACTIVE_WORKSPACE_CHANGED, WORKSPACE_ADDED, WORKSPACE_REMOVED, WORKSPACES_REORDERED };
 static guint workspace_manager_signals[] = { 1, 2, 3, 4 };
@@ -317,17 +323,59 @@ static void record (guint event, guint first, guint second) {
   g_assert (output->count < G_N_ELEMENTS (output->events));
   output->events[output->count++] = (event << 24) | (first << 12) | second;
 }
+static GList *meta_workspace_manager_get_workspaces (MetaWorkspaceManager *manager) {
+#ifdef GR8_FORK
+  return gr8_workspace_collection_list (&manager->state);
+#else
+  return manager->workspaces;
+#endif
+}
+static MetaWorkspace *meta_workspace_manager_get_active_workspace (MetaWorkspaceManager *manager) {
+#ifdef GR8_FORK
+  return gr8_workspace_collection_active (&manager->state);
+#else
+  return manager->active_workspace;
+#endif
+}
+static void set_active_workspace (MetaWorkspaceManager *manager, MetaWorkspace *workspace) {
+#ifdef GR8_FORK
+  gboolean installed = gr8_workspace_collection_set_active (&manager->state, workspace);
+  g_assert (installed);
+#else
+  manager->active_workspace = workspace;
+#endif
+}
 static int meta_workspace_index (MetaWorkspace *workspace) {
+#ifdef GR8_FORK
+  return gr8_workspace_collection_index (&workspace->manager->state, workspace);
+#else
   return g_list_index (workspace->manager->workspaces, workspace);
+#endif
+}
+static gboolean meta_workspace_manager_has_workspace (MetaWorkspaceManager *manager, MetaWorkspace *workspace) {
+#ifdef GR8_FORK
+  return gr8_workspace_collection_index (&manager->state, workspace) >= 0;
+#else
+  return g_list_find (meta_workspace_manager_get_workspaces (manager), workspace) != NULL;
+#endif
 }
 static int meta_workspace_manager_get_active_workspace_index (MetaWorkspaceManager *manager) {
-  return g_list_index (manager->workspaces, manager->active_workspace);
+  MetaWorkspace *workspace = meta_workspace_manager_get_active_workspace (manager);
+  return workspace ? meta_workspace_index (workspace) : -1;
 }
 static int meta_workspace_manager_get_n_workspaces (MetaWorkspaceManager *manager) {
+#ifdef GR8_FORK
+  return gr8_workspace_collection_count (&manager->state);
+#else
   return g_list_length (manager->workspaces);
+#endif
 }
 static MetaWorkspace *meta_workspace_manager_get_workspace_by_index (MetaWorkspaceManager *manager, int index) {
+#ifdef GR8_FORK
+  return gr8_workspace_collection_at (&manager->state, index);
+#else
   return g_list_nth_data (manager->workspaces, index);
+#endif
 }
 static guint64 meta_workspace_get_switch_generation (MetaWorkspaceManager *manager) {
 #ifdef GR8_FORK
@@ -338,7 +386,8 @@ static guint64 meta_workspace_get_switch_generation (MetaWorkspaceManager *manag
 }
 static void emit_signal (MetaWorkspaceManager *manager, guint signal, guint detail, ...) {
   if (signal == workspace_manager_signals[ACTIVE_WORKSPACE_CHANGED]) {
-    record (ACTIVE_SIGNAL, manager->active_workspace->id, meta_workspace_manager_get_active_workspace_index (manager));
+    record (ACTIVE_SIGNAL, meta_workspace_manager_get_active_workspace (manager)->id,
+            meta_workspace_manager_get_active_workspace_index (manager));
     if (input->nested == 1 && !nested_fired) {
       nested_fired = TRUE;
       meta_workspace_manager_remove_workspace (manager, &workspaces[2], 17);
@@ -375,14 +424,18 @@ static MetaWorkspace *meta_workspace_new (MetaWorkspaceManager *manager) {
   g_assert (created < G_N_ELEMENTS (workspaces));
   MetaWorkspace *workspace = &workspaces[created++];
   *workspace = (MetaWorkspace) { .manager = manager, .id = created };
+#ifdef GR8_FORK
+  gr8_workspace_collection_append (&manager->state, g_list_prepend (NULL, workspace));
+#else
   manager->workspaces = g_list_append (manager->workspaces, workspace);
+#endif
   record (CREATE, workspace->id, 0);
   return workspace;
 }
 static void meta_workspace_activate (MetaWorkspace *workspace, guint32 timestamp) {
   MetaWorkspaceManager *manager = workspace->manager;
-  g_assert (g_list_find (manager->workspaces, workspace));
-  manager->active_workspace = workspace;
+  g_assert (meta_workspace_manager_has_workspace (manager, workspace));
+  set_active_workspace (manager, workspace);
 #ifdef GR8_FORK
   gr8_workspace_manager_advance_activation (&manager->state);
 #else
@@ -407,9 +460,15 @@ static void meta_workspace_relocate_windows (MetaWorkspace *workspace, MetaWorks
 }
 static void meta_workspace_remove (MetaWorkspace *workspace) {
   MetaWorkspaceManager *manager = workspace->manager;
-  g_assert (workspace != manager->active_workspace && workspace->windows == NULL);
+  g_assert (workspace != meta_workspace_manager_get_active_workspace (manager) && workspace->windows == NULL);
   record (DETACH, workspace->id, 0);
+#ifdef GR8_FORK
+  GList *detached = gr8_workspace_collection_detach (&manager->state, workspace);
+  g_assert (detached && !detached->next && !detached->prev);
+  g_list_free_1 (detached);
+#else
   manager->workspaces = g_list_remove (manager->workspaces, workspace);
+#endif
 }
 static gboolean meta_prefs_get_dynamic_workspaces (void) { return input->dynamic; }
 static void meta_prefs_set_num_workspaces (int count) { record (PREFS, count, 0); }
@@ -419,18 +478,24 @@ static void meta_display_queue_workarea_recalc (MetaDisplay *display) { record (
 const BODY: &str = r#"
 static void checkpoint (MetaWorkspaceManager *manager, guint number)
 {
-  guint count = g_list_length (manager->workspaces);
-  g_assert (count > 0 && g_list_find (manager->workspaces, manager->active_workspace));
+  GList *workspaces = meta_workspace_manager_get_workspaces (manager);
+  MetaWorkspace *active = meta_workspace_manager_get_active_workspace (manager);
+  guint count = meta_workspace_manager_get_n_workspaces (manager);
+  g_assert (count > 0 && g_list_length (workspaces) == count && g_list_find (workspaces, active));
   record (CHECKPOINT, number, count);
-  record (CHECKPOINT, manager->active_workspace->id, meta_workspace_manager_get_active_workspace_index (manager));
-  for (GList *link = manager->workspaces; link; link = link->next) {
+  record (CHECKPOINT, active->id, meta_workspace_manager_get_active_workspace_index (manager));
+  GList *previous = NULL;
+  guint position = 0;
+  for (GList *link = workspaces; link; link = link->next) {
     MetaWorkspace *workspace = link->data;
+    g_assert (link->prev == previous && workspace == meta_workspace_manager_get_workspace_by_index (manager, position++));
     g_assert (!g_list_find (link->next, workspace));
     record (CHECKPOINT, workspace->id, g_list_length (workspace->windows));
+    previous = link;
   }
   for (guint index = 0; index < next_window; index++) {
     MetaWindow *window = &windows[index];
-    g_assert (g_list_find (manager->workspaces, window->workspace));
+    g_assert (g_list_find (workspaces, window->workspace));
     GList *link = g_list_find (window->workspace->windows, window);
     g_assert (link && !g_list_find (link->next, window));
     record (CHECKPOINT, index, window->workspace->id);
@@ -454,11 +519,11 @@ void run_probe (const Input *test, Output *result)
     *window = (MetaWindow) { .workspace = workspace };
     workspace->windows = g_list_prepend (workspace->windows, window);
   }
-  manager.active_workspace = g_list_nth_data (manager.workspaces, input->initial_active);
+  set_active_workspace (&manager, meta_workspace_manager_get_workspace_by_index (&manager, input->initial_active));
   for (guint index = 0; index < input->count; index++) {
     const Step *step = &input->steps[index];
     guint count = meta_workspace_manager_get_n_workspaces (&manager);
-    MetaWorkspace *subject = g_list_nth_data (manager.workspaces, step->subject % count);
+    MetaWorkspace *subject = meta_workspace_manager_get_workspace_by_index (&manager, step->subject % count);
     guint32 timestamp = index + 17;
     switch (step->action) {
     case 0: {
@@ -479,12 +544,19 @@ void run_probe (const Input *test, Output *result)
     checkpoint (&manager, index);
   }
   result->final_count = meta_workspace_manager_get_n_workspaces (&manager);
-  result->final_active = manager.active_workspace->id;
-  for (GList *link = manager.workspaces; link; link = link->next)
+  result->final_active = meta_workspace_manager_get_active_workspace (&manager)->id;
+  for (GList *link = meta_workspace_manager_get_workspaces (&manager); link; link = link->next)
     g_list_free (((MetaWorkspace *) link->data)->windows);
-  g_list_free (manager.workspaces);
 #ifdef GR8_FORK
+  set_active_workspace (&manager, NULL);
+  while (meta_workspace_manager_get_workspaces (&manager)) {
+    MetaWorkspace *workspace = meta_workspace_manager_get_workspace_by_index (&manager, 0);
+    GList *detached = gr8_workspace_collection_detach (&manager.state, workspace);
+    g_list_free_1 (detached);
+  }
   gr8_workspace_manager_state_finalize (&manager.state);
+#else
+  g_list_free (manager.workspaces);
 #endif
 }
 "#;

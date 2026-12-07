@@ -72,6 +72,9 @@ typedef guint MetaClientType;
 const FIXTURE: &str = r#"
 typedef struct { guint id; } MetaWorkspace;
 typedef struct { MetaWorkspace *active_workspace; } MetaWorkspaceManager;
+static MetaWorkspace *meta_workspace_manager_get_active_workspace (MetaWorkspaceManager *manager) {
+  return manager->active_workspace;
+}
 typedef struct {
   guint32 last_focus_time, last_user_time;
   MetaWorkspaceManager *workspace_manager;

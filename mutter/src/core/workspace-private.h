@@ -47,7 +47,6 @@ struct _MetaWorkspace
 
   Gr8WorkspaceMembers *members;
 
-  GList  *list_containing_self;
 
   Gr8WorkAreaCache *work_area_cache;
 

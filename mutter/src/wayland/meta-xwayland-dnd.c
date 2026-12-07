@@ -780,7 +780,7 @@ pick_drop_surface (MetaWaylandCompositor *compositor,
   MetaContext *context = meta_wayland_compositor_get_context (compositor);
   MetaDisplay *display = meta_context_get_display (context);
   MetaWorkspaceManager *workspace_manager = display->workspace_manager;
-  MetaWorkspace *workspace = workspace_manager->active_workspace;
+  MetaWorkspace *workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
   MetaWindow *focus_window = NULL;
   graphene_point_t pos;
 

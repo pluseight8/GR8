@@ -4,6 +4,10 @@ use core::cell::Cell;
 use core::ffi::{c_int, c_uint};
 use core::mem::{align_of, size_of};
 
+#[path = "workspace-collection.rs"]
+mod collection;
+use collection::WorkspaceCollection;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
@@ -37,11 +41,12 @@ struct Layout {
 pub(crate) struct WorkspaceManagerState {
     layout: Cell<Layout>,
     generations: Cell<Generations>,
+    collection: WorkspaceCollection,
 }
 
 const _: () = {
-    assert!(size_of::<WorkspaceManagerState>() <= size_of::<[u64; 5]>());
-    assert!(align_of::<WorkspaceManagerState>() <= align_of::<[u64; 5]>());
+    assert!(size_of::<WorkspaceManagerState>() <= size_of::<[u64; 7]>());
+    assert!(align_of::<WorkspaceManagerState>() <= align_of::<[u64; 7]>());
 };
 
 impl WorkspaceManagerState {
@@ -55,6 +60,7 @@ impl WorkspaceManagerState {
                 overridden: false,
             }),
             generations: Cell::new(Generations::default()),
+            collection: WorkspaceCollection::default(),
         }
     }
 
@@ -89,7 +95,10 @@ unsafe extern "C" fn gr8_workspace_manager_state_init(state: *mut WorkspaceManag
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_workspace_manager_state_finalize(state: *mut WorkspaceManagerState) {
     // SAFETY: No remaining calls or borrows can outlive GObject finalization.
-    unsafe { state.drop_in_place() };
+    unsafe {
+        debug_assert!((*state).collection.is_empty());
+        state.drop_in_place();
+    }
 }
 
 /// SAFETY: The state is initialized and live on the compositor thread.
@@ -182,8 +191,72 @@ unsafe extern "C" fn gr8_workspace_manager_invalidate_work_area(
 
 #[cfg(test)]
 mod tests {
+    use super::collection::*;
     use super::*;
     use core::mem::MaybeUninit;
+
+    #[test]
+    fn collection_preserves_order_and_active_identity_through_mutations() {
+        use core::ffi::c_void;
+        use core::ptr::{null_mut, without_provenance_mut};
+
+        let identities = [1, 2, 3, 4].map(without_provenance_mut::<c_void>);
+        let mut links = identities.map(|data| CollectionLink {
+            data,
+            next: null_mut(),
+            prev: null_mut(),
+        });
+        let mut state = MaybeUninit::<WorkspaceManagerState>::uninit();
+        let owner = state.as_mut_ptr();
+
+        // SAFETY: Each input is a unique detached node in live test storage.
+        // The owner holds the links only between insertion and detachment.
+        unsafe {
+            gr8_workspace_manager_state_init(owner);
+            assert_eq!(gr8_workspace_collection_set_active(owner, identities[0]), 0);
+            for link in &mut links {
+                gr8_workspace_collection_append(owner, link);
+            }
+            assert_eq!(gr8_workspace_collection_set_active(owner, identities[2]), 1);
+            assert_eq!(gr8_workspace_collection_reorder(owner, identities[2], 0), 1);
+            assert_eq!(gr8_workspace_collection_reorder(owner, identities[0], 3), 1);
+            assert_eq!(
+                gr8_workspace_collection_reorder(owner, identities[0], -1),
+                0
+            );
+            assert_eq!(gr8_workspace_collection_reorder(owner, identities[0], 4), 0);
+            assert_eq!(gr8_workspace_collection_active(owner), identities[2]);
+            assert!(gr8_workspace_collection_detach(owner, identities[2]).is_null());
+            assert_eq!(gr8_workspace_collection_count(owner), 4);
+            let mut cursor = gr8_workspace_collection_list(owner);
+            let mut previous = null_mut();
+            for (index, identity) in [identities[2], identities[1], identities[3], identities[0]]
+                .into_iter()
+                .enumerate()
+            {
+                let link = &*cursor;
+                assert_eq!(link.prev, previous);
+                assert_eq!(link.data, identity);
+                assert_eq!(
+                    gr8_workspace_collection_index(owner, identity),
+                    index as c_int
+                );
+                assert_eq!(gr8_workspace_collection_at(owner, index as c_int), identity);
+                previous = cursor;
+                cursor = link.next;
+            }
+            assert!(cursor.is_null());
+            assert_eq!(gr8_workspace_collection_set_active(owner, null_mut()), 1);
+            for identity in identities {
+                let node = gr8_workspace_collection_detach(owner, identity);
+                assert!(!node.is_null());
+                assert!((*node).next.is_null() && (*node).prev.is_null());
+            }
+            assert!(gr8_workspace_collection_list(owner).is_null());
+            assert_eq!(gr8_workspace_collection_count(owner), 0);
+            gr8_workspace_manager_state_finalize(owner);
+        }
+    }
 
     #[test]
     fn generates_independent_operations_across_manager_lifetimes() {
