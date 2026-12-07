@@ -764,8 +764,14 @@ accepted maximum.
 The pending-hints probe also exercises setter, reset and surface-state
 merge through the same generated commit operations. A separate native
 comparison normalizes client object IDs and configure serials while
-retaining serial identity between dispatch and acknowledgment. It
-compares requests, configure, ack and commit in both size-limit scenarios.
+retaining serial identity between dispatch and acknowledgment. The
+`apply-limits` trace compares every captured event through the test
+client's second acknowledged commit. The client ignores configures while
+waiting for its final frame. Complete unacknowledged configure pairs for
+the same surface after that commit are counted for both builds. A partial
+pair, an event for another surface or a mismatch in the applied prefix
+fails the comparison. The `invalid-limits` trace compares all captured
+events. Six Rust tests cover these trace boundaries and failure cases.
 
 ## Live window edge constraints
 

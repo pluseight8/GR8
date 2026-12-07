@@ -638,7 +638,9 @@ pair remains distinct from an absent request. The normalized `MetaWindow`
 hints retain their separate lifetime. Native commit processing
 still updates geometry before applying minimum, maximum and feature
 recalculation in that order. The Rust apply path re-reads the live maximum
-after the native minimum effect.
+after the native minimum effect. The [wire comparison](CHECKS.md#committed-wayland-size-hints)
+checks both acknowledged commits and reports the configure pairs that
+the `apply-limits` client ignores while waiting to exit.
 
 Rust owns the four live window edge constraints and updates them together
 for tiling, maximization and tile matches. The Wayland xdg and GTK

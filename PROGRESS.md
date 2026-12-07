@@ -277,7 +277,13 @@
   passed its Rust, ABI and native size-hint assertions. Its wire comparator
   found two extra GR8 configuration pairs after the final client commit.
   The size-update and acknowledgment traces preceding those pairs matched.
-  The source of the trailing events is under investigation.
+  The test client ignores configure after its second acknowledged commit.
+  Both builds emitted identical trailing pairs in 15 local repeats per
+  build. The comparator requires the applied events to match and
+  reports only complete ignored pairs for the same surface. Local
+  comparison matched 17 events through the second acknowledged commit.
+  The invalid-limit scenario still matched all 11 events. Six Rust
+  comparator tests passed.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
 - Next action: move the compositor presentation owner and then the
