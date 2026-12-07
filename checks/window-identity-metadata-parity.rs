@@ -28,12 +28,10 @@ fn description(source: &str) -> &str {
     )
 }
 
-fn setters(source: &str) -> &str {
-    section(
-        source,
-        "\nvoid\nmeta_window_set_title (",
-        "\nvoid\nmeta_window_set_gtk_dbus_properties (",
-    )
+fn setters(source: &str) -> String {
+    let title = section(source, "\nvoid\nmeta_window_set_title (", "\n}\n");
+    let class = section(source, "\nvoid\nmeta_window_set_wm_class (", "\n}\n");
+    format!("{title}\n}}\n{class}\n}}\n")
 }
 
 fn fixture() -> CString {

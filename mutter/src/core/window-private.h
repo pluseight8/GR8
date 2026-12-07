@@ -283,12 +283,6 @@ struct _MetaWindow
   char *startup_id;
   char *mutter_hints;
   char *sandboxed_app_id;
-  char *gtk_application_id;
-  char *gtk_unique_bus_name;
-  char *gtk_application_object_path;
-  char *gtk_window_object_path;
-  char *gtk_app_menu_object_path;
-  char *gtk_menubar_object_path;
 
   MetaLogicalMonitorId *preferred_logical_monitor;
 
@@ -710,6 +704,21 @@ void meta_window_set_title                (MetaWindow *window,
 void meta_window_set_wm_class             (MetaWindow *window,
                                            const char *wm_class,
                                            const char *wm_instance);
+
+typedef enum
+{
+  META_WINDOW_GTK_APPLICATION_ID,
+  META_WINDOW_GTK_UNIQUE_BUS_NAME,
+  META_WINDOW_GTK_APP_MENU_PATH,
+  META_WINDOW_GTK_MENUBAR_PATH,
+  META_WINDOW_GTK_APPLICATION_OBJECT_PATH,
+  META_WINDOW_GTK_WINDOW_OBJECT_PATH,
+  META_WINDOW_GTK_N_FIELDS,
+} MetaWindowGtkIdentityField;
+
+void meta_window_replace_gtk_identity (MetaWindow                 *window,
+                                       MetaWindowGtkIdentityField field,
+                                       const char                 *value);
 void meta_window_set_gtk_dbus_properties  (MetaWindow *window,
                                            const char *application_id,
                                            const char *unique_bus_name,
