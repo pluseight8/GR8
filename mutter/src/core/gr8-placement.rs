@@ -39,6 +39,8 @@ mod window_mode;
 mod window_geometry;
 #[path = "window-pipeline.rs"]
 mod window_pipeline;
+#[path = "window-size-hints.rs"]
+mod window_size_hints;
 #[path = "window-state.rs"]
 mod window_state;
 #[path = "workspace-layout.rs"]

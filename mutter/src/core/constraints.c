@@ -807,14 +807,16 @@ get_size_limits (MetaWindow   *window,
                  MtkRectangle *min_size,
                  MtkRectangle *max_size)
 {
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
   /* We pack the results into MtkRectangle structs just for convenience; we
    * don't actually use the position of those rects.
    */
   min_size->x = min_size->y = max_size->x = max_size->y = 0;
-  min_size->width  = window->size_hints.min_width;
-  min_size->height = window->size_hints.min_height;
-  max_size->width  = window->size_hints.max_width;
-  max_size->height = window->size_hints.max_height;
+  min_size->width  = hints.min_width;
+  min_size->height = hints.min_height;
+  max_size->width  = hints.max_width;
+  max_size->height = hints.max_height;
 
   meta_window_client_rect_to_frame_rect (window, min_size, min_size);
   meta_window_client_rect_to_frame_rect (window, max_size, max_size);
@@ -1281,11 +1283,13 @@ constrain_size_increments (MetaWindow         *window,
     return TRUE;
 
   meta_window_frame_rect_to_client_rect (window, &info->current, &client_rect);
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
   if (!gr8_constrain_size_increments (
         (Gr8ResizeSize) { client_rect.width, client_rect.height },
-        (Gr8ResizeSize) { window->size_hints.base_width, window->size_hints.base_height },
-        (Gr8ResizeSize) { window->size_hints.width_inc, window->size_hints.height_inc },
-        (Gr8ResizeSize) { window->size_hints.min_width, window->size_hints.min_height },
+        (Gr8ResizeSize) { hints.base_width, hints.base_height },
+        (Gr8ResizeSize) { hints.width_inc, hints.height_inc },
+        (Gr8ResizeSize) { hints.min_width, hints.min_height },
         get_maximized_axes (window), &size))
     return TRUE;
   if (check_only)
@@ -1346,10 +1350,12 @@ constrain_aspect_ratio (MetaWindow         *window,
   if (priority > PRIORITY_ASPECT_RATIO)
     return TRUE;
 
-  min_aspect = window->size_hints.min_aspect.x /
-               (double) window->size_hints.min_aspect.y;
-  max_aspect = window->size_hints.max_aspect.x /
-               (double) window->size_hints.max_aspect.y;
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
+  min_aspect = hints.min_aspect.x /
+               (double) hints.min_aspect.y;
+  max_aspect = hints.max_aspect.x /
+               (double) hints.max_aspect.y;
   if (!gr8_constraint_applicable (GR8_INCREMENT_OR_ASPECT,
                                   gr8_resize_constraint_facts (window, info),
                                   window->type, info->current))

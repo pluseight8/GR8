@@ -82,6 +82,7 @@ toplevel_apply_limits (void)
 {
   MetaWaylandTestClient *wayland_test_client;
   MetaWindow *window;
+  int width, height;
 
   wayland_test_client =
     meta_wayland_test_client_new (test_context, "xdg-apply-limits");
@@ -90,10 +91,12 @@ toplevel_apply_limits (void)
 
   window = find_client_window ("toplevel-limits-test");
   g_assert_nonnull (window);
-  g_assert_cmpint (window->size_hints.max_width, ==, 700);
-  g_assert_cmpint (window->size_hints.max_height, ==, 500);
-  g_assert_cmpint (window->size_hints.min_width, ==, 700);
-  g_assert_cmpint (window->size_hints.min_height, ==, 500);
+  g_assert_true (meta_window_get_max_size (window, &width, &height));
+  g_assert_cmpint (width, ==, 700);
+  g_assert_cmpint (height, ==, 500);
+  g_assert_true (meta_window_get_min_size (window, &width, &height));
+  g_assert_cmpint (width, ==, 700);
+  g_assert_cmpint (height, ==, 500);
 
   wait_for_sync_point (1);
 
@@ -111,6 +114,7 @@ toplevel_invalid_limits (void)
   MetaWaylandTestClient *wayland_test_client;
   MetaWindow *window;
   MtkRectangle rect;
+  int width, height;
 
   g_assert_true (g_settings_set_boolean (settings, "center-new-windows", TRUE));
 
@@ -123,10 +127,9 @@ toplevel_invalid_limits (void)
     g_main_context_iteration (NULL, TRUE);
 
   rect = meta_window_config_get_rect (window->config);
-  g_assert_cmpint (window->size_hints.max_width, ==, 200);
-  g_assert_cmpint (window->size_hints.max_height, ==, 200);
-  g_assert_cmpint (window->size_hints.max_width, ==, 200);
-  g_assert_cmpint (window->size_hints.max_height, ==, 200);
+  g_assert_true (meta_window_get_max_size (window, &width, &height));
+  g_assert_cmpint (width, ==, 200);
+  g_assert_cmpint (height, ==, 200);
   g_assert_cmpint (rect.width, ==, 250);
   g_assert_cmpint (rect.height, ==, 250);
   g_assert_cmpint (rect.x, ==, 195);

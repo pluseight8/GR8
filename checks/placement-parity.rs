@@ -332,18 +332,20 @@ typedef enum {
   META_WINDOW_TOOLTIP, META_WINDOW_NOTIFICATION, META_WINDOW_COMBO, META_WINDOW_DND,
   META_WINDOW_OVERRIDE_OTHER
 } MetaWindowType;
+typedef struct { long flags; } MetaSizeHints;
 struct _MetaWindow {
   MetaDisplay *display;
   const char *desc;
   MetaWindowType type;
   int client_type;
   struct { void *rule; } placement;
-  struct { long flags; } size_hints;
+  MetaSizeHints size_hints;
   gboolean showing_for_first_time, has_maximize_func, on_all_workspaces;
   gboolean showing, on_workspace;
   void *workspace;
   MtkRectangle frame;
 };
+#define meta_window_get_normal_hints(window) ((window)->size_hints)
 typedef struct {
   MtkRectangle request, frame, parent, focus, focus_area;
   guint attributes, window_type, focus_type, monitors, preferences, window_count;

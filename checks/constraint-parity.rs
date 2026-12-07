@@ -591,7 +591,7 @@ typedef struct {
   int min_width, min_height, max_width, max_height;
   int base_width, base_height, width_inc, height_inc;
   Aspect min_aspect, max_aspect;
-} SizeHints;
+} MetaSizeHints;
 typedef struct ModeProbe ModeProbe;
 typedef struct Display Display;
 typedef gboolean (*Apply)(void *, size_t, unsigned int, gboolean, MtkRectangle *);
@@ -599,7 +599,7 @@ typedef void (*Log)(void *, const char *, gboolean, const MtkRectangle *);
 typedef struct {
   int client_type;
   unsigned int config;
-  SizeHints size_hints;
+  MetaSizeHints size_hints;
   void *solver_case;
   Apply apply;
   Log log;
@@ -607,6 +607,7 @@ typedef struct {
   Display *display;
   unsigned int events;
 } MetaWindow;
+#define meta_window_get_normal_hints(window) ((window)->size_hints)
 typedef struct {
   MtkRectangle current;
   unsigned int resize_gravity;

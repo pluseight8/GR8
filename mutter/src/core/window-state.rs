@@ -30,7 +30,7 @@ mod window_presentation;
 mod window_queue;
 
 #[path = "window-restore-geometry.rs"]
-mod window_restore_geometry;
+pub(super) mod window_restore_geometry;
 
 #[path = "window-suspend-state.rs"]
 mod window_suspend_state;

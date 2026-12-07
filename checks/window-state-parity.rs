@@ -356,6 +356,7 @@ typedef unsigned int MetaMaximizeFlags, MetaTileMode;
 typedef struct { int x, y, width, height; } MtkRectangle;
 typedef struct { MetaMaximizeFlags maximize; MetaTileMode mode; double fraction; gboolean matched; } MetaWindowConfig;
 typedef struct { unsigned int top, right, bottom, left; } EdgeConstraints;
+typedef struct { int min_width, min_height; } MetaSizeHints;
 typedef struct MetaWindow {
     MetaWindowConfig *config;
     struct MetaWindow *tile_match;
@@ -363,9 +364,10 @@ typedef struct MetaWindow {
     int was_tiled;
     int placed;
     MtkRectangle unconstrained_rect;
-    struct { int min_width, min_height; } size_hints;
+    MetaSizeHints size_hints;
     EdgeConstraints edge_constraints;
 } MetaWindow;
+#define meta_window_get_normal_hints(window) ((window)->size_hints)
 typedef struct {
     MtkRectangle frame, saved, work_area, unconstrained;
     int min_width, min_height, placed;

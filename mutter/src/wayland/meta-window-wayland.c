@@ -985,8 +985,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
   scale_rect_size (&unconstrained_rect, scale_factor);
   meta_window_update_unconstrained_rect (window, unconstrained_rect);
   meta_window_scale_maximize_restore_size (window, scale_factor);
-  scale_size (&window->size_hints.min_width, &window->size_hints.min_height, scale_factor);
-  scale_size (&window->size_hints.max_width, &window->size_hints.max_height, scale_factor);
+  meta_window_rescale_size_hints (window, scale_factor);
 
   /* Window geometry offset (XXX: Need a better place, see
    * meta_window_wayland_finish_move_resize). */
@@ -1928,73 +1927,43 @@ meta_window_update_placement_rule (MetaWindow        *window,
   meta_window_place_with_placement_rule (window, placement_rule);
 }
 
+static void
+set_wayland_size_hint (MetaWindow *window,
+                       gboolean    maximum,
+                       int         width,
+                       int         height)
+{
+  MetaFrameBorder extents = { 0 };
+  float scale = 1.0f;
+
+  if (width != 0 || height != 0)
+    {
+      scale = (float) meta_window_wayland_get_geometry_scale (window);
+      extents = meta_window_get_custom_frame_extents (window);
+    }
+
+  meta_window_update_wayland_size_hint (window, maximum, width, height,
+                                        scale, extents);
+}
+
 void
 meta_window_wayland_set_min_size (MetaWindow *window,
                                   int         width,
                                   int         height)
 {
-  MetaFrameBorder extents;
-  gint64 new_width, new_height;
-  float scale;
-
   meta_topic (META_DEBUG_GEOMETRY, "Window %s sets min size %d x %d",
               window->desc, width, height);
-
-  if (width == 0 && height == 0)
-    {
-      window->size_hints.min_width = 0;
-      window->size_hints.min_height = 0;
-      window->size_hints.flags &= ~META_SIZE_HINTS_PROGRAM_MIN_SIZE;
-
-      return;
-    }
-
-  scale = (float) meta_window_wayland_get_geometry_scale (window);
-  scale_size (&width, &height, scale);
-
-  extents = meta_window_get_custom_frame_extents (window);
-  new_width = width + (extents.left + extents.right);
-  new_height = height + (extents.top + extents.bottom);
-
-  window->size_hints.min_width = (int) MIN (new_width, G_MAXINT);
-  window->size_hints.min_height = (int) MIN (new_height, G_MAXINT);
-  window->size_hints.flags |= META_SIZE_HINTS_PROGRAM_MIN_SIZE;
+  set_wayland_size_hint (window, FALSE, width, height);
 }
 
 void
 meta_window_wayland_set_max_size (MetaWindow *window,
                                   int         width,
                                   int         height)
-
 {
-  MetaFrameBorder extents;
-  gint64 new_width, new_height;
-  float scale;
-
   meta_topic (META_DEBUG_GEOMETRY, "Window %s sets max size %d x %d",
               window->desc, width, height);
-
-  if (width == 0 && height == 0)
-    {
-      window->size_hints.max_width = G_MAXINT;
-      window->size_hints.max_height = G_MAXINT;
-      window->size_hints.flags &= ~META_SIZE_HINTS_PROGRAM_MAX_SIZE;
-
-      return;
-    }
-
-  scale = (float) meta_window_wayland_get_geometry_scale (window);
-  scale_size (&width, &height, scale);
-
-  extents = meta_window_get_custom_frame_extents (window);
-  new_width = width + (extents.left + extents.right);
-  new_height = height + (extents.top + extents.bottom);
-
-  window->size_hints.max_width = (int) ((new_width > 0 && new_width < G_MAXINT) ?
-                                        new_width : G_MAXINT);
-  window->size_hints.max_height = (int)  ((new_height > 0 && new_height < G_MAXINT) ?
-                                          new_height : G_MAXINT);
-  window->size_hints.flags |= META_SIZE_HINTS_PROGRAM_MAX_SIZE;
+  set_wayland_size_hint (window, TRUE, width, height);
 }
 
 void
@@ -2002,11 +1971,13 @@ meta_window_wayland_get_min_size (MetaWindow *window,
                                   int        *width,
                                   int        *height)
 {
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
   MetaFrameBorder extents;
   gint64 current_width, current_height;
   float scale;
 
-  if (!(window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MIN_SIZE))
+  if (!(hints.flags & META_SIZE_HINTS_PROGRAM_MIN_SIZE))
     {
       /* Zero means unlimited */
       *width = 0;
@@ -2016,8 +1987,8 @@ meta_window_wayland_get_min_size (MetaWindow *window,
     }
 
   extents = meta_window_get_custom_frame_extents (window);
-  current_width = window->size_hints.min_width - (extents.left + extents.right);
-  current_height = window->size_hints.min_height - (extents.top + extents.bottom);
+  current_width = hints.min_width - (extents.left + extents.right);
+  current_height = hints.min_height - (extents.top + extents.bottom);
 
   *width = MAX (current_width, 0);
   *height = MAX (current_height, 0);
@@ -2031,12 +2002,14 @@ meta_window_wayland_get_max_size (MetaWindow *window,
                                   int        *width,
                                   int        *height)
 {
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
   MetaFrameBorder extents;
   gint64 current_width = 0;
   gint64 current_height = 0;
   float scale;
 
-  if (!(window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MAX_SIZE))
+  if (!(hints.flags & META_SIZE_HINTS_PROGRAM_MAX_SIZE))
     {
       /* Zero means unlimited */
       *width = 0;
@@ -2046,11 +2019,11 @@ meta_window_wayland_get_max_size (MetaWindow *window,
     }
 
   extents = meta_window_get_custom_frame_extents (window);
-  if (window->size_hints.max_width < G_MAXINT)
-    current_width = window->size_hints.max_width - (extents.left + extents.right);
+  if (hints.max_width < G_MAXINT)
+    current_width = hints.max_width - (extents.left + extents.right);
 
-  if (window->size_hints.max_height < G_MAXINT)
-    current_height = window->size_hints.max_height - (extents.top + extents.bottom);
+  if (hints.max_height < G_MAXINT)
+    current_height = hints.max_height - (extents.top + extents.bottom);
 
   *width = CLAMP (current_width, 0, G_MAXINT);
   *height = CLAMP (current_height, 0, G_MAXINT);

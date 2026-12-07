@@ -40,6 +40,7 @@ jobs:
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
                 src/core/workspace-private.h src/core/workspace.c \
                 src/tests/native-kms-cursor-hotplug.c src/tests/test-client.c src/tests/test-runner.c \
+                src/tests/wayland-xdg-shell-tests.c \
                 src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-popup.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \

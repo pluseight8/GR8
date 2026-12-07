@@ -901,14 +901,14 @@ adjust_size_for_tile_match (MetaWindow *window,
   rect.width = *new_width;
 
   meta_window_frame_rect_to_client_rect (window, &rect, &rect);
-  *new_width += MAX (0, window->size_hints.min_width - rect.width);
+  *new_width += MAX (0, meta_window_get_normal_hints (window).min_width - rect.width);
 
   /* Make sure we're not resizing the tile match below its min width */
   rect = work_area;
   rect.width = work_area.width - *new_width;
 
   meta_window_frame_rect_to_client_rect (tile_match, &rect, &rect);
-  *new_width -= MAX (0, tile_match->size_hints.min_width - rect.width);
+  *new_width -= MAX (0, meta_window_get_normal_hints (tile_match).min_width - rect.width);
 }
 
 static void
@@ -1009,10 +1009,12 @@ process_keyboard_resize_grab (MetaWindowDrag  *window_drag,
   /* If this is a resize increment window, make the amount we resize
    * the window by match that amount (well, unless snap resizing...)
    */
-  if (window->size_hints.width_inc > 1)
-    width_inc = window->size_hints.width_inc;
-  if (window->size_hints.height_inc > 1)
-    height_inc = window->size_hints.height_inc;
+  MetaSizeHints hints = meta_window_get_normal_hints (window);
+
+  if (hints.width_inc > 1)
+    width_inc = hints.width_inc;
+  if (hints.height_inc > 1)
+    height_inc = hints.height_inc;
 
   switch (keyval)
     {

@@ -89,7 +89,7 @@ impl SavedGeometry {
     }
 }
 
-fn scale_dimension(size: c_int, scale: f32) -> c_int {
+pub(crate) fn scale_dimension(size: c_int, scale: f32) -> c_int {
     if size == c_int::MAX {
         // Preserve the unbounded sentinel. Finite sizes use Mutter's float
         // precision and truncate toward zero, saturating out-of-range values.

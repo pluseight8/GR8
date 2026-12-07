@@ -434,14 +434,19 @@
   check matched 69 events. Five native cases and two additional wire
   cases per build, the full differential step, four ELF/GIR comparisons
   and 168 Rust tests passed. The isolated Shell inputs matched.
-- Next action: move shared size hints and window feature policy.
+- Rust owns shared size hints. The archive comparison matched 2,048
+  X11 and 2,048 Wayland sequences. Eight native XWayland runs and
+  28 causal Wayland size events matched. Ten native cases per build,
+  the differential step, four ELF/GIR comparisons and 169 Rust tests
+  passed. The isolated Shell inputs matched.
+- Next action: move window feature policy and interactive tile preview.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.55% |
+| Mutter core and backends | 5.66% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

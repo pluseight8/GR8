@@ -759,6 +759,11 @@ geometry in all three stages.
 
 ## Committed Wayland size hints
 
+The shared size-hint owner is checked against 2,048 X11 normalization
+sequences and 2,048 Wayland sequences covering min/max changes, clears
+and fractional rescaling. The X11 comparison includes diagnostic order
+and live constraints and property reloads through XWayland.
+
 The accepted-hints probe compares 2,048 sequences of eight commits with
 Mutter 51.1. It checks explicit zero, partial requests, resource
 availability for errors, geometry reapplication and the order of native

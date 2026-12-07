@@ -334,10 +334,6 @@ struct _MetaWindow
   /* The current configuration of the window. */
   MetaWindowConfig *config;
 
-  /* Normalized constraints. The x/y/width/height members only exist in
-   * MetaSizeHints for compatibility with the native hints record. */
-  MetaSizeHints size_hints;
-
   /* Managed by stack.c */
   MetaStackLayer layer;
   int stack_position; /* see comment in stack.h */
@@ -913,8 +909,17 @@ meta_window_should_attach_to_parent (MetaWindow *window);
  * http://tronche.com/gui/x/icccm/sec-4.html#WM_NORMAL_HINTS
  * for the X details.
  */
-void meta_window_set_normal_hints (MetaWindow    *window,
-                                   MetaSizeHints *hints);
+void meta_window_set_normal_hints (MetaWindow          *window,
+                                   const MetaSizeHints *hints);
+MetaSizeHints meta_window_get_normal_hints (MetaWindow *window);
+void meta_window_rescale_size_hints (MetaWindow *window,
+                                    float       factor);
+void meta_window_update_wayland_size_hint (MetaWindow     *window,
+                                           gboolean        maximum,
+                                           int             width,
+                                           int             height,
+                                           float           scale,
+                                           MetaFrameBorder border);
 MtkRectangle meta_window_get_requested_geometry (MetaWindow *window);
 void meta_window_set_requested_geometry (MetaWindow   *window,
                                          MtkRectangle  rect);
