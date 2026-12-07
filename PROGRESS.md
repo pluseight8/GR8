@@ -176,11 +176,20 @@
 - The pending size-hint change made the accepted owner copyable. The
   redundant Rust storage finalizer is removed. Native Wayland resource
   finalization still runs and the Arch build no longer emits
-  `dropping_copy_types` for the owner.
+  `dropping_copy_types` for the owner. The
+  [pending owner's hosted check](https://github.com/pluseight8/GR8/actions/runs/47880370930)
+  treated the warning as an error. The follow-up removes the call.
 - Rust owns managed Wayland membership. The differential probe matched
   65,536 lists and the mixed client observer checks Wayland and XWayland
   through the same public enumeration. The workspace passed 125 Rust tests.
   Both builds passed 14 selected native cases and four ELF/GIR matches.
+  The isolated Shell Super and workspace swipe checks matched the reference.
+- Rust owns the live edge constraints for tiling and maximization.
+  The existing window-state probe checks the stored snapshots. XWayland
+  matched five property values, and the Wayland tiling trace matched 21
+  xdg configuration messages and 42 GTK message shapes. The workspace passed
+  126 Rust tests. Both builds passed seven native cases and four ELF/GIR
+  comparisons.
   The isolated Shell Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
@@ -191,15 +200,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move live edge constraints and the applied geometry scale,
-  then continue with window and display queue ownership.
+- Next action: move the applied Wayland geometry scale, then continue with
+  window and display queue ownership.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.94% |
+| Mutter core and backends | 3.96% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

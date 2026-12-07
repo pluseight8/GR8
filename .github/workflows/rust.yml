@@ -39,7 +39,7 @@ jobs:
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
                 src/core/workspace-private.h src/core/workspace.c \
                 src/tests/test-client.c src/tests/test-runner.c \
-                src/wayland/meta-wayland-pointer-constraints.c \
+                src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c \
@@ -428,9 +428,9 @@ jobs:
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
-                tile-partner window-stamps window-registry-mixed icon-geometry requested-geometry x11-suspend; do
+                tile-partner window-stamps window-registry-mixed icon-geometry requested-geometry x11-edges x11-suspend; do
                 case "$mode:$backend" in
-                  *-geometry:wayland|x11-suspend:wayland|window-registry-mixed:wayland) continue ;;
+                  *-geometry:wayland|x11-*:wayland|window-registry-mixed:wayland) continue ;;
                 esac
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/gr8-icon-ready-*
@@ -452,7 +452,7 @@ jobs:
           (
             cd "$native_build"
             if "$reproduce_removal"; then export G_DEBUG=fatal-criticals; fi
-            if [[ "$2" == requested-geometry ]]; then unset GR8_FOCUS_TRACE; fi
+            if [[ "$2" == requested-geometry || "$2" == x11-edges ]]; then unset GR8_FOCUS_TRACE; fi
             exec env LD_PRELOAD="$observer" ./src/mutter \
               --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" "${options[@]}"
           ) > "$log-observer.log" 2>&1 &
@@ -470,7 +470,7 @@ jobs:
             sleep .1
           done
           test -S /run/test/wayland-0
-          if [[ "$2" == *-geometry || "$2" == x11-suspend ]]; then
+          if [[ "$2" == *-geometry || "$2" == x11-* ]]; then
             gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
           fi
           if [[ "$3" == wayland ]]; then
@@ -492,6 +492,10 @@ jobs:
           elif [[ "$2" == requested-geometry ]]; then
             env -u GR8_FOCUS_TRACE GR8_XWAYLAND_STATE_TEST=requested "$client" > "$log-wire.log" 2>&1
             test "$(grep -c '^geometry request-hints ' "$log-wire.log")" -eq 3
+          elif [[ "$2" == x11-edges ]]; then
+            env -u GR8_FOCUS_TRACE GR8_XWAYLAND_STATE_TEST=edges "$client" > "$log-wire.log" 2>&1
+            kill -0 "$compositor"
+            test "$(grep -c '^edge X11 ' "$log-wire.log")" -eq 5
           elif [[ "$2" == x11-suspend ]]; then
             GR8_XWAYLAND_STATE_TEST=suspend "$client" > "$log-wire.log" 2>&1
             kill -0 "$compositor"
@@ -528,6 +532,7 @@ jobs:
           build/probe-workspace-membership || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-icon-geometry-icon.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-requested-geometry-wire.log || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-x11-edges-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-suspend-suspend.log || status=1
           exit "$status"
       - name: Validate constraint freshness across workspace changes

@@ -149,7 +149,6 @@ type NativeDispatch = unsafe extern "C" fn(
 );
 type Queue = unsafe extern "C" fn(*mut *mut c_void, *mut c_void);
 type Take = unsafe extern "C" fn(*mut *mut c_void) -> *mut c_void;
-type UpdateEdges = unsafe extern "C" fn(c_uint, c_uint, c_int, *mut Edges);
 type Slot = *mut [u64; 5];
 
 #[repr(C)]
@@ -247,7 +246,6 @@ enum Dispatcher {
 struct Driver {
     dispatch: Dispatcher,
     pending: PendingDriver,
-    edges: UpdateEdges,
 }
 
 #[derive(Clone, Copy)]
@@ -798,9 +796,6 @@ impl Library {
                     std::mem::transmute::<*mut c_void, Queue>(self.symbol(c"queue_reference")),
                     std::mem::transmute::<*mut c_void, Take>(self.symbol(c"take_reference")),
                 ),
-                edges: std::mem::transmute::<*mut c_void, UpdateEdges>(
-                    self.symbol(c"edges_reference"),
-                ),
             }
         }
     }
@@ -830,9 +825,6 @@ impl Library {
                         self.symbol(c"gr8_take_window_config"),
                     ),
                 }),
-                edges: std::mem::transmute::<*mut c_void, UpdateEdges>(
-                    self.symbol(c"gr8_window_edge_constraints"),
-                ),
             }
         }
     }
@@ -1112,6 +1104,23 @@ fn main() {
         }
     }
 
+    // SAFETY: Both symbols use four native unsigned integers for the
+    // edge values. The reference adapter takes them as its final argument.
+    let update_reference = unsafe {
+        std::mem::transmute::<*mut c_void, unsafe extern "C" fn(c_uint, c_uint, c_int, *mut Edges)>(
+            library.symbol(c"edges_reference"),
+        )
+    };
+    let update_port = port.map(|_| {
+        // SAFETY: The Rust owner takes the same four values as its first
+        // argument. Its layout and alignment match this array.
+        unsafe {
+            std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(*mut Edges, c_uint, c_uint, c_int),
+            >(library.symbol(c"gr8_window_edge_constraints_update"))
+        }
+    });
     let mut edge_cases = 0;
     for tile in [0, 1, 2, 3, 4, c_uint::MAX] {
         for maximize in 0..8 {
@@ -1120,14 +1129,16 @@ fn main() {
                 let mut actual = expected;
                 // SAFETY: Both functions write no more than four live edge
                 // slots. Unknown tile modes may preserve individual entries.
-                unsafe { (reference.edges)(tile, maximize, matched, &mut expected) };
+                unsafe { update_reference(tile, maximize, matched, &mut expected) };
                 match (tile, maximize, matched) {
                     (1, 0, 1) => assert_eq!(expected, [2, 1, 2, 2]),
                     (4, 1, 0) => assert_eq!(expected, [c_uint::MAX, 2, c_uint::MAX, 2]),
                     _ => {}
                 }
-                if let Some(port) = port {
-                    unsafe { (port.edges)(tile, maximize, matched, &mut actual) };
+                if let Some(update_port) = update_port {
+                    // SAFETY: The initialized array holds the four native
+                    // edge values, including sentinels for untouched edges.
+                    unsafe { update_port(&mut actual, tile, maximize, matched) };
                     assert_eq!(
                         actual, expected,
                         "tile={tile} maximize={maximize} match={matched}"

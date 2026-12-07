@@ -745,6 +745,7 @@ fill_states (MetaWaylandXdgToplevel         *xdg_toplevel,
     meta_wayland_surface_role_get_surface (surface_role);
   MetaWindow *window = meta_wayland_surface_get_window (surface);
   MetaWindowDrag *window_drag;
+  MetaWindowEdgeConstraints edges;
 
   window_drag =
     meta_compositor_get_current_window_drag (window->display->compositor);
@@ -764,29 +765,30 @@ fill_states (MetaWaylandXdgToplevel         *xdg_toplevel,
       XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION)
     add_state_value (states, XDG_TOPLEVEL_STATE_SUSPENDED);
 
+  edges = meta_window_get_edge_constraints (window);
   if (wl_resource_get_version (xdg_toplevel->resource) >=
       XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION)
     {
-      if (window->edge_constraints.top != META_EDGE_CONSTRAINT_NONE)
+      if (edges.top != META_EDGE_CONSTRAINT_NONE)
         add_state_value (states, XDG_TOPLEVEL_STATE_TILED_TOP);
-      if (window->edge_constraints.right != META_EDGE_CONSTRAINT_NONE)
+      if (edges.right != META_EDGE_CONSTRAINT_NONE)
         add_state_value (states, XDG_TOPLEVEL_STATE_TILED_RIGHT);
-      if (window->edge_constraints.bottom != META_EDGE_CONSTRAINT_NONE)
+      if (edges.bottom != META_EDGE_CONSTRAINT_NONE)
         add_state_value (states, XDG_TOPLEVEL_STATE_TILED_BOTTOM);
-      if (window->edge_constraints.left != META_EDGE_CONSTRAINT_NONE)
+      if (edges.left != META_EDGE_CONSTRAINT_NONE)
         add_state_value (states, XDG_TOPLEVEL_STATE_TILED_LEFT);
     }
 
   if (wl_resource_get_version (xdg_toplevel->resource) >=
       XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT_SINCE_VERSION)
     {
-      if (window->edge_constraints.top == META_EDGE_CONSTRAINT_MONITOR)
+      if (edges.top == META_EDGE_CONSTRAINT_MONITOR)
         add_state_value (states, XDG_TOPLEVEL_STATE_CONSTRAINED_TOP);
-      if (window->edge_constraints.right == META_EDGE_CONSTRAINT_MONITOR)
+      if (edges.right == META_EDGE_CONSTRAINT_MONITOR)
         add_state_value (states, XDG_TOPLEVEL_STATE_CONSTRAINED_RIGHT);
-      if (window->edge_constraints.bottom == META_EDGE_CONSTRAINT_MONITOR)
+      if (edges.bottom == META_EDGE_CONSTRAINT_MONITOR)
         add_state_value (states, XDG_TOPLEVEL_STATE_CONSTRAINED_BOTTOM);
-      if (window->edge_constraints.left == META_EDGE_CONSTRAINT_MONITOR)
+      if (edges.left == META_EDGE_CONSTRAINT_MONITOR)
         add_state_value (states, XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT);
     }
 }

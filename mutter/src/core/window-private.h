@@ -172,6 +172,14 @@ typedef enum
   META_EDGE_CONSTRAINT_MONITOR = 2,
 } MetaEdgeConstraint;
 
+typedef struct
+{
+  MetaEdgeConstraint top;
+  MetaEdgeConstraint right;
+  MetaEdgeConstraint bottom;
+  MetaEdgeConstraint left;
+} MetaWindowEdgeConstraints;
+
 typedef enum
 {
   META_EDGE_RESISTANCE_DEFAULT     = 0,
@@ -275,13 +283,6 @@ struct _MetaWindow
 
   /* Initial timestamp property */
   guint32 initial_timestamp;
-
-  struct {
-    MetaEdgeConstraint top;
-    MetaEdgeConstraint right;
-    MetaEdgeConstraint bottom;
-    MetaEdgeConstraint left;
-  } edge_constraints;
 
   MetaLogicalMonitorId *preferred_logical_monitor;
 
@@ -947,6 +948,8 @@ gboolean meta_window_is_tiled_side_by_side (MetaWindow *window);
 gboolean meta_window_is_tiled_left (MetaWindow *window);
 
 gboolean meta_window_is_tiled_right (MetaWindow *window);
+
+MetaWindowEdgeConstraints meta_window_get_edge_constraints (MetaWindow *window);
 
 void meta_window_update_tile_fraction (MetaWindow *window,
                                        int         new_w,

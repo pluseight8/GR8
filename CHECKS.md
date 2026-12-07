@@ -747,6 +747,14 @@ comparison normalizes client object IDs and configure serials while
 retaining serial identity between dispatch and acknowledgment. It
 compares requests, configure, ack and commit in both size-limit scenarios.
 
+## Live window edge constraints
+
+The window-state comparison checks the stored edge snapshots in its
+79,321 generated cases. Native tiling exercises the xdg configure state
+lists and GTK edge messages. The XWayland test verifies
+`_GTK_EDGE_CONSTRAINTS` for normal, left-tiled, right-tiled, maximized
+and restored windows.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions
