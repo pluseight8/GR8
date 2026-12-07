@@ -477,14 +477,16 @@
   covers property notifications and nested accessibility changes.
 - Rust owns title and WM_CLASS. The pinned fixture and paired first-show
   fixtures cover borrowed getters, notification order and client metadata.
-- Next action: move GTK application metadata.
+- Rust owns the GTK application and D-Bus identity strings. The archive
+  probe covers the native Wayland batch and X11 property notification rules.
+- Next action: move remaining window metadata and native lifecycle ownership.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.22% |
+| Mutter core and backends | 6.26% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

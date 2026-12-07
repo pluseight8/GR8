@@ -98,6 +98,7 @@ jobs:
             checks/window-identity-metadata-parity.rs \
             checks/window-geometry-scale-parity.rs checks/workspace-layout-parity.rs \
             checks/window-auto-maximize-parity.rs checks/window-icon-geometry-parity.rs \
+            checks/window-gtk-identity-parity.rs \
             checks/window-external-constraints-parity.rs \
             checks/window-metadata-annotations-parity.rs \
             checks/window-close-dialog-parity.rs \
@@ -243,7 +244,7 @@ jobs:
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition sticky-focus \
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
-            window-auto-maximize window-close-dialog window-external-constraints window-first-show window-icon-geometry \
+            window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
@@ -534,12 +535,13 @@ jobs:
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
                 tile-partner window-stamps window-registry-mixed visibility-queue visibility-queue-mixed \
-                first-show icon-geometry requested-geometry x11-edges x11-features x11-initial-workspace x11-suspend x11-frame-feedback; do
+                first-show icon-geometry requested-geometry x11-edges x11-features x11-gtk-identity x11-initial-workspace x11-suspend x11-frame-feedback; do
                 case "$mode:$backend" in
                   *-geometry:wayland|x11-*:wayland|*-mixed:wayland) continue ;;
                 esac
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished /run/test/gr8-first-show-armed
                 rm -f /run/test/gr8-icon-ready-*
+                rm -f /run/test/gr8-gtk-identity-*
                 rm -f /run/test/gr8-suspend-*
                 rm -f /run/test/gr8-xsync-resize-*
                 rm -f /run/test/gr8-mixed-queue-start
@@ -695,6 +697,10 @@ jobs:
             grep '^icon geometry ' "$log-observer.log" > "$log-icon.log"
             test "$(wc -l < "$log-icon.log")" -eq 4
           fi
+          if [[ "$2" == x11-gtk-identity ]]; then
+            grep '^gtk identity ' "$log-observer.log" > "$log-gtk-identity.log"
+            test "$(wc -l < "$log-gtk-identity.log")" -eq 18
+          fi
           if [[ "$2" == first-show ]]; then
             grep '^first show ' "$log-observer.log" > "$log-first-show.log"
             test "$(wc -l < "$log-first-show.log")" -eq 3
@@ -712,6 +718,7 @@ jobs:
           diff -u build/focus-reentry/{original,mutter}/xwayland-requested-geometry-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-edges-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-features-wire.log || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-x11-gtk-identity-gtk-identity.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-initial-workspace-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-suspend-suspend.log || status=1
           for trace in wire sync; do
