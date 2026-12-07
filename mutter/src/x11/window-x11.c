@@ -1842,7 +1842,7 @@ meta_window_x11_calculate_layer (MetaWindow *window)
    */
   if (layer != META_LAYER_DESKTOP &&
       meta_window_has_transient_type (window) &&
-      window->transient_for == NULL)
+      !meta_window_get_transient_for (window))
     {
       /* We only do the group thing if the dialog is NOT transient for
        * a particular window. Imagine a group with a normal window, a dock,
@@ -1934,7 +1934,7 @@ meta_window_x11_set_transient_for (MetaWindow *window,
         * parents, we need to destroy the MetaWindow and let a new one
         * be created (which happens as a side effect of
         * meta_window_unmanage()). The condition below is correct
-        * because we know window->transient_for has changed.
+        * because we know the transient parent has changed.
         */
       if (window->attached || meta_window_should_attach_to_parent (window))
         {
@@ -3982,7 +3982,7 @@ meta_window_x11_recalc_window_type (MetaWindow *window)
             XFree (atom_name);
         }
     }
-  else if (window->transient_for != NULL)
+  else if (meta_window_get_transient_for (window))
     {
       type = META_WINDOW_DIALOG;
     }

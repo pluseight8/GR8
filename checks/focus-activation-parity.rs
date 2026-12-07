@@ -89,6 +89,10 @@ typedef struct {
   guint index;
 } MetaWindow;
 
+static inline void *meta_window_get_transient_for (MetaWindow *window) {
+  return window->transient_for;
+}
+
 typedef struct _GSList { void *data; struct _GSList *next; } GSList;
 typedef struct {
   guint32 timestamp, last_user_time;

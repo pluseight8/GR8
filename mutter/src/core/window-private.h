@@ -274,8 +274,6 @@ struct _MetaWindow
   char *a11y_dbus_name;
   char *a11y_object_path;
 
-  MetaWindow *transient_for;
-
   /* Initial workspace property */
   int initial_workspace;
 

@@ -3634,11 +3634,13 @@ static void
 sanity_check_transient_for (MetaWindow *window,
                             GList      *windows)
 {
-  if (window->transient_for)
-    {
-      g_assert_nonnull (g_list_find (windows, window->transient_for));
+  MetaWindow *parent = meta_window_get_transient_for (window);
 
-      check_window_has_transient_child (window->transient_for, window);
+  if (parent)
+    {
+      g_assert_nonnull (g_list_find (windows, parent));
+
+      check_window_has_transient_child (parent, window);
     }
 }
 

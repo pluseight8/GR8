@@ -171,6 +171,9 @@ struct _MetaWindow {
   MetaWindow *transient_for;
   guint type, id;
 };
+static inline MetaWindow *meta_window_get_transient_for (MetaWindow *window) {
+  return window->transient_for;
+}
 enum { META_LIST_DEFAULT, META_WINDOW_MODAL_DIALOG };
 static const Input *input;
 static MetaWindow windows[17];

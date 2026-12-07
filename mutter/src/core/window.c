@@ -321,6 +321,13 @@ typedef struct
   guint storage[3];
 } Gr8WindowFirstShow;
 
+typedef struct
+{
+  gpointer storage[2];
+} Gr8WindowTransient;
+
+typedef const Gr8WindowTransient * (* Gr8GetTransient) (MetaWindow *window);
+
 typedef void (* Gr8QueueEffect) (MetaDisplay   *display,
                                   MetaWindow    *window,
                                   MetaQueueType  queue_types);
@@ -460,6 +467,17 @@ void gr8_window_first_show_complete (const Gr8WindowFirstShow *state,
                                       MetaWindow               *window,
                                       gboolean                  request_focus,
                                       guint                    (* apply) (MetaWindow *, guint, guint32));
+void gr8_window_transient_init (Gr8WindowTransient *state);
+void gr8_window_transient_finalize (const Gr8WindowTransient *state);
+MetaWindow *gr8_window_transient_parent (const Gr8WindowTransient *state);
+GPtrArray *gr8_window_transient_children (const Gr8WindowTransient *state);
+gboolean gr8_window_transient_would_loop (MetaWindow     *child,
+                                          MetaWindow     *parent,
+                                          Gr8GetTransient get_transient);
+void gr8_window_transient_replace (const Gr8WindowTransient *state,
+                                   MetaWindow              *child,
+                                   MetaWindow              *parent,
+                                   Gr8GetTransient          get_transient);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -468,8 +486,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowPresentation presentation;
   Gr8WindowFirstShow first_show;
   Gr8WindowSuspend suspend;
-
-  GPtrArray *transient_children;
+  Gr8WindowTransient transient;
 
   Gr8AutoMaximize pending_auto_maximize;
   Gr8MappedInhibition mapped_inhibition;
@@ -644,33 +661,26 @@ meta_window_real_get_gravity (MetaWindow *window)
   return META_GRAVITY_NONE;
 }
 
-static void
-meta_window_add_transient_child (MetaWindow *window,
-                                 MetaWindow *transient_child)
+static const Gr8WindowTransient *
+get_window_transient_state (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  if (!priv->transient_children)
-    priv->transient_children = g_ptr_array_new ();
-
-  g_ptr_array_add (priv->transient_children, transient_child);
+  return &priv->transient;
 }
 
 static void
-meta_window_remove_transient_child (MetaWindow *window,
-                                    MetaWindow *transient_child)
+window_replace_transient_parent (MetaWindow *window,
+                                 MetaWindow *parent)
 {
-  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
-
-  g_ptr_array_remove (priv->transient_children, transient_child);
+  gr8_window_transient_replace (get_window_transient_state (window),
+                                 window, parent, get_window_transient_state);
 }
 
 GPtrArray *
 meta_window_get_transient_children (MetaWindow *window)
 {
-  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
-
-  return priv->transient_children;
+  return gr8_window_transient_children (get_window_transient_state (window));
 }
 
 static void
@@ -678,10 +688,11 @@ meta_window_finalize (GObject *object)
 {
   MetaWindow *window = META_WINDOW (object);
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  GPtrArray *transient_children;
 
   gr8_window_auto_maximize_reset (&priv->pending_auto_maximize);
   gr8_window_suspend_cancel (&priv->suspend);
-  g_clear_object (&window->transient_for);
+  window_replace_transient_parent (window, NULL);
   g_clear_object (&window->cgroup_path);
   g_clear_pointer (&window->preferred_logical_monitor,
                    meta_logical_monitor_id_free);
@@ -695,11 +706,10 @@ meta_window_finalize (GObject *object)
   gr8_window_restore_geometry_finalize (&priv->restore_geometry);
   gr8_window_buffer_geometry_finalize (&priv->buffer_geometry);
 
-  if (priv->transient_children)
-    {
-      g_warn_if_fail (priv->transient_children->len == 0);
-      g_ptr_array_unref (priv->transient_children);
-    }
+  transient_children = meta_window_get_transient_children (window);
+  if (transient_children)
+    g_warn_if_fail (transient_children->len == 0);
+  gr8_window_transient_finalize (&priv->transient);
 
   g_free (window->startup_id);
   g_free (window->role);
@@ -1170,6 +1180,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_queue_init (&priv->queue);
   gr8_window_presentation_init (&priv->presentation);
   gr8_window_first_show_init (&priv->first_show);
+  gr8_window_transient_init (&priv->transient);
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
@@ -1623,6 +1634,7 @@ meta_window_constructed (GObject *object)
   if (!window->override_redirect && !window->net_wm_user_time_set)
     {
       MetaWindowStartupTime startup = meta_window_get_startup_time (window);
+      MetaWindow *parent = meta_window_get_transient_for (window);
 
       /* First, maybe the app was launched with startup notification using an
        * obsolete version of the spec; use that timestamp if it exists.
@@ -1634,10 +1646,9 @@ meta_window_constructed (GObject *object)
            */
           window->net_wm_user_time = startup.value;
         }
-      else if (window->transient_for != NULL)
+      else if (parent)
         {
-          meta_window_set_user_time (window,
-                                     window->transient_for->net_wm_user_time);
+          meta_window_set_user_time (window, parent->net_wm_user_time);
         }
       else
         {
@@ -1713,16 +1724,16 @@ meta_window_constructed (GObject *object)
    */
   if (!window->override_redirect && window->workspace == NULL)
     {
-      if (window->transient_for != NULL)
+      MetaWindow *parent = meta_window_get_transient_for (window);
+
+      if (parent)
         {
           meta_topic (META_DEBUG_PLACEMENT,
                       "Putting window %s on same workspace as parent %s",
-                      window->desc, window->transient_for->desc);
+                      window->desc, parent->desc);
 
-          g_warn_if_fail (!window->transient_for->override_redirect);
-          set_workspace_state (window,
-                               window->transient_for->on_all_workspaces,
-                               window->transient_for->workspace);
+          g_warn_if_fail (!parent->override_redirect);
+          set_workspace_state (window, parent->on_all_workspaces, parent->workspace);
         }
       else if (window->on_all_workspaces)
         {
@@ -2005,11 +2016,7 @@ meta_window_unmanage (MetaWindow  *window,
 
   g_signal_emit (window, window_signals[UNMANAGED], 0);
 
-  if (window->transient_for)
-    {
-      meta_window_remove_transient_child (window->transient_for, window);
-      g_clear_object (&window->transient_for);
-    }
+  window_replace_transient_parent (window, NULL);
 
   g_object_unref (window);
 }
@@ -4367,7 +4374,7 @@ meta_window_activate_full (MetaWindow     *window,
     workspace = workspace_manager->active_workspace;
 
   switch (gr8_activation_workspace_policy (allow_workspace_switch,
-                                           window->transient_for != NULL,
+                                           meta_window_get_transient_for (window) != NULL,
                                            window->on_all_workspaces,
                                            meta_window_located_on_workspace (window, workspace)))
     {
@@ -5571,7 +5578,8 @@ read_modal_parent (gpointer data)
 {
   MetaWindow *window = data;
 
-  return window->type == META_WINDOW_MODAL_DIALOG ? window->transient_for : NULL;
+  return window->type == META_WINDOW_MODAL_DIALOG
+    ? meta_window_get_transient_for (window) : NULL;
 }
 
 static MetaWindow *
@@ -6800,7 +6808,7 @@ meta_window_recalc_skip_features (MetaWindow *window)
     case META_WINDOW_MODAL_DIALOG:
       /* only skip taskbar if we have a real transient parent
          (and ignore the application hints) */
-      if (window->transient_for != NULL)
+      if (meta_window_get_transient_for (window))
         window->skip_taskbar = TRUE;
       else
         window->skip_taskbar = window->skip_from_window_list;
@@ -7274,10 +7282,7 @@ meta_window_foreach_ancestor (MetaWindow            *window,
   w = window;
   do
     {
-      if (w->transient_for == NULL)
-        break;
-
-      w = w->transient_for;
+      w = meta_window_get_transient_for (w);
     }
   while (w && (*func) (w, user_data));
 }
@@ -7998,7 +8003,7 @@ meta_window_get_transient_for (MetaWindow *window)
 {
   g_return_val_if_fail (META_IS_WINDOW (window), NULL);
 
-  return window->transient_for;
+  return gr8_window_transient_parent (get_window_transient_state (window));
 }
 
 /**
@@ -8485,14 +8490,13 @@ static gboolean
 check_transient_for_loop (MetaWindow *window,
                           MetaWindow *parent)
 {
-  while (parent)
-    {
-      if (parent == window)
-        return TRUE;
-      parent = parent->transient_for;
-    }
+  if (!gr8_window_transient_would_loop (window, parent,
+                                       get_window_transient_state))
+    return FALSE;
 
-  return FALSE;
+  g_warning ("Setting %s transient for %s would create a loop.",
+             window->desc, parent->desc);
+  return TRUE;
 }
 
 gboolean
@@ -8509,19 +8513,20 @@ void
 meta_window_set_transient_for (MetaWindow *window,
                                MetaWindow *parent)
 {
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+  g_autoptr (MetaWindow) held_parent = parent ? g_object_ref (parent) : NULL;
   MetaWindowClass *klass = META_WINDOW_GET_CLASS (window);
 
   if (check_transient_for_loop (window, parent))
-    {
-      g_warning ("Setting %s transient for %s would create a loop.",
-                 window->desc, parent->desc);
-      return;
-    }
+    return;
 
-  if (window->appears_focused && window->transient_for != NULL)
+  if (window->appears_focused && meta_window_get_transient_for (window))
     meta_window_propagate_focus_appearance (window, FALSE);
 
-  if (!klass->set_transient_for (window, parent))
+  if (window->unmanaging)
+    return;
+
+  if (!klass->set_transient_for (window, parent) || window->unmanaging)
     return;
 
   if (window->attached && parent == NULL)
@@ -8534,13 +8539,12 @@ meta_window_set_transient_for (MetaWindow *window,
       return;
     }
 
-  if (window->transient_for)
-    meta_window_remove_transient_child (window->transient_for, window);
+  if (check_transient_for_loop (window, parent))
+    return;
 
-  g_set_object (&window->transient_for, parent);
-
-  if (window->transient_for)
-    meta_window_add_transient_child (window->transient_for, window);
+  window_replace_transient_parent (window, held_parent);
+  if (window->unmanaging)
+    return;
 
   /* update stacking constraints */
   if (!window->override_redirect)
@@ -8549,7 +8553,7 @@ meta_window_set_transient_for (MetaWindow *window,
   if (!window->constructing && !window->override_redirect)
     meta_window_queue (window, META_QUEUE_MOVE_RESIZE | META_QUEUE_CALC_SHOWING);
 
-  if (window->appears_focused && window->transient_for != NULL)
+  if (window->appears_focused && meta_window_get_transient_for (window))
     meta_window_propagate_focus_appearance (window, TRUE);
 
   if (parent && parent->on_all_workspaces)
