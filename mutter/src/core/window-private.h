@@ -420,23 +420,6 @@ struct _MetaWindow
    */
   guint hidden : 1;
 
-  /* Whether the compositor thinks the window is visible.
-   * This should match up with calls to meta_compositor_show_window /
-   * meta_compositor_hide_window.
-   */
-  guint visible_to_compositor : 1;
-
-  /* Whether the compositor knows about the window.
-   * This should match up with calls to meta_compositor_add_window /
-   * meta_compositor_remove_window.
-   */
-  guint known_to_compositor : 1;
-
-  /* When we next show or hide the window, what effect we should
-   * tell the compositor to perform.
-   */
-  guint pending_compositor_effect : 4; /* MetaCompEffect */
-
   /* Iconic is the state in WM_STATE; happens for workspaces/shading
    * in addition to minimize
    */
@@ -882,6 +865,9 @@ void meta_window_check_alive_on_event (MetaWindow *window,
 void meta_window_update_visibility (MetaWindow  *window);
 
 void meta_window_clear_queued (MetaWindow *window);
+
+__attribute__ ((visibility ("hidden")))
+gboolean meta_window_is_visible_to_compositor (MetaWindow *window);
 
 void meta_window_idle_move_resize (MetaWindow *window);
 
