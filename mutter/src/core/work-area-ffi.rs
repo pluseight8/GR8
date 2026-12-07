@@ -4,12 +4,13 @@
 // C consumers receive independent GLib lists, never addresses in a Vec.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
-#[path = "work-area-cache.rs"]
-mod cache;
 #[allow(dead_code)]
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
-use cache::{Cache, Edge, Strut, Warning};
+#[path = "window-struts.rs"]
+mod window_struts;
+#[path = "work-area-cache.rs"]
+mod work_area_cache;
 use geometry::Rectangle as Rect;
 use std::{
     ffi::{c_int, c_uint, c_void},
@@ -17,6 +18,7 @@ use std::{
     rc::Rc,
     slice,
 };
+use work_area_cache::{self as cache, Cache, Edge, Strut, Warning};
 
 #[repr(C)]
 struct List {

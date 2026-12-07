@@ -328,6 +328,11 @@ typedef struct
 
 typedef struct
 {
+  guint64 storage[3];
+} Gr8WindowStruts;
+
+typedef struct
+{
   gpointer storage[2];
 } Gr8WindowTransient;
 
@@ -368,6 +373,9 @@ G_STATIC_ASSERT (META_WINDOW_FRAME_REPARENT_NOTIFY == 5);
 G_STATIC_ASSERT (META_WINDOW_FRAME_MAP_NOTIFY == 6);
 G_STATIC_ASSERT (META_WINDOW_FRAME_UNMAP_PENDING == 7);
 G_STATIC_ASSERT (META_WINDOW_FRAME_REPARENT_PENDING == 8);
+G_STATIC_ASSERT (META_WINDOW_MAX_STRUTS == 4);
+G_STATIC_ASSERT (sizeof (MetaStrut) == 20 && G_STRUCT_OFFSET (MetaStrut, side) == 16);
+G_STATIC_ASSERT (G_ALIGNOF (MetaStrut) == G_ALIGNOF (guint32));
 G_STATIC_ASSERT (META_COMP_EFFECT_CREATE == 0);
 G_STATIC_ASSERT (META_COMP_EFFECT_UNMINIMIZE == 1);
 G_STATIC_ASSERT (META_COMP_EFFECT_DESTROY == 2);
@@ -495,6 +503,17 @@ void gr8_window_transient_replace (const Gr8WindowTransient *state,
 void gr8_window_frame_transitions_init (Gr8WindowFrameTransitions *state);
 int gr8_window_frame_transition (const Gr8WindowFrameTransitions *state,
                                  guint                            transition);
+void gr8_window_struts_init (Gr8WindowStruts *owner);
+void gr8_window_struts_finalize (Gr8WindowStruts *owner);
+guint64 gr8_window_struts_begin (Gr8WindowStruts *owner);
+gboolean gr8_window_struts_finish (Gr8WindowStruts *owner,
+                                   guint64          ticket,
+                                   const MetaStrut *struts,
+                                   gsize            n_struts);
+gboolean gr8_window_struts_has (const Gr8WindowStruts *owner);
+gsize gr8_window_struts_copy (const Gr8WindowStruts *owner,
+                              MetaStrut             output[META_WINDOW_MAX_STRUTS]);
+gboolean gr8_window_struts_clear (Gr8WindowStruts *owner);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -503,6 +522,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowPresentation presentation;
   Gr8WindowFirstShow first_show;
   Gr8WindowFrameTransitions frame_transitions;
+  Gr8WindowStruts struts;
   Gr8WindowSuspend suspend;
   Gr8WindowTransient transient;
 
@@ -723,6 +743,7 @@ meta_window_finalize (GObject *object)
   gr8_window_unconstrained_finalize (&priv->unconstrained);
   gr8_window_restore_geometry_finalize (&priv->restore_geometry);
   gr8_window_buffer_geometry_finalize (&priv->buffer_geometry);
+  gr8_window_struts_finalize (&priv->struts);
 
   transient_children = meta_window_get_transient_children (window);
   if (transient_children)
@@ -1199,6 +1220,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_presentation_init (&priv->presentation);
   gr8_window_first_show_init (&priv->first_show);
   gr8_window_frame_transitions_init (&priv->frame_transitions);
+  gr8_window_struts_init (&priv->struts);
   gr8_window_transient_init (&priv->transient);
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -1578,8 +1600,6 @@ meta_window_constructed (GObject *object)
   window->cgroup_path = NULL;
 
   window->type = META_WINDOW_NORMAL;
-
-  window->struts = NULL;
 
   window->layer = META_LAYER_LAST; /* invalid value */
   window->stack_position = -1;
@@ -1971,11 +1991,8 @@ meta_window_unmanage (MetaWindow  *window,
 
   g_assert (meta_display_get_focus_window (window->display) != window);
 
-  if (window->struts)
+  if (gr8_window_struts_clear (&priv->struts))
     {
-      g_slist_free_full (window->struts, g_free);
-      window->struts = NULL;
-
       meta_topic (META_DEBUG_WORKAREA,
                   "Unmanaging window %s which has struts, so invalidating work areas",
                   window->desc);
@@ -3010,7 +3027,7 @@ meta_window_show (MetaWindow *window)
 
   set_net_wm_state (window);
 
-  if (did_show && window->struts)
+  if (did_show && meta_window_has_struts (window))
     {
       meta_topic (META_DEBUG_WORKAREA,
                   "Mapped window %s with struts, so invalidating work areas",
@@ -3075,7 +3092,7 @@ meta_window_hide (MetaWindow *window)
 
   set_net_wm_state (window);
 
-  if (did_hide && window->struts)
+  if (did_hide && meta_window_has_struts (window))
     {
       meta_topic (META_DEBUG_WORKAREA,
                   "Unmapped window %s with struts, so invalidating work areas",
@@ -6715,8 +6732,51 @@ invalidate_work_areas (MetaWindow *window)
 void
 meta_window_update_struts (MetaWindow *window)
 {
-  if (META_WINDOW_GET_CLASS (window)->update_struts (window))
+  g_autoptr (GObject) held_display = g_object_ref (G_OBJECT (window->display));
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+
+  if (!window->unmanaging && !window->display->closing &&
+      META_WINDOW_GET_CLASS (window)->update_struts (held_window))
     invalidate_work_areas (window);
+}
+
+gboolean
+meta_window_has_struts (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_struts_has (&priv->struts);
+}
+
+gsize
+meta_window_copy_struts (MetaWindow *window,
+                         MetaStrut   output[META_WINDOW_MAX_STRUTS])
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_struts_copy (&priv->struts, output);
+}
+
+guint64
+meta_window_begin_struts (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_struts_begin (&priv->struts);
+}
+
+gboolean
+meta_window_finish_struts (MetaWindow      *window,
+                           guint64          ticket,
+                           const MetaStrut *struts,
+                           gsize            n_struts)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  if (window->unmanaging || window->display->closing)
+    return FALSE;
+
+  return gr8_window_struts_finish (&priv->struts, ticket, struts, n_struts);
 }
 
 static void

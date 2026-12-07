@@ -1354,6 +1354,110 @@ fn check_frame_transitions(connection: &Connection) {
     println!("frame client withdrawal: unmanaged and unfocused");
 }
 
+fn check_window_struts(connection: &Connection) {
+    const CARDINAL: c_ulong = 6;
+    const MONITORS: usize = 4;
+    let warmup = Client::open(connection, SizeHints::default(), 200, 160);
+    warmup.wait_for("XWayland ready to publish work areas", |_| true);
+    let root = warmup.root;
+    let area_atom = connection.atom(c"_GTK_WORKAREAS_D0");
+    let areas = || connection.property32(root, area_atom, CARDINAL);
+    until("four monitor work areas", || areas().len() == MONITORS * 4);
+    let full = areas();
+    let scale = full[2] / 800;
+    assert!(scale > 0);
+    let logical = [
+        0, 0, 800, 600, 800, 0, 1280, 960, 2080, 0, 1200, 800, 3280, 0, 800, 600,
+    ];
+    assert_eq!(full, logical.map(|coordinate| coordinate * scale));
+
+    let display = connection.0;
+    let kind = connection.atom(c"_NET_WM_WINDOW_TYPE");
+    let dock_kind = connection.atom(c"_NET_WM_WINDOW_TYPE_DOCK");
+    let legacy = connection.atom(c"_NET_WM_STRUT");
+    let partial = connection.atom(c"_NET_WM_STRUT_PARTIAL");
+    // SAFETY: Create an ordinary dock window on the isolated XWayland root.
+    let id = unsafe { XCreateSimpleWindow(display, root, 0, 0, 50, 24, 0, 0, 0) };
+    assert_ne!(id, 0);
+    let dock = Client {
+        connection,
+        root,
+        id,
+    };
+    let set = |atom, property_type, values: &[c_ulong]| {
+        // SAFETY: Each value occupies an unsigned long for the format-32 Xlib API.
+        unsafe {
+            if values.is_empty() {
+                XDeleteProperty(display, id, atom);
+            } else {
+                XChangeProperty(
+                    display,
+                    id,
+                    atom,
+                    property_type,
+                    32,
+                    0,
+                    values.as_ptr().cast(),
+                    values.len() as c_int,
+                );
+            }
+        }
+    };
+    let thickness = 32 * scale;
+    let top = [0, 0, thickness, 0];
+    let mut second_monitor = [0; 12];
+    second_monitor[2] = thickness;
+    second_monitor[8] = full[4];
+    second_monitor[9] = full[4] + full[6] - scale;
+
+    let expected = |height, monitors: &[usize]| {
+        let mut result = full.clone();
+        for &index in monitors {
+            result[index * 4 + 1] = height;
+            result[index * 4 + 3] -= height;
+        }
+        result
+    };
+    let check = |label, result| {
+        until(label, || areas() == result);
+        println!("window-struts {label} {result:?}");
+    };
+
+    set(kind, 4, &[dock_kind]); // XA_ATOM
+    set(legacy, CARDINAL, &top);
+    set(partial, CARDINAL, &second_monitor);
+    dock.deiconify();
+    until("dock managed", || dock.is_managed());
+    check("partial", expected(thickness, &[1]));
+
+    set(partial, CARDINAL, &second_monitor[..11]);
+    check(
+        "invalid partial falls back",
+        expected(thickness, &[0, 1, 2, 3]),
+    );
+
+    second_monitor[2] = 48 * scale;
+    set(partial, CARDINAL, &second_monitor);
+    check("changed partial", expected(48 * scale, &[1]));
+
+    set(partial, CARDINAL, &[]);
+    check(
+        "deleted partial falls back",
+        expected(thickness, &[0, 1, 2, 3]),
+    );
+    set(legacy, CARDINAL, &[]);
+    check("deleted properties restore", full.clone());
+
+    set(partial, CARDINAL, &second_monitor);
+    check("restored partial", expected(48 * scale, &[1]));
+    // SAFETY: Only this isolated XWayland dock is withdrawn.
+    unsafe {
+        XUnmapWindow(display, id);
+        XSync(display, 0);
+    };
+    check("withdrawal restores", full.clone());
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -1389,6 +1493,11 @@ fn main() {
 
     if std::env::var("GR8_XWAYLAND_STATE_TEST").as_deref() == Ok("frame-transitions") {
         check_frame_transitions(&connection);
+        return;
+    }
+
+    if std::env::var("GR8_XWAYLAND_STATE_TEST").as_deref() == Ok("window-struts") {
+        check_window_struts(&connection);
         return;
     }
 

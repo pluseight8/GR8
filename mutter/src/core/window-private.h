@@ -44,6 +44,7 @@
 #include "wayland/meta-wayland-types.h"
 
 #define META_WINDOW_TITLEBAR_HEIGHT 50
+#define META_WINDOW_MAX_STRUTS 4
 
 typedef enum
 {
@@ -312,9 +313,6 @@ struct _MetaWindow
 
   /* _NET_WM_WINDOW_OPACITY rescaled to 0xFF */
   guint8 opacity;
-
-  /* Note: can be NULL */
-  GSList *struts;
 
   /* Minimize is the state controlled by the minimize button. Rust mutates
    * this slot through meta_window_set_minimized_state().
@@ -661,6 +659,14 @@ META_EXPORT_TEST
 gboolean    meta_window_should_show (MetaWindow  *window);
 
 void        meta_window_update_struts      (MetaWindow  *window);
+gboolean    meta_window_has_struts         (MetaWindow  *window);
+gsize       meta_window_copy_struts        (MetaWindow  *window,
+                                           MetaStrut    output[META_WINDOW_MAX_STRUTS]);
+guint64     meta_window_begin_struts       (MetaWindow  *window);
+gboolean    meta_window_finish_struts      (MetaWindow      *window,
+                                           guint64          ticket,
+                                           const MetaStrut *struts,
+                                           gsize            n_struts);
 
 void        meta_window_update_appears_focused (MetaWindow *window);
 
