@@ -661,8 +661,16 @@ Rust owns the acknowledgment staged in the Wayland surface transaction.
 Its optional unsigned serial distinguishes an explicit zero from an
 absent acknowledgment. Reset clears the slot, and merging applies only
 a supplied acknowledgment. Native commit paths use a copy of the serial
-at the original read points. The per-window queue of sent configurations
-and its raw unsigned comparison retain their current boundary.
+at the original read points.
+
+Rust owns the per-window queue of sent Wayland configurations and the
+queue's references to the native configurations. It preserves newest-first
+lookup, the original unsigned serial comparison, resize classification
+and removal order. Acknowledgment detaches the retired suffix before
+releasing native references. Destructors can append new configurations
+without borrowing the detached batch. Native code still owns the
+configuration objects, wire notifications and last-sent and
+last-acknowledged reference slots.
 
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
@@ -754,7 +762,7 @@ MetaLaters dispatcher is still alive.
 
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
-| [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, suspension, first-show maximization, geometry generations, live edge constraints and the unconstrained, buffer, icon, saved restore and last X11 request rectangles. Placement state, normalized size hints, visibility publication, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
+| [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, suspension, first-show maximization, geometry generations, live edge constraints, the unconstrained, buffer, icon, saved restore and last X11 request rectangles, and the Wayland subclass configure queue. Placement state, normalized size hints, visibility publication, focus and workspace flags remain native. The subclasses still own the native surface or X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
 | [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Rust owns the bounded focus transaction, observed focus and pointer identities, tracked input sources, display timestamps and repaint registrations. | Move native display registration and teardown in later slices, preserving the managed window identities and backend handoffs. |
 | [MetaWorkspace](mutter/src/core/workspace-private.h) | Rust owns the membership and MRU indexes, immutable work-area snapshots and builtin struts. The workspace borrows its manager and display. | Carry the managed-window lifetime contract through the registration and unmanage ports. |
 | [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | Rust owns the ordered collection, its active identity, layout and independent activation, lifecycle and work-area generations. The GObject holds the scoped activation adapter and retires the detached workspace links. | Keep activation and object retirement coherent as the window lifecycle and compositor handoff move to Rust. |
@@ -847,7 +855,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 9549 | 218991 | 4.18% |
+| Mutter core and backends | 9729 | 218959 | 4.25% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

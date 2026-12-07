@@ -1160,8 +1160,8 @@ gr8_placement = custom_target('gr8-placement',
   command: [rustc, '--crate-name=gr8_placement', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
 )
 
-# Vec-owned immutable workspace cache. Use an archive so Rust supplies its
-# allocator and collection routines without a runtime library dependency.
+# Rust owners that allocate. Use an archive so collection routines link
+# without a separate Rust runtime library.
 gr8_workarea = custom_target('gr8-workarea',
   input: 'core/work-area-ffi.rs',
   output: 'libgr8-workarea.a',
@@ -1170,6 +1170,7 @@ gr8_workarea = custom_target('gr8-workarea',
     'core/display-window-stamps.rs',
     'core/work-area-cache.rs',
     'core/workspace-members.rs',
+    'wayland/pending-configurations.rs',
   ),
   command: [rustc, '--edition=2024', '--crate-name=gr8_workarea', '--crate-type=staticlib',
             '-Copt-level=2', '-Clto=true', '-Cpanic=abort', '-Crelocation-model=pic',

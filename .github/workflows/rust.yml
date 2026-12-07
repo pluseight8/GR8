@@ -43,7 +43,7 @@ jobs:
                 src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-xdg-shell.c \
-                src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c \
+                src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
                 src/wayland/meta-xwayland-dnd.c \
                 src/x11/events.c src/x11/meta-x11-display.c \
                 src/x11/meta-x11-frame.c src/x11/window-props.c src/x11/window-x11-private.h src/x11/window-x11.c) -
@@ -78,6 +78,7 @@ jobs:
             checks/work-area-cache-parity.rs checks/workspace-work-area.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/pending-configure-ack-parity.rs checks/placement-parity.rs checks/pointer-rest-parity.rs \
+            checks/wayland-configure-queue-parity.rs \
             checks/window-dispatch-parity.rs \
             checks/sticky-focus-parity.rs \
             checks/window-frame-extents-parity.rs checks/window-geometry-parity.rs \
@@ -203,7 +204,7 @@ jobs:
           for probe in click-focus constraint constraint-geometry display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp \
             focus-activation focus-appearance focus-selection \
-            modal-focus monitor-selection pending-configure-ack placement pointer-rest sticky-focus \
+            modal-focus monitor-selection pending-configure-ack placement pointer-rest sticky-focus wayland-configure-queue \
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
             window-auto-maximize window-icon-geometry window-mapped-inhibition \
             window-queue window-requested-geometry window-restore-ownership window-suspend-state \

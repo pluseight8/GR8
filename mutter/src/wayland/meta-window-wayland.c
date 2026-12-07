@@ -83,6 +83,34 @@ gboolean gr8_wayland_geometry_scale_plan (const Gr8WaylandAppliedGeometryScale *
                                            Gr8GeometryScaleChange               *change);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  uintptr_t storage[4];
+} Gr8PendingConfigurations;
+
+typedef void (*Gr8ReleaseConfigure) (MetaWaylandWindowConfiguration *configuration);
+
+#pragma GCC visibility push(hidden)
+void gr8_wayland_configures_init (Gr8PendingConfigurations *state);
+void gr8_wayland_configures_finish (Gr8PendingConfigurations *state,
+                                    Gr8ReleaseConfigure        release);
+void gr8_wayland_configures_push (Gr8PendingConfigurations        *state,
+                                  MetaWaylandWindowConfiguration  *configuration,
+                                  const uint32_t                  *serial,
+                                  const gboolean                  *resizing);
+MetaWaylandWindowConfiguration *gr8_wayland_configures_at (const Gr8PendingConfigurations *state,
+                                                           gsize                           index);
+MetaWaylandWindowConfiguration *gr8_wayland_configures_find (const Gr8PendingConfigurations *state,
+                                                             uint32_t                       serial);
+gboolean gr8_wayland_configures_get_serial (const Gr8PendingConfigurations *state,
+                                            gboolean                        newest,
+                                            uint32_t                       *serial);
+gboolean gr8_wayland_configures_is_resizing (const Gr8PendingConfigurations *state);
+MetaWaylandWindowConfiguration *gr8_wayland_configures_ack (Gr8PendingConfigurations *state,
+                                                            uint32_t                  serial,
+                                                            Gr8ReleaseConfigure        release);
+#pragma GCC visibility pop
+
 struct _MetaWindowWayland
 {
   MetaWindow parent;
@@ -92,7 +120,7 @@ struct _MetaWindowWayland
   MetaWaylandClient *client;
   MetaWaylandSurface *surface;
 
-  GList *pending_configurations;
+  Gr8PendingConfigurations configure_queue;
   gboolean has_pending_state_change;
 
   MetaWaylandWindowConfiguration *last_sent_configuration;
@@ -233,9 +261,9 @@ meta_window_wayland_configure (MetaWindowWayland              *wl_window,
 {
   meta_wayland_surface_configure_notify (wl_window->surface, configuration);
 
-  wl_window->pending_configurations =
-    g_list_prepend (wl_window->pending_configurations,
-                    meta_wayland_window_configuration_ref (configuration));
+  gr8_wayland_configures_push (&wl_window->configure_queue,
+                               meta_wayland_window_configuration_ref (configuration),
+                               &configuration->serial, &configuration->is_resizing);
 
   g_clear_pointer (&wl_window->last_sent_configuration,
                    meta_wayland_window_configuration_unref);
@@ -999,6 +1027,7 @@ meta_window_wayland_init (MetaWindowWayland *wl_window)
   MetaWindow *window = META_WINDOW (wl_window);
 
   gr8_wayland_geometry_scale_init (&wl_window->applied_geometry_scale);
+  gr8_wayland_configures_init (&wl_window->configure_queue);
 
   g_signal_connect (window, "notify::appears-focused",
                     G_CALLBACK (appears_focused_changed), NULL);
@@ -1203,24 +1232,23 @@ static void
 meta_window_wayland_save_rect (MetaWindow *window)
 {
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
-  GList *l;
+  MetaWaylandWindowConfiguration *configuration;
+  gsize index;
 
   if (!meta_wayland_surface_get_buffer (wl_window->surface))
     return;
 
-  for (l = wl_window->pending_configurations; l; l = l->next)
+  /* The borrowed configure is inspected before publishing the restore rect. */
+  for (index = 0;
+       (configuration = gr8_wayland_configures_at (&wl_window->configure_queue, index));
+       index++)
     {
-      MetaWaylandWindowConfiguration *configuration = l->data;
-
       if (maybe_save_rect (window, configuration->config, configuration))
         return;
     }
 
-  if (!wl_window->pending_configurations)
-    {
-      maybe_save_rect (window, window->config, NULL);
-      return;
-    }
+  if (index == 0)
+    maybe_save_rect (window, window->config, NULL);
 }
 
 static MetaStackLayer
@@ -1257,8 +1285,8 @@ meta_window_wayland_finalize (GObject *object)
                    meta_wayland_window_configuration_unref);
   g_clear_pointer (&wl_window->last_sent_configuration,
                    meta_wayland_window_configuration_unref);
-  g_list_free_full (wl_window->pending_configurations,
-                    (GDestroyNotify) meta_wayland_window_configuration_unref);
+  gr8_wayland_configures_finish (&wl_window->configure_queue,
+                                 meta_wayland_window_configuration_unref);
 
   G_OBJECT_CLASS (meta_window_wayland_parent_class)->finalize (object);
 }
@@ -1400,17 +1428,7 @@ MetaWaylandWindowConfiguration *
 meta_window_wayland_peek_configuration (MetaWindowWayland *wl_window,
                                         uint32_t           serial)
 {
-  GList *l;
-
-  for (l = wl_window->pending_configurations; l; l = l->next)
-    {
-      MetaWaylandWindowConfiguration *configuration = l->data;
-
-      if (configuration->serial == serial)
-        return configuration;
-    }
-
-  return NULL;
+  return gr8_wayland_configures_find (&wl_window->configure_queue, serial);
 }
 
 static MetaWaylandWindowConfiguration *
@@ -1418,8 +1436,6 @@ acquire_acked_configuration (MetaWindowWayland       *wl_window,
                              MetaWaylandSurfaceState *pending,
                              gboolean                *is_client_resize)
 {
-  GList *l;
-  gboolean has_pending_resize = FALSE;
   uint32_t acked_serial = 0;
 
   /* There can be 3 different cases where a resizing configurations can be found
@@ -1437,23 +1453,12 @@ acquire_acked_configuration (MetaWindowWayland       *wl_window,
    *    because it will change in the future again anyway and considering it
    *    a client resize could trigger another move_resize on the server due to
    *    enforcing constraints based on an already outdated size. */
-  for (l = wl_window->pending_configurations; l; l = l->next)
-    {
-      MetaWaylandWindowConfiguration *configuration = l->data;
-
-      if (configuration->is_resizing)
-        {
-          has_pending_resize = TRUE;
-          break;
-        }
-    }
-
-  *is_client_resize = !has_pending_resize;
+  *is_client_resize = !gr8_wayland_configures_is_resizing (&wl_window->configure_queue);
 
   if (!gr8_pending_configure_ack_get (&pending->configure_ack, &acked_serial))
     {
       if (meta_wayland_surface_get_buffer (wl_window->surface) &&
-          wl_window->pending_configurations &&
+          gr8_wayland_configures_get_serial (&wl_window->configure_queue, TRUE, NULL) &&
           !wl_window->last_acked_configuration)
         {
           MetaWindow *toplevel_window;
@@ -1473,42 +1478,8 @@ acquire_acked_configuration (MetaWindowWayland       *wl_window,
         }
     }
 
-  for (l = wl_window->pending_configurations; l; l = l->next)
-    {
-      MetaWaylandWindowConfiguration *configuration = l->data;
-      GList *tail;
-      gboolean is_matching_configuration;
-
-      if (configuration->serial > acked_serial)
-        continue;
-
-      tail = l;
-
-      if (tail->prev)
-        {
-          tail->prev->next = NULL;
-          tail->prev = NULL;
-        }
-      else
-        {
-          wl_window->pending_configurations = NULL;
-        }
-
-      is_matching_configuration =
-        configuration->serial == acked_serial;
-
-      if (is_matching_configuration)
-        tail = g_list_delete_link (tail, l);
-      g_list_free_full (tail,
-                        (GDestroyNotify) meta_wayland_window_configuration_unref);
-
-      if (is_matching_configuration)
-        return configuration;
-      else
-        return NULL;
-    }
-
-  return NULL;
+  return gr8_wayland_configures_ack (&wl_window->configure_queue, acked_serial,
+                                     meta_wayland_window_configuration_unref);
 }
 
 gboolean
@@ -1521,7 +1492,7 @@ meta_window_wayland_is_resize (MetaWindowWayland *wl_window,
   int old_width;
   int old_height;
 
-  if (wl_window->pending_configurations)
+  if (gr8_wayland_configures_get_serial (&wl_window->configure_queue, TRUE, NULL))
     {
       old_width = last_sent_configuration->width;
       old_height = last_sent_configuration->height;
@@ -2035,32 +2006,14 @@ gboolean
 meta_window_wayland_get_pending_serial (MetaWindowWayland *wl_window,
                                         uint32_t          *serial)
 {
-  if (wl_window->pending_configurations)
-    {
-      MetaWaylandWindowConfiguration *configuration =
-        wl_window->pending_configurations->data;
-
-      *serial = configuration->serial;
-      return TRUE;
-    }
-
-  return FALSE;
+  return gr8_wayland_configures_get_serial (&wl_window->configure_queue, TRUE, serial);
 }
 
 static gboolean
 meta_window_wayland_get_oldest_pending_serial (MetaWindowWayland *wl_window,
                                                uint32_t          *serial)
 {
-  if (wl_window->pending_configurations)
-    {
-      MetaWaylandWindowConfiguration *configuration =
-        g_list_last (wl_window->pending_configurations)->data;
-
-      *serial = configuration->serial;
-      return TRUE;
-    }
-
-  return FALSE;
+  return gr8_wayland_configures_get_serial (&wl_window->configure_queue, FALSE, serial);
 }
 
 MetaWaylandClient *

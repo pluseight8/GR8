@@ -10,21 +10,22 @@ inventory and evidence.
 ## Mutter state ownership
 
 1. **Display.** Rust owns the common focus transaction, clocks, input
-   sources, repaint registrations, window stamps and Wayland membership.
-   Continue with native window dispatch queues, X11 protocol registrations
+   sources, repaint registrations, window stamps, Wayland membership and
+   both window dispatch queues. Continue with X11 protocol registrations
    and display teardown. Preserve backend time contracts and revalidate
    owners after reentrant callbacks.
 2. **Window geometry.** Move live geometry, restore rectangles and their
-   commit-time ownership behind a single store. Keep pending Wayland commits
-   and XWayland configure operations distinct.
+   commit-time ownership behind a single store. Rust owns the pending
+   Wayland acknowledgment and its window's configure queue. Keep pending
+   Wayland commits and XWayland configure operations distinct.
 3. **Workspace collection and membership.** Rust owns the ordered manager
    collection and active identity, layout, manager generations, work-area
    cache, membership and MRU. Carry these ownership contracts through the
    lifecycle port and validate physical input and outputs.
 4. **Window lifecycle.** Rust owns mapping inhibition, first-show
-   maximization and suspension. Move pending visibility and geometry work,
-   registration and teardown in stages that preserve object lifetimes and
-   focus handoff on both backends.
+   maximization, suspension and pending visibility and geometry work.
+   Move presentation, registration and teardown in stages that preserve
+   object lifetimes and focus handoff on both backends.
 
 ## Remaining compositor and desktop
 

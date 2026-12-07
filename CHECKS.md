@@ -802,6 +802,17 @@ and its paired wl_surface, then checks creation, configure, acknowledgment
 and commit order. The same serial identifies a configure and its ack.
 Both popup focus and fullscreen after tiling exercise the wire comparison.
 
+## Wayland window configure queue
+
+The queue probe drives 2,048 seeded sequences through the archived GList
+code and the Rust queue. It compares four acknowledgment operations per
+sequence, the selected configuration, the remaining serials, resize
+classification and the order in which references are released. Directed
+cases cover duplicate and wrapping serials, a missing initial
+acknowledgment and an insertion during the release of a detached
+configuration. The live trace comparison exercises the same configure,
+acknowledgment and commit order from both builds.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions

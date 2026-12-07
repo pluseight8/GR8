@@ -235,6 +235,13 @@
   54 normalized events. The workspace passed 132 Rust tests. Both builds
   passed eight selected native cases and four ELF/GIR comparisons.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- Rust owns the per-window Wayland configure queue and its native
+  references. The source probe matched 2,048 sequences of four
+  acknowledgments and their release effects, including a reentrant
+  insertion. The native wire check matched 54 events. Both builds
+  passed 11 selected cases and four ELF/GIR comparisons. The Rust
+  workspace passed 133 tests. The isolated Shell Super and workspace
+  swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -251,15 +258,15 @@
   unknown. The next hosted attempt has been requested.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the window configure queue and the last-sent and
-  last-acknowledged reference slots in separate increments.
+- Next action: move the last-sent and last-acknowledged Wayland
+  configuration references, then the deferred state-change marker.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.18% |
+| Mutter core and backends | 4.25% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

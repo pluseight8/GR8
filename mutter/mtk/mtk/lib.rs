@@ -106,6 +106,10 @@ mod window_geometry_scale;
 mod pending_configure_ack;
 
 #[cfg(test)]
+#[path = "../../src/wayland/pending-configurations.rs"]
+mod pending_configurations;
+
+#[cfg(test)]
 #[path = "../../src/core/workspace-layout.rs"]
 mod workspace_layout;
 
