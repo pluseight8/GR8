@@ -594,6 +594,11 @@ has no further removal effects. At `a9b9d117e9`, the maintained `gnome-51`
 branch matches Mutter 51.1 for `src/core/startup-notification.c`.
 The paired native build exercises xdg-activation, with legacy X11 startup
 notification support disabled in the runner configuration.
+Rust also owns each sequence's five construct-only strings, timestamp,
+workspace and one-way completion flag. The native GObject subclass model,
+properties and signal emissions stay in place. Completion publishes the
+flag before emission so recursive completion preserves the original state
+and event order.
 
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
@@ -1119,7 +1124,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15147 | 219762 | 6.45% |
+| Mutter core and backends | 15276 | 219788 | 6.50% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

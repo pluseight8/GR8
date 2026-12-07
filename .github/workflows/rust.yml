@@ -90,7 +90,7 @@ jobs:
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
             checks/wayland-suspend-observation-parity.rs \
             checks/window-dispatch-parity.rs \
-            checks/startup-sequence-parity.rs \
+            checks/startup-sequence-parity.rs checks/startup-sequence-state-parity.rs \
             checks/sticky-focus-parity.rs \
             checks/window-frame-extents-parity.rs checks/window-frame-transitions-parity.rs checks/window-geometry-parity.rs \
             checks/window-feature-policy-parity.rs \
@@ -257,7 +257,7 @@ jobs:
             "build/probe-$probe"
           done
 
-          for probe in transform rectangle window-config; do
+          for probe in transform rectangle window-config startup-sequence-state; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe" \
               -L native=build/original/mtk/mtk -L native=build/original/src
             for tree in original mutter; do

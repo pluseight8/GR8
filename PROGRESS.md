@@ -491,15 +491,18 @@
 - Rust owns X11 Mutter hints. The extended archive probe and paired
   XWayland property fixture await hosted verification. Finalization now
   releases a remaining hints string.
-- Next action: move X11 client-machine and session-client metadata and the
-  startup sequence object fields into Rust.
+- Rust owns the startup sequence properties and idempotent completion
+  state. The hosted probe exercises native GObject behavior, including
+  derived and reentrant completion.
+- Next action: move X11 group ownership and the remaining X11 client
+  metadata into Rust.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.45% |
+| Mutter core and backends | 6.50% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
