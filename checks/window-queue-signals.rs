@@ -55,6 +55,7 @@ macro_rules! symbol {
 
 thread_local! {
     static TARGET: Cell<Object> = const { Cell::new(ptr::null_mut()) };
+    static MIXED_TARGETS: Cell<[Object; 2]> = const { Cell::new([ptr::null_mut(); 2]) };
     static EVENTS: Cell<c_uint> = const { Cell::new(0) };
 }
 
@@ -96,6 +97,49 @@ unsafe extern "C" fn visibility_updated(
     }
 }
 
+unsafe fn find_targets(display: Object, mixed: bool) -> [Object; 2] {
+    let mut targets = [ptr::null_mut(); 2];
+    // SAFETY: The compositor still owns the live display and the borrowed
+    // windows in this synchronous list snapshot.
+    unsafe {
+        let list_windows = symbol!(
+            ptr::null_mut(),
+            c"meta_display_list_all_windows",
+            unsafe extern "C" fn(Object) -> *mut List
+        );
+        let title = symbol!(
+            ptr::null_mut(),
+            c"meta_window_get_title",
+            unsafe extern "C" fn(Object) -> *const c_char
+        );
+        let hidden = symbol!(
+            ptr::null_mut(),
+            c"meta_window_is_hidden",
+            unsafe extern "C" fn(Object) -> c_int
+        );
+        let client_type = symbol!(
+            ptr::null_mut(),
+            c"meta_window_get_client_type",
+            unsafe extern "C" fn(Object) -> c_int
+        );
+        let list = list_windows(display);
+        let mut item = list;
+        while let Some(node) = item.as_ref() {
+            let name = title(node.data);
+            if !name.is_null() && CStr::from_ptr(name) == c"GR8 Focus A" && hidden(node.data) == 0 {
+                if !mixed {
+                    targets[0] = node.data;
+                    break;
+                }
+                targets[client_type(node.data) as usize] = node.data;
+            }
+            item = node.next;
+        }
+        g_list_free(list);
+    }
+    targets
+}
+
 unsafe extern "C" fn observe(display: Object) -> c_int {
     let target = TARGET.get();
     // SAFETY: This callback runs on the live compositor thread.
@@ -119,31 +163,11 @@ unsafe extern "C" fn observe(display: Object) -> c_int {
         if !Path::new("/run/test/gr8-focus-ready").exists() {
             return 1;
         }
-        let list_windows = symbol!(
-            ptr::null_mut(),
-            c"meta_display_list_all_windows",
-            unsafe extern "C" fn(Object) -> *mut List
-        );
-        let title = symbol!(
-            ptr::null_mut(),
-            c"meta_window_get_title",
-            unsafe extern "C" fn(Object) -> *const c_char
-        );
-        let list = list_windows(display);
-        let mut item = list;
-        while let Some(node) = item.as_ref() {
-            let name = title(node.data);
-            if !name.is_null() && CStr::from_ptr(name) == c"GR8 Focus A" && hidden(node.data) == 0 {
-                TARGET.set(g_object_ref(node.data));
-                break;
-            }
-            item = node.next;
-        }
-        g_list_free(list);
-        let target = TARGET.get();
+        let [target, _] = find_targets(display, false);
         if target.is_null() {
             return 1;
         }
+        TARGET.set(g_object_ref(target));
 
         let minimize = symbol!(
             ptr::null_mut(),
@@ -171,6 +195,78 @@ unsafe extern "C" fn observe(display: Object) -> c_int {
     1
 }
 
+unsafe extern "C" fn visibility_updated_mixed(
+    _: Object,
+    _: *mut List,
+    shown: *mut List,
+    hidden: *mut List,
+    _: Object,
+) {
+    let targets = MIXED_TARGETS.get();
+    if targets[0].is_null() {
+        return;
+    }
+    // SAFETY: The lists are borrowed by the synchronous visibility signal
+    // and both test windows remain pinned throughout the two batches.
+    unsafe {
+        let invisible = targets.map(|target| contains(hidden, target));
+        let visible = targets.map(|target| contains(shown, target));
+        if invisible.contains(&true) {
+            assert_eq!(invisible, [true; 2]);
+            assert_eq!(EVENTS.replace(1), 0);
+            let unminimize = symbol!(
+                ptr::null_mut(),
+                c"meta_window_unminimize",
+                unsafe extern "C" fn(Object)
+            );
+            for target in targets {
+                unminimize(target);
+            }
+            println!("visibility queue mixed hide batch contained Wayland and XWayland");
+        } else if visible.contains(&true) {
+            assert_eq!(visible, [true; 2]);
+            assert_eq!(EVENTS.replace(2), 1);
+            println!("visibility queue mixed show batch contained Wayland and XWayland");
+        }
+    }
+}
+
+unsafe extern "C" fn observe_mixed(display: Object) -> c_int {
+    let targets = MIXED_TARGETS.get();
+    // SAFETY: The live compositor owns its display. The targets are pinned
+    // during the two native batches and released before the test clients exit.
+    unsafe {
+        if !targets[0].is_null() {
+            if EVENTS.get() != 2 {
+                return 1;
+            }
+            MIXED_TARGETS.set([ptr::null_mut(); 2]);
+            for target in targets {
+                g_object_unref(target);
+            }
+            fs::write("/run/test/gr8-focus-finished", b"").expect("release probe clients");
+            return 0;
+        }
+        if !Path::new("/run/test/gr8-mixed-queue-start").exists() {
+            return 1;
+        }
+        let targets = find_targets(display, true);
+        if targets.iter().any(|target| target.is_null()) {
+            return 1;
+        }
+        MIXED_TARGETS.set(targets.map(|target| g_object_ref(target)));
+        let minimize = symbol!(
+            ptr::null_mut(),
+            c"meta_window_minimize",
+            unsafe extern "C" fn(Object)
+        );
+        for target in targets {
+            minimize(target);
+        }
+    }
+    1
+}
+
 /// # Safety
 ///
 /// The real compositor supplies its live MetaContext and error out pointer.
@@ -192,10 +288,16 @@ pub unsafe extern "C" fn meta_context_start(context: Object, error: *mut Object)
                 c"meta_context_get_display",
                 unsafe extern "C" fn(Object) -> Object
             )(context);
+            let (visibility, observe): (*const c_void, unsafe extern "C" fn(Object) -> c_int) =
+                if std::env::var("GR8_WINDOW_QUEUE_TEST").as_deref() == Ok("mixed") {
+                    (visibility_updated_mixed as *const c_void, observe_mixed)
+                } else {
+                    (visibility_updated as *const c_void, observe)
+                };
             g_signal_connect_data(
                 display,
                 c"window-visibility-updated".as_ptr(),
-                visibility_updated as *const c_void,
+                visibility,
                 ptr::null_mut(),
                 None,
                 0,

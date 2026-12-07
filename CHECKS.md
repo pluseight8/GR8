@@ -732,6 +732,16 @@ raise finishes the new request synchronously. Pinned Mutter handles
 the request in its next asynchronous batch. Both runs wait for the two
 notifications before closing the clients.
 
+## Display window queues
+
+The display queue probe compares 16,384 original list and MetaLater
+operations, including prepend order, cancellation and nested successor
+requests. A GLib lifetime check drops an original window reference inside
+an extracted batch and checks finalization after batch cleanup. The mixed
+native fixture verifies that a visibility batch hides Wayland and XWayland
+windows together, and that restoring them from the callback starts a new
+batch.
+
 ## X11 requested geometry
 
 The source probe compares 2,048 generated sequences of requested rectangles

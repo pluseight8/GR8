@@ -70,6 +70,7 @@ jobs:
             checks/click-focus-parity.rs \
             checks/display-focus-state-parity.rs checks/display-repaint-laters-parity.rs \
             checks/display-window-stamp-parity.rs checks/display-wayland-window-parity.rs checks/window-stamp-signals.rs \
+            checks/display-window-queue-parity.rs \
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/modal-focus-parity.rs \
@@ -199,7 +200,7 @@ jobs:
         run: |
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry display-repaint-laters \
-            display-wayland-window display-window-stamp \
+            display-wayland-window display-window-queue display-window-stamp \
             focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement pointer-rest sticky-focus \
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
@@ -434,14 +435,15 @@ jobs:
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
-                tile-partner window-stamps window-registry-mixed visibility-queue \
+                tile-partner window-stamps window-registry-mixed visibility-queue visibility-queue-mixed \
                 icon-geometry requested-geometry x11-edges x11-suspend; do
                 case "$mode:$backend" in
-                  *-geometry:wayland|x11-*:wayland|window-registry-mixed:wayland) continue ;;
+                  *-geometry:wayland|x11-*:wayland|*-mixed:wayland) continue ;;
                 esac
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/gr8-icon-ready-*
                 rm -f /run/test/gr8-suspend-*
+                rm -f /run/test/gr8-mixed-queue-start
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
                 timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
           set -euo pipefail
@@ -461,6 +463,10 @@ jobs:
             export GR8_EXPECT_SECOND_FLUSH=false
             if [[ "$1" == mutter ]]; then export GR8_EXPECT_SECOND_FLUSH=true; fi
           fi
+          if [[ "$2" == visibility-queue-mixed ]]; then
+            observer="$workspace/build/window-queue-signals.so"
+            export GR8_FOCUS_TRACE=visibility-queue GR8_WINDOW_QUEUE_TEST=mixed
+          fi
           (
             cd "$native_build"
             if "$reproduce_removal"; then export G_DEBUG=fatal-criticals; fi
@@ -470,8 +476,10 @@ jobs:
           ) > "$log-observer.log" 2>&1 &
           compositor=$!
           wayland_client=
+          xwayland_client=
           cleanup() {
             if [[ -n "$wayland_client" ]]; then kill "$wayland_client" 2>/dev/null || true; fi
+            if [[ -n "$xwayland_client" ]]; then kill "$xwayland_client" 2>/dev/null || true; fi
             kill "$compositor" 2>/dev/null || true
             wait "$compositor" 2>/dev/null || true
           }
@@ -482,7 +490,7 @@ jobs:
             sleep .1
           done
           test -S /run/test/wayland-0
-          if [[ "$2" == *-geometry || "$2" == x11-* || "$2" == visibility-queue ]]; then
+          if [[ "$2" == *-geometry || "$2" == x11-* || "$2" == visibility-queue* ]]; then
             gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
           fi
           if [[ "$3" == wayland ]]; then
@@ -520,6 +528,29 @@ jobs:
             wait "$wayland_client"
             wayland_client=
             grep -Fxq "window stamps mixed live=3 unmanaging=present unmanaged=absent" "$log-observer.log"
+          elif [[ "$2" == visibility-queue-mixed ]]; then
+            wait_client_ready() {
+              for attempt in {1..60}; do
+                if [[ -f /run/test/gr8-focus-ready ]]; then return; fi
+                kill -0 "$1"
+                sleep .1
+              done
+              test -f /run/test/gr8-focus-ready
+            }
+            build/focus-client/debug/examples/wayland-config-trace > "$log-wayland-wire.log" 2>&1 &
+            wayland_client=$!
+            wait_client_ready "$wayland_client"
+            rm /run/test/gr8-focus-ready
+            "$client" > "$log-xwayland-wire.log" 2>&1 &
+            xwayland_client=$!
+            wait_client_ready "$xwayland_client"
+            touch /run/test/gr8-mixed-queue-start
+            wait "$xwayland_client"
+            xwayland_client=
+            wait "$wayland_client"
+            wayland_client=
+            grep '^visibility queue mixed ' "$log-observer.log" > "$log-queue.log"
+            test "$(wc -l < "$log-queue.log")" -eq 2
           else
             "$client" > "$log-wire.log" 2>&1
           fi
@@ -550,6 +581,7 @@ jobs:
           diff -u build/focus-reentry/{original,mutter}/xwayland-requested-geometry-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-edges-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-suspend-suspend.log || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-visibility-queue-mixed-queue.log || status=1
           exit "$status"
       - name: Validate constraint freshness across workspace changes
         env:

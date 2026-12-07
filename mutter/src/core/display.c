@@ -117,6 +117,34 @@ typedef struct
   int queue_idx;
 } MetaQueueRunData;
 
+typedef struct
+{
+  gsize storage[4];
+} Gr8DisplayWindowQueues;
+
+G_STATIC_ASSERT (META_N_QUEUE_TYPES == 2);
+
+#pragma GCC visibility push(hidden)
+void gr8_display_window_queues_init (Gr8DisplayWindowQueues *state);
+void gr8_display_window_queues_finalize (const Gr8DisplayWindowQueues *state);
+void gr8_display_window_queue_prepend (const Gr8DisplayWindowQueues *state,
+                                       guint                         index,
+                                       MetaDisplay                  *display,
+                                       MetaLaters                   *laters,
+                                       MetaWindow                   *window,
+                                       guint                      (* register_later) (MetaDisplay *, MetaLaters *, guint));
+void gr8_display_window_queue_remove (const Gr8DisplayWindowQueues *state,
+                                      guint                         index,
+                                      MetaLaters                   *laters,
+                                      MetaWindow                   *window,
+                                      void                       (* cancel) (MetaLaters *, guint));
+GList * gr8_display_window_queue_take (const Gr8DisplayWindowQueues *state,
+                                       guint                         index);
+void gr8_display_window_queues_cancel (const Gr8DisplayWindowQueues *state,
+                                       MetaLaters                   *laters,
+                                       void                       (* cancel) (MetaLaters *, guint));
+#pragma GCC visibility pop
+
 /* Rust initializes and drops the opaque state in this aligned storage. */
 typedef struct
 {
@@ -327,8 +355,7 @@ typedef struct _MetaDisplayPrivate
 {
   MetaContext *context;
 
-  guint queue_later_ids[META_N_QUEUE_TYPES];
-  GList *queue_windows[META_N_QUEUE_TYPES];
+  Gr8DisplayWindowQueues window_queues;
 
   gboolean enable_input_capture;
 
@@ -348,6 +375,7 @@ typedef struct _MetaDisplayPrivate
 } MetaDisplayPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaDisplay, meta_display, G_TYPE_OBJECT)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaDisplay, g_object_unref)
 
 /* Signals */
 enum
@@ -491,6 +519,7 @@ meta_display_finalize (GObject *object)
   gr8_observed_window_finalize (&priv->pointer_window);
   gr8_observed_window_finalize (&priv->focus_on_grab_dismissed);
   gr8_display_focus_state_finalize (&priv->focus_state);
+  gr8_display_window_queues_finalize (&priv->window_queues);
   G_OBJECT_CLASS (meta_display_parent_class)->finalize (object);
 }
 
@@ -812,6 +841,7 @@ meta_display_init (MetaDisplay *display)
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
   gr8_display_focus_state_init (&priv->focus_state);
+  gr8_display_window_queues_init (&priv->window_queues);
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
   gr8_display_autoraise_init (&priv->autoraise);
   gr8_display_repaint_laters_init (&priv->repaint_laters);
@@ -1274,6 +1304,8 @@ meta_display_close (MetaDisplay *display,
 
   compositor = meta_display_get_compositor (display);
   laters = meta_compositor_get_laters (compositor);
+  gr8_display_window_queues_cancel (&priv->window_queues, laters,
+                                    meta_laters_remove);
   gr8_display_repaint_laters_cancel (&priv->repaint_laters, laters, meta_laters_remove);
 
   /* Stop caring about events */
@@ -3788,18 +3820,32 @@ static gboolean
 window_queue_run_later_func (gpointer user_data)
 {
   MetaQueueRunData *run_data = user_data;
-  MetaDisplay *display = run_data->display;
+  g_autoptr (MetaDisplay) display = g_object_ref (run_data->display);
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
-  g_autoptr (GList) windows = NULL;
+  g_autolist (GObject) windows = NULL;
   int queue_idx = run_data->queue_idx;
 
-  windows = g_steal_pointer (&priv->queue_windows[queue_idx]);
-
-  priv->queue_later_ids[queue_idx] = 0;
-
+  windows = gr8_display_window_queue_take (&priv->window_queues, queue_idx);
   window_queue_func[queue_idx] (display, windows);
 
   return G_SOURCE_REMOVE;
+}
+
+static guint
+schedule_window_queue_later (MetaDisplay *display,
+                             MetaLaters  *laters,
+                             guint        queue_idx)
+{
+  static const MetaLaterType queue_phases[META_N_QUEUE_TYPES] =
+  {
+    META_LATER_CALC_SHOWING,
+    META_LATER_RESIZE,
+  };
+  MetaQueueRunData *run_data = g_new (MetaQueueRunData, 1);
+
+  *run_data = (MetaQueueRunData) { display, queue_idx };
+  return meta_laters_add (laters, queue_phases[queue_idx],
+                         window_queue_run_later_func, run_data, g_free);
 }
 
 void
@@ -3814,12 +3860,6 @@ meta_display_queue_window (MetaDisplay   *display,
 
   for (queue_idx = 0; queue_idx < META_N_QUEUE_TYPES; queue_idx++)
     {
-      const MetaLaterType window_queue_later_when[META_N_QUEUE_TYPES] =
-        {
-          META_LATER_CALC_SHOWING,
-          META_LATER_RESIZE,
-        };
-
       if (!(queue_types & 1 << queue_idx))
         continue;
 
@@ -3828,22 +3868,9 @@ meta_display_queue_window (MetaDisplay   *display,
                   meta_window_queue_names[queue_idx],
                   meta_window_get_description (window));
 
-      priv->queue_windows[queue_idx] =
-        g_list_prepend (priv->queue_windows[queue_idx], window);
-
-      if (!priv->queue_later_ids[queue_idx])
-        {
-          MetaQueueRunData *run_data;
-
-          run_data = g_new0 (MetaQueueRunData, 1);
-          run_data->display = display;
-          run_data->queue_idx = queue_idx;
-          priv->queue_later_ids[queue_idx] =
-            meta_laters_add (laters,
-                             window_queue_later_when[queue_idx],
-                             window_queue_run_later_func,
-                             run_data, g_free);
-        }
+      gr8_display_window_queue_prepend (&priv->window_queues, queue_idx,
+                                        display, laters, window,
+                                        schedule_window_queue_later);
     }
 }
 
@@ -3867,15 +3894,8 @@ meta_display_unqueue_window (MetaDisplay   *display,
                   meta_window_queue_names[queue_idx],
                   window->desc);
 
-      priv->queue_windows[queue_idx] =
-        g_list_remove (priv->queue_windows[queue_idx], window);
-
-      if (!priv->queue_windows[queue_idx] && priv->queue_later_ids[queue_idx])
-        {
-          meta_laters_remove (laters,
-                              priv->queue_later_ids[queue_idx]);
-          priv->queue_later_ids[queue_idx] = 0;
-        }
+      gr8_display_window_queue_remove (&priv->window_queues, queue_idx,
+                                       laters, window, meta_laters_remove);
     }
 }
 

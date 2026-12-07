@@ -6,6 +6,10 @@ mod rectangle;
 mod transform;
 
 #[cfg(test)]
+#[path = "../../src/core/display-window-queues.rs"]
+mod display_window_queues;
+
+#[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../src/core/work-area-cache.rs"]
 mod work_area_cache;

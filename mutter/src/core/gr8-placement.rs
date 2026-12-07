@@ -6,6 +6,8 @@ mod constraint_geometry;
 mod constraints;
 #[path = "display-repaint-laters.rs"]
 mod display_repaint_laters;
+#[path = "display-window-queues.rs"]
+mod display_window_queues;
 #[path = "focus-activation.rs"]
 mod focus_activation;
 #[path = "focus-application.rs"]
