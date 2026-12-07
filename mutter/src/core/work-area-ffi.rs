@@ -9,6 +9,8 @@ mod cache;
 #[allow(dead_code)]
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
+#[path = "../wayland/pending-configurations.rs"]
+mod pending_configurations;
 use cache::{Cache, Edge, Strut, Warning};
 use geometry::Rectangle as Rect;
 use std::{
