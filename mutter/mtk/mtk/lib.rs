@@ -15,6 +15,10 @@ mod work_area_cache;
 mod constraint_geometry;
 
 #[cfg(test)]
+#[path = "../../src/core/deferred-grab-focus.rs"]
+mod deferred_grab_focus;
+
+#[cfg(test)]
 #[path = "../../src/core/focus-activation.rs"]
 mod focus_activation;
 

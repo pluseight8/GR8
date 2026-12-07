@@ -216,6 +216,27 @@ gboolean gr8_display_autoraise_consume (const Gr8DisplayAutoraise *state,
                                        gpointer                    target);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  gsize storage[2];
+} Gr8DeferredGrabFocus;
+
+typedef struct
+{
+  MetaWindow *window;
+  gulong handler;
+} Gr8DeferredTarget;
+
+#pragma GCC visibility push(hidden)
+void gr8_deferred_grab_focus_init (Gr8DeferredGrabFocus *state);
+void gr8_deferred_grab_focus_finalize (Gr8DeferredGrabFocus *state);
+MetaWindow * gr8_deferred_grab_focus_window (const Gr8DeferredGrabFocus *state);
+void gr8_deferred_grab_focus_set (const Gr8DeferredGrabFocus *state,
+                                  MetaWindow                 *window,
+                                  gulong                      handler);
+Gr8DeferredTarget gr8_deferred_grab_focus_take (const Gr8DeferredGrabFocus *state);
+#pragma GCC visibility pop
+
 typedef struct _MetaDisplayPrivate
 {
   MetaContext *context;
@@ -234,10 +255,7 @@ typedef struct _MetaDisplayPrivate
   MetaWindow *pointer_window;
   gulong pointer_window_unmanaging_handler_id;
 
-  struct {
-    MetaWindow *window;
-    gulong unmanaging_handler_id;
-  } focus_on_grab_dismissed;
+  Gr8DeferredGrabFocus focus_on_grab_dismissed;
 
   struct {
     MetaWindow *sticky_focus;
@@ -385,6 +403,7 @@ meta_display_finalize (GObject *object)
   gr8_pointer_rest_shutdown (&priv->pointer_rest);
   meta_display_remove_autoraise_callback (display);
   gr8_display_autoraise_finalize (&priv->autoraise);
+  gr8_deferred_grab_focus_finalize (&priv->focus_on_grab_dismissed);
   gr8_display_focus_state_finalize (&priv->focus_state);
   G_OBJECT_CLASS (meta_display_parent_class)->finalize (object);
 }
@@ -710,6 +729,7 @@ meta_display_init (MetaDisplay *display)
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
   gr8_display_autoraise_init (&priv->autoraise);
   gr8_pointer_rest_init (&priv->pointer_rest, &pointer_rest_services);
+  gr8_deferred_grab_focus_init (&priv->focus_on_grab_dismissed);
 }
 
 static void
@@ -1234,20 +1254,28 @@ meta_display_windows_are_interactable (MetaDisplay *display)
 }
 
 static void
+clear_focus_on_grab_dismissed (MetaDisplayPrivate *priv)
+{
+  Gr8DeferredTarget target =
+    gr8_deferred_grab_focus_take (&priv->focus_on_grab_dismissed);
+
+  g_clear_signal_handler (&target.handler, target.window);
+}
+
+static void
 on_is_grabbed_changed (ClutterStage *stage,
                        GParamSpec   *pspec,
                        MetaDisplay  *display)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+  MetaWindow *window =
+    gr8_deferred_grab_focus_window (&priv->focus_on_grab_dismissed);
 
-  if (!priv->focus_on_grab_dismissed.window)
+  if (!window)
     return;
 
-  meta_window_focus (priv->focus_on_grab_dismissed.window, META_CURRENT_TIME);
-
-  g_clear_signal_handler (&priv->focus_on_grab_dismissed.unmanaging_handler_id,
-                          priv->focus_on_grab_dismissed.window);
-  priv->focus_on_grab_dismissed.window = NULL;
+  meta_window_focus (window, META_CURRENT_TIME);
+  clear_focus_on_grab_dismissed (priv);
 }
 
 static void
@@ -1256,11 +1284,10 @@ focus_on_grab_dismissed_unmanaging_cb (MetaWindow  *window,
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  g_return_if_fail (priv->focus_on_grab_dismissed.window == window);
+  g_return_if_fail (
+    gr8_deferred_grab_focus_window (&priv->focus_on_grab_dismissed) == window);
 
-  g_clear_signal_handler (&priv->focus_on_grab_dismissed.unmanaging_handler_id,
-                          priv->focus_on_grab_dismissed.window);
-  priv->focus_on_grab_dismissed.window = NULL;
+  clear_focus_on_grab_dismissed (priv);
 }
 
 void
@@ -1268,15 +1295,15 @@ meta_display_queue_focus (MetaDisplay *display,
                           MetaWindow  *window)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+  gulong handler;
 
-  g_clear_signal_handler (&priv->focus_on_grab_dismissed.unmanaging_handler_id,
-                          priv->focus_on_grab_dismissed.window);
+  clear_focus_on_grab_dismissed (priv);
 
-  priv->focus_on_grab_dismissed.window = window;
-  priv->focus_on_grab_dismissed.unmanaging_handler_id =
+  handler =
     g_signal_connect (window, "unmanaging",
                       G_CALLBACK (focus_on_grab_dismissed_unmanaging_cb),
                       display);
+  gr8_deferred_grab_focus_set (&priv->focus_on_grab_dismissed, window, handler);
 }
 
 /**

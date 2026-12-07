@@ -1,0 +1,88 @@
+# Mapping under two real stage grabs defers focus until the last release.
+new_client w wayland
+toggle_overview
+map_overlay
+create w/1
+show w/1
+wait
+create w/2
+show w/2
+wait
+assert_focused none
+assert_keyboard_focus none
+unmap_overlay
+wait
+assert_focused none
+assert_keyboard_focus none
+hide w/1
+destroy w/1
+wait
+toggle_overview
+wait
+assert_focused w/2
+assert_keyboard_focus w/2
+hide w/2
+destroy w/2
+wait
+
+# Removing the latest queued target before release clears the slot.
+toggle_overview
+map_overlay
+create w/3
+show w/3
+wait
+create w/4
+show w/4
+wait
+assert_focused none
+destroy w/4
+wait
+unmap_overlay
+toggle_overview
+wait
+assert_focused none
+assert_keyboard_focus none
+hide w/3
+destroy w/3
+wait
+
+new_client x x11
+toggle_overview
+map_overlay
+create x/1
+show x/1
+wait
+create x/2
+show x/2
+wait
+assert_focused none
+unmap_overlay
+wait
+assert_focused none
+hide x/1
+destroy x/1
+wait
+toggle_overview
+wait
+assert_focused x/2
+hide x/2
+destroy x/2
+wait
+
+toggle_overview
+map_overlay
+create x/3
+show x/3
+wait
+create x/4
+show x/4
+wait
+assert_focused none
+destroy x/4
+wait
+unmap_overlay
+toggle_overview
+wait
+assert_focused none
+hide x/3
+destroy x/3

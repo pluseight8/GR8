@@ -657,7 +657,7 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | `last_focus_time`, `last_user_time` | [DisplayTimestamps](mutter/src/core/focus-activation.rs) owns both values, replaces their C fields, and handles focus timestamp selection and advancing user time. [Wayland activation](mutter/src/wayland/meta-wayland-activation.c) still compares the user timestamp as an unsigned value. X11 policy retains its distinct wraparound comparison. |
 | Pending pointer-rest source and target | [PointerRest](mutter/src/core/pointer-rest.rs) owns the pending registration. Its GSource retains the Rust payload, including the sampled position and optional strong window reference. The former C source ID and payload were removed. The separate pointer-window and sticky mouse focus observers still use native signal handlers and an idle source. |
 | Pending autoraise source and target | [AutoraiseState](mutter/src/core/display-autoraise.rs) owns the source ID and observed window together. The former C fields were removed. The display binds the native Mtk timer and window unmanage cancels it. Only the matching source and target can consume a registration before any stack or pointer effects. |
-| `focus_on_grab_dismissed` and X11 deferred handoff | The display observes the deferred grab target through an unmanaging signal. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. Transfer the display slot independently of that protocol state. |
+| Deferred grab focus | [DeferredGrabFocus](mutter/src/core/deferred-grab-focus.rs) owns the observed window and its unmanaging handler ID together. GObject delivers the signal and performs the focus effect. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. |
 
 The display still owns the focused window identity and GObject effects.
 The Rust emission scope stores only the prior flag across the callback.
@@ -683,6 +683,12 @@ without being attached. Shutdown retires the slot before native removal.
 Mtk attaches and removes sources on the same thread-default compositor
 context. This migration retains that context contract.
 
+Deferred focus keeps the original `META_CURRENT_TIME` request on grab
+release. It disconnects the observer when replacing a target or unmanaging
+it. The release callback still clears the live slot after the native focus
+effect. Replacing the slot synchronously inside that focus effect is outside
+the tested transition sequence.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party
@@ -705,7 +711,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 6938 | 218546 | 3.08% |
+| Mutter core and backends | 7022 | 218569 | 3.11% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

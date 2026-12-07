@@ -469,6 +469,13 @@ in the latter two cases. The native Wayland test retains its pointer and
 keyboard focus assertions. The XWayland comparison checks the same delayed
 and eventual keyboard focus transitions.
 
+The deferred-grab fixture opens two actual Clutter stage grabs and checks
+that each backend waits for the last release to focus the newest pending
+window. A second sequence destroys the newest target and checks that
+releasing the grab does not choose the old target. This fixture runs on
+both the pinned reference and GR8. It complements the existing overview
+focus and X11 ICCCM default-focus checks.
+
 The Rust observer and clients run a normal transition and four synchronous
 reentry probes in both native compositors with Wayland and XWayland. The
 validator checks the display and window notification order, all three
