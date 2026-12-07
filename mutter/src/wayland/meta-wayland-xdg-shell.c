@@ -107,18 +107,51 @@ G_DEFINE_TYPE_WITH_PRIVATE (MetaWaylandXdgSurface,
                             meta_wayland_xdg_surface,
                             META_TYPE_WAYLAND_SHELL_SURFACE);
 
+/* Rust xdg_toplevel size hints boundary. */
+typedef struct
+{
+  int storage[6];
+} Gr8XdgToplevelSizeHints;
+
+typedef struct
+{
+  int width;
+  int height;
+} Gr8XdgClientSize;
+
+enum
+{
+  GR8_XDG_SIZE_HINTS_MINIMUM = 1,
+  GR8_XDG_SIZE_HINTS_MAXIMUM = 2,
+  GR8_XDG_SIZE_HINTS_INVALID = 4,
+};
+
+typedef void (*Gr8XdgApplySize) (MetaWindow *window,
+                                 int         width,
+                                 int         height);
+
+#pragma GCC visibility push(hidden)
+void gr8_xdg_toplevel_size_hints_init (Gr8XdgToplevelSizeHints *state);
+void gr8_xdg_toplevel_size_hints_finalize (Gr8XdgToplevelSizeHints *state);
+unsigned int gr8_xdg_toplevel_size_hints_accept (Gr8XdgToplevelSizeHints *state,
+                                                 unsigned int            changed,
+                                                 Gr8XdgClientSize         minimum,
+                                                 Gr8XdgClientSize         maximum);
+gboolean gr8_xdg_toplevel_size_hints_apply (const Gr8XdgToplevelSizeHints *state,
+                                            unsigned int                  accepted,
+                                            gboolean                      has_new_geometry,
+                                            MetaWindow                   *window,
+                                            Gr8XdgApplySize                apply_minimum,
+                                            Gr8XdgApplySize                apply_maximum);
+#pragma GCC visibility pop
+
 struct _MetaWaylandXdgToplevel
 {
   MetaWaylandXdgSurface parent;
 
   struct wl_resource *resource;
 
-  gboolean has_min_size;
-  int min_width;
-  int min_height;
-  gboolean has_max_size;
-  int max_width;
-  int max_height;
+  Gr8XdgToplevelSizeHints size_hints;
   gboolean restored_from_session;
 };
 
@@ -922,35 +955,57 @@ meta_wayland_xdg_toplevel_send_configure (MetaWaylandXdgToplevel         *xdg_to
   meta_wayland_xdg_surface_send_configure (xdg_surface, configuration);
 }
 
-static gboolean
-is_new_size_hints_valid (MetaWindow              *window,
-                         MetaWaylandSurfaceState *pending)
+static void
+apply_toplevel_size_hints (MetaWaylandXdgToplevel  *xdg_toplevel,
+                          MetaWindow              *window,
+                          MetaWaylandSurfaceState *pending)
 {
-  int new_min_width, new_min_height;
-  int new_max_width, new_max_height;
+  unsigned int accepted = 0;
 
-  if (pending->has_new_min_size)
+  if (pending->has_new_min_size || pending->has_new_max_size)
     {
-      new_min_width = pending->new_min_width;
-      new_min_height = pending->new_min_height;
-    }
-  else
-    {
-      meta_window_wayland_get_min_size (window, &new_min_width, &new_min_height);
+      unsigned int changed = 0;
+      Gr8XdgClientSize minimum;
+      Gr8XdgClientSize maximum;
+
+      if (pending->has_new_min_size)
+        {
+          changed |= GR8_XDG_SIZE_HINTS_MINIMUM;
+          minimum = (Gr8XdgClientSize) { pending->new_min_width,
+                                        pending->new_min_height };
+        }
+      else
+        {
+          meta_window_wayland_get_min_size (window, &minimum.width, &minimum.height);
+        }
+
+      if (pending->has_new_max_size)
+        {
+          changed |= GR8_XDG_SIZE_HINTS_MAXIMUM;
+          maximum = (Gr8XdgClientSize) { pending->new_max_width,
+                                        pending->new_max_height };
+        }
+      else
+        {
+          meta_window_wayland_get_max_size (window, &maximum.width, &maximum.height);
+        }
+
+      accepted = gr8_xdg_toplevel_size_hints_accept (&xdg_toplevel->size_hints,
+                                                     changed, minimum, maximum);
+      if (accepted == GR8_XDG_SIZE_HINTS_INVALID && xdg_toplevel->resource)
+        {
+          wl_resource_post_error (xdg_toplevel->resource,
+                                  XDG_TOPLEVEL_ERROR_INVALID_SIZE,
+                                  "Invalid min/max size");
+        }
     }
 
-  if (pending->has_new_max_size)
-    {
-      new_max_width = pending->new_max_width;
-      new_max_height = pending->new_max_height;
-    }
-  else
-    {
-      meta_window_wayland_get_max_size (window, &new_max_width, &new_max_height);
-    }
-  /* Zero means unlimited */
-  return ((new_max_width == 0 || new_min_width <= new_max_width) &&
-          (new_max_height == 0 || new_min_height <= new_max_height));
+  if ((accepted || pending->has_new_geometry) &&
+      gr8_xdg_toplevel_size_hints_apply (&xdg_toplevel->size_hints,
+                                         accepted, pending->has_new_geometry,
+                                         window, meta_window_wayland_set_min_size,
+                                         meta_window_wayland_set_max_size))
+    meta_window_recalc_features (window);
 }
 
 static void
@@ -1041,8 +1096,6 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
   g_autoptr (MetaWindow) window = NULL;
   MtkRectangle old_geometry;
   MtkRectangle window_geometry;
-  gboolean update_min_size = FALSE;
-  gboolean update_max_size = FALSE;
   gboolean geometry_changed;
 
   g_set_object (&window, meta_wayland_surface_get_window (surface));
@@ -1080,61 +1133,7 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
                  "This is unimplemented right now.");
     }
 
-  /* When we get to this point, we ought to have valid size hints */
-  if (pending->has_new_min_size || pending->has_new_max_size)
-    {
-      if (is_new_size_hints_valid (window, pending))
-        {
-          if (pending->has_new_min_size)
-            {
-              xdg_toplevel->has_min_size = TRUE;
-              xdg_toplevel->min_width = pending->new_min_width;
-              xdg_toplevel->min_height = pending->new_min_height;
-              update_min_size = TRUE;
-            }
-
-          if (pending->has_new_max_size)
-            {
-              xdg_toplevel->has_max_size = TRUE;
-              xdg_toplevel->max_width = pending->new_max_width;
-              xdg_toplevel->max_height = pending->new_max_height;
-              update_max_size = TRUE;
-            }
-        }
-      else
-        {
-          if (xdg_toplevel->resource)
-            {
-              wl_resource_post_error (xdg_toplevel->resource,
-                                      XDG_TOPLEVEL_ERROR_INVALID_SIZE,
-                                      "Invalid min/max size");
-            }
-        }
-    }
-
-  if (pending->has_new_geometry)
-    {
-      if (xdg_toplevel->has_min_size)
-        update_min_size = TRUE;
-      if (xdg_toplevel->has_max_size)
-        update_max_size = TRUE;
-    }
-
-  if (update_min_size)
-    {
-      meta_window_wayland_set_min_size (window,
-                                        xdg_toplevel->min_width,
-                                        xdg_toplevel->min_height);
-    }
-  if (update_max_size)
-    {
-      meta_window_wayland_set_max_size (window,
-                                        xdg_toplevel->max_width,
-                                        xdg_toplevel->max_height);
-    }
-
-  if (update_min_size || update_max_size)
-    meta_window_recalc_features (window);
+  apply_toplevel_size_hints (xdg_toplevel, window, pending);
 }
 
 static MetaWaylandSurface *
@@ -1235,6 +1234,7 @@ meta_wayland_xdg_toplevel_finalize (GObject *object)
   MetaWaylandXdgToplevel *xdg_toplevel = META_WAYLAND_XDG_TOPLEVEL (object);
 
   g_clear_pointer (&xdg_toplevel->resource, wl_resource_destroy);
+  gr8_xdg_toplevel_size_hints_finalize (&xdg_toplevel->size_hints);
 
   G_OBJECT_CLASS (meta_wayland_xdg_toplevel_parent_class)->finalize (object);
 }
@@ -1242,6 +1242,7 @@ meta_wayland_xdg_toplevel_finalize (GObject *object)
 static void
 meta_wayland_xdg_toplevel_init (MetaWaylandXdgToplevel *role)
 {
+  gr8_xdg_toplevel_size_hints_init (&role->size_hints);
 }
 
 static void

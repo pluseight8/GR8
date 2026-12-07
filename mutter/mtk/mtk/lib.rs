@@ -70,6 +70,10 @@ mod window_pipeline;
 mod window_state;
 
 #[cfg(test)]
+#[path = "../../src/wayland/xdg-toplevel-size-hints.rs"]
+mod xdg_toplevel_size_hints;
+
+#[cfg(test)]
 #[path = "../../src/core/workspace-layout.rs"]
 mod workspace_layout;
 
