@@ -105,9 +105,6 @@ struct _MetaDisplay
   /* Pings which we're waiting for a reply from */
   GSList     *pending_pings;
 
-  /* Pending focus change */
-  guint focus_timeout_id;
-
   MetaKeyBindingManager key_binding_manager;
 
   /* Opening the display */

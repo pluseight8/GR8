@@ -7,6 +7,8 @@ use core::ffi::{c_int, c_uint, c_void};
 
 #[path = "display-autoraise.rs"]
 mod display_autoraise;
+#[path = "pointer-rest.rs"]
+mod pointer_rest;
 
 #[repr(C)]
 struct ListNode {
@@ -345,33 +347,25 @@ struct PointerRestDecision {
     position: PointerPosition,
 }
 
-/// # Safety
-///
-/// The synchronous position and containment callbacks may read the live
-/// call-local context. Its owner must keep it valid through this invocation.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_focus_pointer_rest(
+fn focus_pointer_rest(
     mode: c_int,
-    target_unmanaging: c_int,
+    target_unmanaging: bool,
     previous: PointerPosition,
-    position: unsafe extern "C" fn(*mut c_void) -> PointerPosition,
-    has_pointer: unsafe extern "C" fn(*mut c_void) -> c_int,
-    context: *mut c_void,
+    position: impl FnOnce() -> PointerPosition,
+    has_pointer: impl FnOnce() -> bool,
 ) -> PointerRestDecision {
     let mut decision = PointerRestDecision {
         action: PointerAction::None,
         position: previous,
     };
-    if target_unmanaging != 0 || FocusMode::from(mode) == FocusMode::Click {
+    if target_unmanaging || FocusMode::from(mode) == FocusMode::Click {
         return decision;
     }
 
-    // SAFETY: C owns the live context throughout both synchronous queries.
-    decision.position = unsafe { position(context) };
+    decision.position = position();
     if decision.position != previous {
         decision.action = PointerAction::WaitForRest;
-    // SAFETY: As above. Containment is needed only after the pointer stops.
-    } else if unsafe { has_pointer(context) } != 0 {
+    } else if has_pointer() {
         decision.action = PointerAction::Focus;
     }
     decision
@@ -644,15 +638,15 @@ mod tests {
             queries: 0,
         };
         let poll = |mode, unmanaging, previous, context: &mut Pointer| {
+            let context = core::ptr::from_mut(context).cast();
             // SAFETY: Callbacks read and mutate one live Pointer.
             unsafe {
-                gr8_focus_pointer_rest(
+                focus_pointer_rest(
                     mode,
-                    unmanaging,
+                    unmanaging != 0,
                     previous,
-                    position,
-                    has_pointer,
-                    core::ptr::from_mut(context).cast(),
+                    || position(context),
+                    || has_pointer(context) != 0,
                 )
             }
         };
