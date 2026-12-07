@@ -7020,249 +7020,232 @@ meta_window_get_default_skip_hints (MetaWindow *window,
   META_WINDOW_GET_CLASS (window)->get_default_skip_hints (window, skip_taskbar_out, skip_pager_out);
 }
 
-static void
-meta_window_recalc_skip_features (MetaWindow *window)
+typedef enum
 {
-  switch (window->type)
+  GR8_FEATURE_DECORATED = 1 << 0,
+  GR8_FEATURE_BORDER_ONLY = 1 << 1,
+  GR8_FEATURE_CLOSE = 1 << 2,
+  GR8_FEATURE_MINIMIZE = 1 << 3,
+  GR8_FEATURE_MAXIMIZE = 1 << 4,
+  GR8_FEATURE_MOVE = 1 << 5,
+  GR8_FEATURE_RESIZE = 1 << 6,
+  GR8_FEATURE_FULLSCREEN = 1 << 7,
+  GR8_FEATURE_ALWAYS_STICKY = 1 << 8,
+  GR8_FEATURE_SKIP_TASKBAR = 1 << 9,
+  GR8_FEATURE_SKIP_PAGER = 1 << 10,
+} Gr8WindowFeature;
+
+typedef enum
+{
+  GR8_FEATURE_INPUT_X11 = 1 << 0,
+  GR8_FEATURE_INPUT_OVERRIDE_REDIRECT = 1 << 1,
+  GR8_FEATURE_INPUT_FRAMELESS = 1 << 2,
+  GR8_FEATURE_INPUT_FULLSCREEN = 1 << 3,
+  GR8_FEATURE_INPUT_MONITOR = 1 << 4,
+  GR8_FEATURE_INPUT_TRANSIENT = 1 << 5,
+  GR8_FEATURE_INPUT_HIDDEN_FROM_LIST = 1 << 6,
+  GR8_FEATURE_INPUT_CONSTRUCTING = 1 << 7,
+  GR8_FEATURE_INPUT_UNMANAGING = 1 << 8,
+} Gr8WindowFeatureInput;
+
+typedef enum
+{
+  GR8_FEATURE_READ,
+  GR8_FEATURE_REPORT_RESIZE_HINT,
+  GR8_FEATURE_QUERY_SCREEN,
+  GR8_FEATURE_QUERY_WORK_AREA,
+  GR8_FEATURE_READ_SKIP_INPUTS,
+  GR8_FEATURE_READ_BACKEND_SKIP_HINTS,
+  GR8_FEATURE_PUBLISH,
+  GR8_FEATURE_NOTIFY_SKIP_TASKBAR,
+  GR8_FEATURE_UPDATE_STICKY,
+  GR8_FEATURE_SET_ALLOWED_ACTIONS,
+  GR8_FEATURE_NOTIFY_RESIZABLE,
+  GR8_FEATURE_INVALIDATE_FRAME,
+} Gr8WindowFeatureStep;
+
+typedef struct
+{
+  guint flags;
+  guint motif;
+  guint input;
+  int kind;
+  int min[2];
+  int max[2];
+  int available[2];
+  guint skip_hints;
+} Gr8WindowFeatureFacts;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_window_recalculate_features (MetaWindow             *window,
+                                       Gr8WindowFeatureFacts  (* apply) (MetaWindow *,
+                                                                         Gr8WindowFeatureStep,
+                                                                         guint));
+
+static void
+publish_window_features (MetaWindow *window,
+                         guint       flags)
+{
+  window->decorated = !!(flags & GR8_FEATURE_DECORATED);
+  window->border_only = !!(flags & GR8_FEATURE_BORDER_ONLY);
+  window->has_close_func = !!(flags & GR8_FEATURE_CLOSE);
+  window->has_minimize_func = !!(flags & GR8_FEATURE_MINIMIZE);
+  window->has_maximize_func = !!(flags & GR8_FEATURE_MAXIMIZE);
+  window->has_move_func = !!(flags & GR8_FEATURE_MOVE);
+  window->has_resize_func = !!(flags & GR8_FEATURE_RESIZE);
+  window->has_fullscreen_func = !!(flags & GR8_FEATURE_FULLSCREEN);
+  window->always_sticky = !!(flags & GR8_FEATURE_ALWAYS_STICKY);
+  window->skip_taskbar = !!(flags & GR8_FEATURE_SKIP_TASKBAR);
+  window->skip_pager = !!(flags & GR8_FEATURE_SKIP_PAGER);
+}
+
+static Gr8WindowFeatureFacts
+apply_window_feature_step (MetaWindow           *window,
+                           Gr8WindowFeatureStep  step,
+                           guint                 flags)
+{
+  Gr8WindowFeatureFacts facts = { 0 };
+  MetaSizeHints hints;
+
+  switch (step)
     {
-    /* Force skip taskbar/pager on these window types */
-    case META_WINDOW_DESKTOP:
-    case META_WINDOW_DOCK:
-    case META_WINDOW_TOOLBAR:
-    case META_WINDOW_MENU:
-    case META_WINDOW_UTILITY:
-    case META_WINDOW_SPLASHSCREEN:
-    case META_WINDOW_DROPDOWN_MENU:
-    case META_WINDOW_POPUP_MENU:
-    case META_WINDOW_TOOLTIP:
-    case META_WINDOW_NOTIFICATION:
-    case META_WINDOW_COMBO:
-    case META_WINDOW_DND:
-    case META_WINDOW_OVERRIDE_OTHER:
-      window->skip_taskbar = TRUE;
-      window->skip_pager = TRUE;
+    case GR8_FEATURE_READ:
       break;
-
-    case META_WINDOW_DIALOG:
-    case META_WINDOW_MODAL_DIALOG:
-      /* only skip taskbar if we have a real transient parent
-         (and ignore the application hints) */
-      if (meta_window_get_transient_for (window))
-        window->skip_taskbar = TRUE;
-      else
-        window->skip_taskbar = window->skip_from_window_list;
+    case GR8_FEATURE_REPORT_RESIZE_HINT:
+      publish_window_features (window, flags);
+      hints = meta_window_get_normal_hints (window);
+      meta_topic (META_DEBUG_X11,
+                  "Window %s sets an MWM hint indicating it isn't resizable, "
+                  "but sets min size %d x %d and max size %d x %d; "
+                  "this doesn't make much sense.",
+                  window->desc, hints.min_width, hints.min_height,
+                  hints.max_width, hints.max_height);
       break;
+    case GR8_FEATURE_QUERY_SCREEN:
+      publish_window_features (window, flags);
+      meta_display_get_size (window->display,
+                             &facts.available[0], &facts.available[1]);
+      break;
+    case GR8_FEATURE_QUERY_WORK_AREA:
+      {
+        MtkRectangle work_area, client_rect;
 
-    case META_WINDOW_NORMAL:
+        publish_window_features (window, flags);
+        meta_window_get_work_area_current_monitor (window, &work_area);
+        if (!window->unmanaging)
+          {
+            meta_window_frame_rect_to_client_rect (window, &work_area, &client_rect);
+            facts.available[0] = client_rect.width;
+            facts.available[1] = client_rect.height;
+          }
+        break;
+      }
+    case GR8_FEATURE_READ_SKIP_INPUTS:
+      publish_window_features (window, flags);
+      hints = meta_window_get_normal_hints (window);
+      meta_topic (META_DEBUG_WINDOW_OPS,
+                  "Window %s fullscreen = %d not resizable, maximizable = %d fullscreenable = %d min size %dx%d max size %dx%d",
+                  window->desc, meta_window_is_fullscreen (window),
+                  window->has_maximize_func, window->has_fullscreen_func,
+                  hints.min_width, hints.min_height, hints.max_width, hints.max_height);
+      break;
+    case GR8_FEATURE_READ_BACKEND_SKIP_HINTS:
       {
         gboolean skip_taskbar_hint, skip_pager_hint;
+
         meta_window_get_default_skip_hints (window, &skip_taskbar_hint, &skip_pager_hint);
-        window->skip_taskbar = skip_taskbar_hint | window->skip_from_window_list;
-        window->skip_pager = skip_pager_hint | window->skip_from_window_list;
+        facts.skip_hints = (skip_taskbar_hint ? GR8_FEATURE_SKIP_TASKBAR : 0) |
+                           (skip_pager_hint ? GR8_FEATURE_SKIP_PAGER : 0);
+        break;
       }
+    case GR8_FEATURE_PUBLISH:
+      publish_window_features (window, flags);
+      meta_topic (META_DEBUG_WINDOW_OPS,
+                  "Window %s decorated = %d border_only = %d has_close = %d has_minimize = %d has_maximize = %d has_move = %d skip_taskbar = %d skip_pager = %d",
+                  window->desc, window->decorated, window->border_only,
+                  window->has_close_func, window->has_minimize_func,
+                  window->has_maximize_func, window->has_move_func,
+                  window->skip_taskbar, window->skip_pager);
+      break;
+    case GR8_FEATURE_NOTIFY_SKIP_TASKBAR:
+      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_SKIP_TASKBAR]);
+      break;
+    case GR8_FEATURE_UPDATE_STICKY:
+      meta_window_on_all_workspaces_changed (window);
+      break;
+    case GR8_FEATURE_SET_ALLOWED_ACTIONS:
+      set_allowed_actions_hint (window);
+      break;
+    case GR8_FEATURE_NOTIFY_RESIZABLE:
+      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_RESIZEABLE]);
+      break;
+    case GR8_FEATURE_INVALIDATE_FRAME:
+      meta_window_frame_size_changed (window);
       break;
     }
+
+  facts.flags =
+    (window->decorated           ? GR8_FEATURE_DECORATED : 0) |
+    (window->border_only         ? GR8_FEATURE_BORDER_ONLY : 0) |
+    (window->has_close_func      ? GR8_FEATURE_CLOSE : 0) |
+    (window->has_minimize_func   ? GR8_FEATURE_MINIMIZE : 0) |
+    (window->has_maximize_func   ? GR8_FEATURE_MAXIMIZE : 0) |
+    (window->has_move_func       ? GR8_FEATURE_MOVE : 0) |
+    (window->has_resize_func     ? GR8_FEATURE_RESIZE : 0) |
+    (window->has_fullscreen_func ? GR8_FEATURE_FULLSCREEN : 0) |
+    (window->always_sticky       ? GR8_FEATURE_ALWAYS_STICKY : 0) |
+    (window->skip_taskbar         ? GR8_FEATURE_SKIP_TASKBAR : 0) |
+    (window->skip_pager           ? GR8_FEATURE_SKIP_PAGER : 0);
+  facts.kind = window->type;
+  facts.input =
+    (window->unmanaging ? GR8_FEATURE_INPUT_UNMANAGING : 0) |
+    (window->constructing ? GR8_FEATURE_INPUT_CONSTRUCTING : 0) |
+    (window->skip_from_window_list ? GR8_FEATURE_INPUT_HIDDEN_FROM_LIST : 0) |
+    (window->monitor ? GR8_FEATURE_INPUT_MONITOR : 0) |
+    (meta_window_is_fullscreen (window) ? GR8_FEATURE_INPUT_FULLSCREEN : 0) |
+    (window->override_redirect ? GR8_FEATURE_INPUT_OVERRIDE_REDIRECT : 0);
+  if (step == GR8_FEATURE_READ || step == GR8_FEATURE_REPORT_RESIZE_HINT)
+    {
+      if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
+        facts.input |= GR8_FEATURE_INPUT_X11;
+      /* The border-only override cannot turn a frameless type into a frame. */
+      if (meta_window_get_frame_type (window) == META_FRAME_TYPE_LAST)
+        facts.input |= GR8_FEATURE_INPUT_FRAMELESS;
+      facts.motif =
+        (window->mwm_decorated         ? GR8_FEATURE_DECORATED : 0) |
+        (window->mwm_border_only       ? GR8_FEATURE_BORDER_ONLY : 0) |
+        (window->mwm_has_close_func    ? GR8_FEATURE_CLOSE : 0) |
+        (window->mwm_has_minimize_func ? GR8_FEATURE_MINIMIZE : 0) |
+        (window->mwm_has_maximize_func ? GR8_FEATURE_MAXIMIZE : 0) |
+        (window->mwm_has_move_func     ? GR8_FEATURE_MOVE : 0) |
+        (window->mwm_has_resize_func   ? GR8_FEATURE_RESIZE : 0);
+    }
+  if (step == GR8_FEATURE_READ_SKIP_INPUTS && meta_window_get_transient_for (window))
+    facts.input |= GR8_FEATURE_INPUT_TRANSIENT;
+  if (step == GR8_FEATURE_READ || step == GR8_FEATURE_QUERY_SCREEN ||
+      step == GR8_FEATURE_QUERY_WORK_AREA)
+    {
+      hints = meta_window_get_normal_hints (window);
+      facts.min[0] = hints.min_width;
+      facts.min[1] = hints.min_height;
+      facts.max[0] = hints.max_width;
+      facts.max[1] = hints.max_height;
+    }
+
+  return facts;
 }
 
 void
 meta_window_recalc_features (MetaWindow *window)
 {
-  gboolean old_has_close_func;
-  gboolean old_has_minimize_func;
-  gboolean old_has_move_func;
-  gboolean old_has_resize_func;
-  gboolean old_always_sticky;
-  gboolean old_skip_taskbar;
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
 
-  old_has_close_func = window->has_close_func;
-  old_has_minimize_func = window->has_minimize_func;
-  old_has_move_func = window->has_move_func;
-  old_has_resize_func = window->has_resize_func;
-  old_always_sticky = window->always_sticky;
-  old_skip_taskbar = window->skip_taskbar;
+  G_STATIC_ASSERT (META_WINDOW_NORMAL == 0 && META_WINDOW_DESKTOP == 1 &&
+                   META_WINDOW_DOCK == 2 && META_WINDOW_DIALOG == 3 &&
+                   META_WINDOW_MODAL_DIALOG == 4 && META_WINDOW_TOOLBAR == 5 &&
+                   META_WINDOW_OVERRIDE_OTHER == 15);
 
-  /* Use MWM hints initially */
-  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
-    window->decorated = window->mwm_decorated;
-  else
-    window->decorated = FALSE;
-  window->border_only = window->mwm_border_only;
-  window->has_close_func = window->mwm_has_close_func;
-  window->has_minimize_func = window->mwm_has_minimize_func;
-  window->has_maximize_func = window->mwm_has_maximize_func;
-  window->has_move_func = window->mwm_has_move_func;
-
-  window->has_resize_func = TRUE;
-
-  MetaSizeHints hints = meta_window_get_normal_hints (window);
-
-  /* If min_size == max_size, then don't allow resize */
-  if (hints.min_width == hints.max_width &&
-      hints.min_height == hints.max_height)
-    window->has_resize_func = FALSE;
-  else if (!window->mwm_has_resize_func)
-    {
-      /* We ignore mwm_has_resize_func because WM_NORMAL_HINTS is the
-       * authoritative source for that info. Some apps such as mplayer or
-       * xine disable resize via MWM but not WM_NORMAL_HINTS, but that
-       * leads to e.g. us not fullscreening their windows.  Apps that set
-       * MWM but not WM_NORMAL_HINTS are basically broken. We complain
-       * about these apps but make them work.
-       */
-
-      meta_topic (META_DEBUG_X11,
-                  "Window %s sets an MWM hint indicating it isn't resizable, "
-                  "but sets min size %d x %d and max size %d x %d; "
-                  "this doesn't make much sense.",
-                  window->desc,
-                  hints.min_width,
-                  hints.min_height,
-                  hints.max_width,
-                  hints.max_height);
-    }
-
-  window->has_fullscreen_func = TRUE;
-
-  window->always_sticky = FALSE;
-
-  /* Semantic category overrides the MWM hints */
-  if (window->type == META_WINDOW_TOOLBAR)
-    window->decorated = FALSE;
-
-  if (window->type == META_WINDOW_DESKTOP ||
-      window->type == META_WINDOW_DOCK ||
-      window->override_redirect)
-    window->always_sticky = TRUE;
-
-  if (window->override_redirect ||
-      meta_window_get_frame_type (window) == META_FRAME_TYPE_LAST)
-    {
-      window->decorated = FALSE;
-      window->has_close_func = FALSE;
-
-      /* FIXME this keeps panels and things from using
-       * NET_WM_MOVERESIZE; the problem is that some
-       * panels (edge panels) have fixed possible locations,
-       * and others ("floating panels") do not.
-       *
-       * Perhaps we should require edge panels to explicitly
-       * disable movement?
-       */
-      window->has_move_func = FALSE;
-      window->has_resize_func = FALSE;
-    }
-
-  if (window->type != META_WINDOW_NORMAL)
-    {
-      window->has_minimize_func = FALSE;
-      window->has_maximize_func = FALSE;
-      window->has_fullscreen_func = FALSE;
-    }
-
-  if (!window->has_resize_func)
-    {
-      window->has_maximize_func = FALSE;
-      MtkRectangle display_rect = { 0 };
-
-      meta_display_get_size (window->display, &display_rect.width,
-                             &display_rect.height);
-
-      hints = meta_window_get_normal_hints (window);
-
-      /* don't allow fullscreen if we can't resize, unless the size
-       * is entire screen size (kind of broken, because we
-       * actually fullscreen to monitor size not screen size)
-       */
-      if (hints.min_width == display_rect.width &&
-          hints.min_height == display_rect.height)
-        ; /* leave fullscreen available */
-      else
-        window->has_fullscreen_func = FALSE;
-    }
-
-  /* We leave fullscreen windows decorated, just push the frame outside
-   * the screen. This avoids flickering to unparent them.
-   *
-   * Note that setting has_resize_func = FALSE here must come after the
-   * above code that may disable fullscreen, because if the window
-   * is not resizable purely due to fullscreen, we don't want to
-   * disable fullscreen mode.
-   */
-  if (meta_window_is_fullscreen (window))
-    {
-      window->has_move_func = FALSE;
-      window->has_resize_func = FALSE;
-      window->has_maximize_func = FALSE;
-    }
-
-  if (window->has_maximize_func && window->monitor)
-    {
-      MtkRectangle work_area, client_rect;
-
-      meta_window_get_work_area_current_monitor (window, &work_area);
-      meta_window_frame_rect_to_client_rect (window, &work_area, &client_rect);
-
-      hints = meta_window_get_normal_hints (window);
-
-      if (hints.min_width > client_rect.width ||
-          hints.min_height > client_rect.height)
-        window->has_maximize_func = FALSE;
-    }
-
-  hints = meta_window_get_normal_hints (window);
-
-  meta_topic (META_DEBUG_WINDOW_OPS,
-              "Window %s fullscreen = %d not resizable, maximizable = %d fullscreenable = %d min size %dx%d max size %dx%d",
-              window->desc,
-              meta_window_is_fullscreen (window),
-              window->has_maximize_func, window->has_fullscreen_func,
-              hints.min_width,
-              hints.min_height,
-              hints.max_width,
-              hints.max_height);
-
-  meta_window_recalc_skip_features (window);
-
-  /* To prevent users from losing windows, let's prevent users from
-   * minimizing skip-taskbar windows through the window decorations. */
-  if (window->skip_taskbar)
-    window->has_minimize_func = FALSE;
-
-  meta_topic (META_DEBUG_WINDOW_OPS,
-              "Window %s decorated = %d border_only = %d has_close = %d has_minimize = %d has_maximize = %d has_move = %d skip_taskbar = %d skip_pager = %d",
-              window->desc,
-              window->decorated,
-              window->border_only,
-              window->has_close_func,
-              window->has_minimize_func,
-              window->has_maximize_func,
-              window->has_move_func,
-              window->skip_taskbar,
-              window->skip_pager);
-
-  if (old_skip_taskbar != window->skip_taskbar)
-    g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_SKIP_TASKBAR]);
-
-  if (old_always_sticky != window->always_sticky)
-    meta_window_on_all_workspaces_changed (window);
-
-  /* FIXME:
-   * Lame workaround for recalc_features being used overzealously.
-   * The fix is to only recalc_features when something has
-   * actually changed.
-   */
-  if (window->constructing                               ||
-      old_has_close_func != window->has_close_func       ||
-      old_has_minimize_func != window->has_minimize_func ||
-      old_has_move_func != window->has_move_func         ||
-      old_has_resize_func != window->has_resize_func     ||
-      old_always_sticky != window->always_sticky)
-    set_allowed_actions_hint (window);
-
-  if (window->has_resize_func != old_has_resize_func)
-    g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_RESIZEABLE]);
-
-  meta_window_frame_size_changed (window);
+  gr8_window_recalculate_features (held_window, apply_window_feature_step);
 }
 
 void

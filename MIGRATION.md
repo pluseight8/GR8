@@ -856,6 +856,15 @@ dialog and holds the object through an in-progress native hook.
 The native proxy supplies one static service table, so standalone
 differential probes can link the Rust object with GLib and GObject.
 
+Rust recalculates window features and skip-taskbar/pager policy. The same
+native fields remain canonical for inherited callers. The adapter publishes
+the current flags before a native screen/work-area query or notification
+and reads them again after callbacks. This preserves the sequence of
+skip-taskbar notification, sticky workspace update, X11 action update,
+resize notification and frame invalidation. GR8 ends the dispatch if a
+callback unmanages the window. The maintained `gnome-51` tip
+`a9b9d117e9` retains the pinned 51.1 policy.
+
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, suspension, first-show maximization, compositor presentation, geometry generations, live edge constraints, the unconstrained, buffer, icon, saved restore and last X11 request rectangles, and the Wayland subclass configure queue. Rust owns normalized size hints. Placement state, focus and workspace flags remain native. The subclasses still own the native surface or X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
@@ -995,7 +1004,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 13158 | 219169 | 5.66% |
+| Mutter core and backends | 13347 | 219173 | 5.74% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

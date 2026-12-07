@@ -439,14 +439,19 @@
   28 causal Wayland size events matched. Ten native cases per build,
   the differential step, four ELF/GIR comparisons and 169 Rust tests
   passed. The isolated Shell inputs matched.
-- Next action: move window feature policy and interactive tile preview.
+- Rust recalculates window features and skip-taskbar/pager policy. The
+  archive comparison matched 16,384 traces and the native XWayland
+  workflow matched four ordered action lists. Ten native cases per
+  build, the differential step, four ELF/GIR comparisons, 169 Rust tests
+  and isolated Shell checks passed.
+- Next action: move the interactive tile preview and initial workspace policy.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.66% |
+| Mutter core and backends | 5.74% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
