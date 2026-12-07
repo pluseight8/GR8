@@ -246,7 +246,7 @@ meta_display_handle_event (MetaDisplay        *display,
        event_type == CLUTTER_BUTTON_PRESS ||
        event_type == CLUTTER_TOUCH_BEGIN))
     {
-      if (META_CURRENT_TIME == display->current_time)
+      if (META_CURRENT_TIME == meta_display_get_current_time (display))
         {
           /* We can't use missing (i.e. invalid) timestamps to set user time,
            * nor do we want to use them to sanity check other timestamps.
@@ -258,8 +258,8 @@ meta_display_handle_event (MetaDisplay        *display,
         }
       else
         {
-          meta_window_set_user_time (window, display->current_time);
-          meta_display_sanity_check_timestamps (display, display->current_time);
+          meta_window_set_user_time (window, meta_display_get_current_time (display));
+          meta_display_sanity_check_timestamps (display, meta_display_get_current_time (display));
         }
     }
 
@@ -328,28 +328,36 @@ event_callback (const ClutterEvent *event,
                 ClutterActor       *event_actor,
                 gpointer            data)
 {
-  MetaDisplay *display = data;
+  MetaDisplay *display = g_object_ref (data);
   gboolean retval;
 
-  display->current_time = clutter_event_get_time (event);
-  retval = meta_display_handle_event (display, event, event_actor);
-  display->current_time = META_CURRENT_TIME;
+  retval = gr8_display_event_dispatch (&display->event_state,
+                                      clutter_event_get_time (event),
+                                      display,
+                                      event,
+                                      event_actor,
+                                      meta_display_handle_event);
+  g_object_unref (display);
 
   return retval;
+}
+
+static guint
+register_event_filter (MetaDisplay *display)
+{
+  return clutter_event_add_filter (NULL, event_callback, NULL, display);
 }
 
 void
 meta_display_init_events (MetaDisplay *display)
 {
-  display->clutter_event_filter = clutter_event_add_filter (NULL,
-                                                            event_callback,
-                                                            NULL,
-                                                            display);
+  gr8_display_event_filter_install (&display->event_state,
+                                   display, register_event_filter);
 }
 
 void
 meta_display_free_events (MetaDisplay *display)
 {
-  clutter_event_remove_filter (display->clutter_event_filter);
-  display->clutter_event_filter = 0;
+  gr8_display_event_filter_clear (&display->event_state,
+                                 clutter_event_remove_filter);
 }

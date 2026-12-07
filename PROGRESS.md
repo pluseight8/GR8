@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `d0ad5c39551af25ff1088c917b800bad515b3147`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47895346584)
-  passed both jobs for transient window relationships. The earlier
+- Latest hosted-green revision: `0aa122b677e807c0845f5f3c0eea139ba5374272`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47897747113)
+  passed both jobs for pending XDG geometry. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -358,14 +358,18 @@
   timeout, recovery and close. Both builds passed four additional
   native cases and four ELF/GIR comparisons. The workspace passed
   150 Rust tests and the isolated Shell checks matched.
-- Next action: move display input dispatch state and X11 server focus.
+- Rust owns input dispatch time and the Clutter filter registration.
+  The archive probe matched 2,048 dispatches. Eight native sessions,
+  five additional cases per build and four ELF/GIR comparisons passed.
+  The workspace passed 151 Rust tests and the isolated Shell checks matched.
+- Next action: move X11 server focus and group lookup.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.82% |
+| Mutter core and backends | 4.86% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -23,6 +23,10 @@ mod workspace_members;
 mod constraint_geometry;
 
 #[cfg(test)]
+#[path = "../../src/core/display-event-state.rs"]
+mod display_event_state;
+
+#[cfg(test)]
 #[path = "../../src/core/display-pings.rs"]
 mod display_pings;
 

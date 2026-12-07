@@ -1824,7 +1824,7 @@ static void
 meta_x11_display_handle_xevent (MetaX11Display *x11_display,
                                 XEvent         *event)
 {
-  MetaDisplay *display = x11_display->display;
+  MetaDisplay *display = g_object_ref (x11_display->display);
   MetaContext *context = meta_display_get_context (display);
   gboolean bypass_compositor G_GNUC_UNUSED = FALSE;
   XIEvent *input_event;
@@ -1864,7 +1864,8 @@ meta_x11_display_handle_xevent (MetaX11Display *x11_display,
       goto out;
     }
 
-  display->current_time = event_get_time (x11_display, event);
+  gr8_display_event_time_set (&display->event_state,
+                             event_get_time (x11_display, event));
 
   if (x11_display->focused_by_us &&
       event->xany.serial > x11_display->focus_serial &&
@@ -1899,13 +1900,15 @@ meta_x11_display_handle_xevent (MetaX11Display *x11_display,
 
  out:
 
-  display->current_time = META_CURRENT_TIME;
+  gr8_display_event_time_set (&display->event_state, META_CURRENT_TIME);
 
   if (event->type == GenericEvent)
     XFreeEventData (x11_display->xdisplay, &event->xcookie);
 
   COGL_TRACE_DESCRIBE (MetaX11DisplayHandleXevent,
                        get_event_name (x11_display, event));
+
+  g_object_unref (display);
 }
 
 

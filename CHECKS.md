@@ -894,6 +894,12 @@ The archive probe compares 4,096 operations. The native Wayland and
 XWayland observers check an immediate pong, timeout, later recovery and
 closing a window with a pending ping.
 
+## Display event state
+
+The archive probe compares 2,048 dispatches. Native Clutter and
+XWayland checks compare the visible event timestamp, its reset and
+filter retirement at display close.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions
