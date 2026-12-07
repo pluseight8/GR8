@@ -763,6 +763,13 @@ source, emits the notification, then cancels that source. This preserves
 the native notification order and lets a synchronous handler schedule
 a new Hidden timeout. Unmanage and finalization retire the live source.
 
+Rust also owns the Wayland backend's last suspension observation. A
+changed observation triggers the existing resend path. The path reads
+the current observation after cloning the prior configure, since a
+native callback can update it during the clone. The common window
+suspension state and each outgoing configure payload keep their own
+lifetimes.
+
 Rust owns the per-window scheduling marker for visibility and geometry
 work. The marker reserves requested bits before native queue insertion.
 Visibility completion clears its bit before publication. A successor
@@ -901,7 +908,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 10336 | 219133 | 4.50% |
+| Mutter core and backends | 10384 | 219146 | 4.52% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -79,6 +79,7 @@ jobs:
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/pending-configure-ack-parity.rs checks/placement-parity.rs checks/pointer-rest-parity.rs \
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
+            checks/wayland-suspend-observation-parity.rs \
             checks/window-dispatch-parity.rs \
             checks/sticky-focus-parity.rs \
             checks/window-frame-extents-parity.rs checks/window-geometry-parity.rs \
@@ -212,7 +213,7 @@ jobs:
             display-wayland-window display-window-queue display-window-stamp \
             focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest sticky-focus \
-            wayland-configure-queue wayland-configure-snapshots \
+            wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
             window-auto-maximize window-first-show window-icon-geometry window-mapped-inhibition window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-suspend-state window-transient \

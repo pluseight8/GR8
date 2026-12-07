@@ -154,6 +154,19 @@ guint gr8_wayland_deferred_state_change_apply (Gr8DeferredStateChange *state,
                                                guint                  flags);
 #pragma GCC visibility pop
 
+/* Rust Wayland suspension observation boundary. */
+typedef struct
+{
+  int storage;
+} Gr8WaylandSuspendObservation;
+
+#pragma GCC visibility push(hidden)
+void gr8_wayland_suspend_observation_init (Gr8WaylandSuspendObservation *state);
+gboolean gr8_wayland_suspend_observation_read (const Gr8WaylandSuspendObservation *state);
+gboolean gr8_wayland_suspend_observation_record (Gr8WaylandSuspendObservation *state,
+                                                gboolean                      suspended);
+#pragma GCC visibility pop
+
 struct _MetaWindowWayland
 {
   MetaWindow parent;
@@ -170,7 +183,7 @@ struct _MetaWindowWayland
 
   gboolean has_been_shown;
 
-  gboolean is_suspended;
+  Gr8WaylandSuspendObservation suspension_observation;
 };
 
 struct _MetaWindowWaylandClass
@@ -354,7 +367,8 @@ surface_state_changed (MetaWindow *window)
   configuration =
     meta_wayland_window_configuration_new_from_other (last_sent_configuration);
   configuration->flags = META_MOVE_RESIZE_STATE_CHANGED;
-  configuration->is_suspended = wl_window->is_suspended;
+  configuration->is_suspended =
+    gr8_wayland_suspend_observation_read (&wl_window->suspension_observation);
 
   last_acked_configuration =
     gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
@@ -1041,10 +1055,10 @@ suspend_state_changed (GObject    *object,
   gboolean is_suspended;
 
   is_suspended = meta_window_is_suspended (window);
-  if (wl_window->is_suspended == is_suspended)
+  if (!gr8_wayland_suspend_observation_record (&wl_window->suspension_observation,
+                                              is_suspended))
     return;
 
-  wl_window->is_suspended = is_suspended;
   surface_state_changed (window);
 }
 
@@ -1085,6 +1099,7 @@ meta_window_wayland_init (MetaWindowWayland *wl_window)
   gr8_wayland_configures_init (&wl_window->configure_queue);
   gr8_wayland_configure_snapshots_init (&wl_window->configure_snapshots);
   gr8_wayland_deferred_state_change_init (&wl_window->deferred_state_change);
+  gr8_wayland_suspend_observation_init (&wl_window->suspension_observation);
 
   g_signal_connect (window, "notify::appears-focused",
                     G_CALLBACK (appears_focused_changed), NULL);

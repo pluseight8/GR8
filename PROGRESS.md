@@ -283,6 +283,13 @@
   during unmanage and after retirement. The workspace passed 137
   Rust tests. Both builds passed 19 selected cases and four ELF/GIR
   comparisons. The isolated Shell Super and swipe checks matched.
+- Rust owns the last Wayland suspension observation. The source probe
+  matched 16,384 notification and configure operations, including
+  reentry during cloning. Both builds passed nine selected scenarios,
+  four ELF/GIR comparisons and 140 normalized wire events. Separate
+  paired server traces matched 34 configure payloads, including seven
+  suspended states. The workspace passed 138 Rust tests, and the
+  isolated Shell Super and swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -319,15 +326,15 @@
   own regression coverage.
   The native CI builds disable the optional legacy startup-notification
   integration. The launch-time owner has archived and live focus coverage.
-- Next action: move the Wayland suspension observation and XDG surface
-  geometry, then continue with the X11 display protocol owners.
+- Next action: move applied and pending XDG surface geometry in sequence,
+  then continue with the X11 display protocol owners.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.50% |
+| Mutter core and backends | 4.52% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

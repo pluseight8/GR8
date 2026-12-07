@@ -723,6 +723,11 @@ case checks that a nested transition to Hidden retains its new timeout.
 The native Wayland suite compares normalized configure, ack and commit
 events and tests timeout expiry. The XWayland observer compares GObject
 suspend states through minimize, restore and close with a pending timeout.
+The Wayland observation probe compares 2,048 sequences of eight
+operations. It exercises resend suppression and reads the latest
+observation after a reentrant configure clone. The existing native
+wire check still compares the suspension configure, ack and commit
+sequence on both Mutter builds.
 
 ## Per-window scheduling marker
 
