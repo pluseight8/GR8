@@ -22,9 +22,6 @@
 
 #include "core/window-private.h"
 
-/* Rust owns the allocation and its lifetime through GObject finalize. */
-typedef struct _Gr8Config Gr8Config;
-
 G_STATIC_ASSERT (sizeof (GWeakRef) == sizeof (gpointer));
 G_STATIC_ASSERT (G_ALIGNOF (GWeakRef) == G_ALIGNOF (gpointer));
 G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
@@ -82,6 +79,12 @@ struct _MetaWindowConfig
 };
 
 G_DEFINE_FINAL_TYPE (MetaWindowConfig, meta_window_config, G_TYPE_OBJECT)
+
+const Gr8Config *
+meta_window_config_peek_state (MetaWindowConfig *config)
+{
+  return config->state;
+}
 
 enum
 {

@@ -254,6 +254,11 @@ a nested fullscreen request from a maximize callback. The reference
 then sends a second fullscreen action from the outer request. GR8
 preserves the nested result and leaves no pending request.
 
+The mode sampling unit test mutates an existing configuration between
+reads and advances the slot generation. The tile and fullscreen paths
+read both owners again after effects. The native comparison covers both
+protocols, tiling, fullscreen transitions and closing deferred requests.
+
 ```bash
 set -euo pipefail
 rustc --edition 2024 -D warnings checks/window-dispatch-parity.rs \

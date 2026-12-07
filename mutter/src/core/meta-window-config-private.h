@@ -22,6 +22,11 @@
 #include "meta/meta-window-config.h"
 #include "meta/types.h"
 
+typedef struct _Gr8Config Gr8Config;
+
+G_GNUC_INTERNAL
+const Gr8Config * meta_window_config_peek_state (MetaWindowConfig *config);
+
 typedef enum
 {
   META_TILE_NONE,

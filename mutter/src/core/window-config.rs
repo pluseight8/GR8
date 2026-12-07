@@ -69,12 +69,38 @@ unsafe extern "C" {
     fn g_object_unref(object: *mut c_void);
 }
 
-struct Config {
+pub(crate) struct Config {
     values: Cell<Values>,
     partner: UnsafeCell<WeakSlot>,
 }
 
 impl Config {
+    pub(crate) fn tile_and_fullscreen(&self) -> (c_uint, bool) {
+        let mode = self.values.get().mode;
+        (mode.tile, mode.fullscreen != 0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_mode(fullscreen: c_int, tile: c_uint) -> Self {
+        Self {
+            values: Cell::new(Values {
+                mode: WindowMode {
+                    fullscreen,
+                    tile,
+                    ..WindowMode::default()
+                },
+                ..Values::default()
+            }),
+            partner: UnsafeCell::new(MaybeUninit::uninit()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_test_mode(&self, fullscreen: c_int, tile: c_uint) {
+        gr8_config_set_fullscreen(self, fullscreen);
+        gr8_config_set_tile(self, tile);
+    }
+
     fn update(&self, edit: impl FnOnce(&mut Values)) {
         let mut values = self.values.get();
         edit(&mut values);

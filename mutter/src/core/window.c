@@ -9466,11 +9466,15 @@ enum
 {
   GR8_MODE_CURRENT = 1 << 0,
   GR8_MODE_HAS_OUTPUT = 1 << 1,
-  GR8_MODE_WANTS_TILE = 1 << 2,
-  GR8_MODE_TILE_MATCHES = 1 << 3,
-  GR8_MODE_WANTS_FULLSCREEN = 1 << 4,
-  GR8_MODE_IS_FULLSCREEN = 1 << 5,
 };
+
+typedef struct
+{
+  const Gr8ConfigSlot *slot;
+  guint64 generation;
+  const Gr8Config *current;
+  const Gr8Config *requested;
+} Gr8ConfigView;
 
 enum
 {
@@ -9490,34 +9494,23 @@ enum
 };
 
 __attribute__ ((visibility ("hidden")))
-void gr8_apply_window_mode_transition (gpointer   context,
-                                       gboolean   fullscreen,
-                                       guint    (*read) (gpointer context),
-                                       gboolean (*apply) (gpointer context, guint effect));
+void gr8_apply_window_mode_transition (gpointer             context,
+                                       gboolean             fullscreen,
+                                       const Gr8ConfigView *view,
+                                       guint              (*read_backend) (gpointer context),
+                                       gboolean           (*apply) (gpointer context, guint effect));
 
 static guint
-gr8_mode_read (gpointer context)
+gr8_mode_read_backend (gpointer context)
 {
   Gr8ConfigDispatch *dispatch = context;
   MetaWindow *window = dispatch->window;
-  MetaTileMode requested_tile;
-  guint state = GR8_MODE_CURRENT;
 
-  if (window->unmanaging || gr8_config_is_superseded (dispatch))
+  if (window->unmanaging)
     return 0;
 
-  requested_tile = meta_window_config_get_tile_mode (dispatch->config);
-  if (!gr8_config_should_defer (window))
-    state |= GR8_MODE_HAS_OUTPUT;
-  if (requested_tile != META_TILE_NONE)
-    state |= GR8_MODE_WANTS_TILE;
-  if (meta_window_config_get_tile_mode (window->config) == requested_tile)
-    state |= GR8_MODE_TILE_MATCHES;
-  if (meta_window_config_get_is_fullscreen (dispatch->config))
-    state |= GR8_MODE_WANTS_FULLSCREEN;
-  if (meta_window_is_fullscreen (window))
-    state |= GR8_MODE_IS_FULLSCREEN;
-  return state;
+  return GR8_MODE_CURRENT |
+         (gr8_config_should_defer (window) ? 0 : GR8_MODE_HAS_OUTPUT);
 }
 
 static gboolean
@@ -9580,9 +9573,27 @@ gr8_mode_apply (gpointer context,
 }
 
 static void
+apply_mode_config (Gr8ConfigDispatch *dispatch,
+                   gboolean           fullscreen)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (dispatch->window);
+  Gr8ConfigView view = {
+    .slot = &priv->config_slot,
+    .generation = dispatch->serial,
+    .current = meta_window_config_peek_state (dispatch->window->config),
+    .requested = meta_window_config_peek_state (dispatch->config),
+  };
+
+  /* The dispatch holds both GObjects. The current config is installed
+   * once by the native window subclass and remains until finalize. */
+  gr8_apply_window_mode_transition (dispatch, fullscreen, &view,
+                                    gr8_mode_read_backend, gr8_mode_apply);
+}
+
+static void
 apply_tile_config (Gr8ConfigDispatch *dispatch)
 {
-  gr8_apply_window_mode_transition (dispatch, FALSE, gr8_mode_read, gr8_mode_apply);
+  apply_mode_config (dispatch, FALSE);
 }
 
 static void
@@ -9590,7 +9601,7 @@ apply_fullscreen_config (Gr8ConfigDispatch *dispatch)
 {
   g_return_if_fail (!dispatch->window->override_redirect);
 
-  gr8_apply_window_mode_transition (dispatch, TRUE, gr8_mode_read, gr8_mode_apply);
+  apply_mode_config (dispatch, TRUE);
 }
 
 /* Shared with window-dispatch.rs. The callbacks observe and apply the live

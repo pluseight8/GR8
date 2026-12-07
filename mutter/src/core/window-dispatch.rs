@@ -2,6 +2,7 @@
 // Port of the configuration dispatcher and pending config slot handling.
 // Upstream copyright and license notices are retained in window.c.
 
+use crate::window_mode::Config;
 use core::{
     ffi::{c_int, c_uint, c_void},
     mem::{align_of, size_of},
@@ -222,13 +223,49 @@ unsafe extern "C" fn gr8_apply_maximize_transition(
     );
 }
 
-// Shared with window.c. A snapshot contains no borrowed GObject fields.
+// The first two flags represent the native window's backend readiness.
 const CURRENT: c_uint = 1 << 0;
 const HAS_OUTPUT: c_uint = 1 << 1;
 const WANTS_TILE: c_uint = 1 << 2;
 const TILE_MATCHES: c_uint = 1 << 3;
 const WANTS_FULLSCREEN: c_uint = 1 << 4;
 const IS_FULLSCREEN: c_uint = 1 << 5;
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ConfigView {
+    slot: *const ConfigSlot,
+    generation: u64,
+    current: *const Config,
+    requested: *const Config,
+}
+
+impl ConfigView {
+    /// The caller pins the slot and both configurations on this thread.
+    unsafe fn read_mode(self, read_backend: impl FnOnce() -> c_uint) -> c_uint {
+        // SAFETY: The slot is initialized and remains live across effects.
+        if unsafe { (*self.slot).generation } != self.generation {
+            return 0;
+        }
+        let backend = read_backend();
+        if backend & CURRENT == 0 {
+            return 0;
+        }
+        // SAFETY: Both owners are pinned. The copied values outlive this
+        // query, and no Rust borrow crosses a native call or effect.
+        let ((tile, fullscreen), (requested_tile, requested_fullscreen)) = unsafe {
+            (
+                (*self.current).tile_and_fullscreen(),
+                (*self.requested).tile_and_fullscreen(),
+            )
+        };
+        backend
+            | (c_uint::from(requested_tile != 0) * WANTS_TILE)
+            | (c_uint::from(tile == requested_tile) * TILE_MATCHES)
+            | (c_uint::from(requested_fullscreen) * WANTS_FULLSCREEN)
+            | (c_uint::from(fullscreen) * IS_FULLSCREEN)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -310,20 +347,24 @@ fn mode_transition<T>(
 
 /// # Safety
 ///
-/// The synchronous callbacks observe the pinned window and request and apply
-/// one of the listed effects. They may reenter with an independent context.
+/// The caller pins the view's slot and configurations for this call. The
+/// backend callback reads readiness without reentry. The effect callback
+/// may reenter with an independent context.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_apply_window_mode_transition(
     mut context: *mut c_void,
     fullscreen: c_int,
-    read: unsafe extern "C" fn(*mut c_void) -> c_uint,
+    view: *const ConfigView,
+    read_backend: unsafe extern "C" fn(*mut c_void) -> c_uint,
     apply: unsafe extern "C" fn(*mut c_void, c_uint) -> c_int,
 ) {
+    // SAFETY: The caller provides an initialized view for this call.
+    let view = unsafe { view.read() };
     mode_transition(
         &mut context,
         fullscreen != 0,
-        // SAFETY: The caller provides a synchronous snapshot of live fields.
-        |context| unsafe { read(*context) },
+        // SAFETY: The callbacks and owners follow the pinned view contract.
+        |context| unsafe { view.read_mode(|| read_backend(*context)) },
         // SAFETY: Rust holds no GObject field references across the effect.
         |context, effect| unsafe { apply(*context, effect as c_uint) != 0 },
     );
@@ -498,6 +539,37 @@ unsafe extern "C" fn gr8_finalize_window_config_slot(slot: *mut ConfigSlot) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_current_mode_after_an_effect_and_drops_superseded_reads() {
+        let current = Config::test_mode(0, 0);
+        let requested = Config::test_mode(1, 2);
+        let mut slot = ConfigSlot::default();
+        let view = ConfigView {
+            slot: &raw const slot,
+            generation: 0,
+            current: &raw const current,
+            requested: &raw const requested,
+        };
+        // SAFETY: Both owners and the initialized slot are pinned on this
+        // thread. The closure returns the native backend readiness.
+        unsafe {
+            assert_eq!(
+                view.read_mode(|| CURRENT | HAS_OUTPUT),
+                CURRENT | HAS_OUTPUT | WANTS_TILE | WANTS_FULLSCREEN
+            );
+            current.replace_test_mode(1, 2);
+            assert_eq!(
+                view.read_mode(|| CURRENT),
+                CURRENT | WANTS_TILE | TILE_MATCHES | WANTS_FULLSCREEN | IS_FULLSCREEN
+            );
+            slot.generation = 1;
+            assert_eq!(
+                view.read_mode(|| panic!("superseded read called the backend")),
+                0
+            );
+        }
+    }
 
     struct Fixture {
         actions: [Option<Action>; 3],

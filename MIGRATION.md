@@ -298,6 +298,14 @@ This removes one of eight native query cases and two Rust/C transitions
 per generation check. Native application and geometry adapters still
 query the generation where they perform their own freshness checks.
 
+Tile and fullscreen effects now read both live Rust configuration owners
+and the request generation directly. Each valid mode sample previously
+called C for native readiness and then crossed back into Rust five times
+for the generation, two tile modes and two fullscreen flags. It retains
+one native readiness callback. The C accessor lends the two opaque owners
+for the already pinned dispatch and the existing 27 Rust ABI entry points
+used by the configuration compatibility adapter remain available.
+
 The native probe matched 768 dispatcher inputs, five focused geometry
 and defer cases, four callback mutation and reentry cases and 144
 edge-constraint inputs. Four lifecycle cases, two fullscreen continuation
@@ -608,7 +616,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 5550 | 218837 | 2.47% |
+| Mutter core and backends | 5613 | 218851 | 2.50% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

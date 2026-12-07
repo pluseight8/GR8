@@ -17,6 +17,7 @@ pub(super) fn is_tiled_side_by_side(maximized: c_uint, tile: c_uint) -> bool {
 
 #[path = "window-config.rs"]
 mod config;
+pub(super) use config::Config;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct WindowMode {

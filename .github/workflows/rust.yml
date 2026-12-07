@@ -32,7 +32,8 @@ jobs:
                 src/compositor/meta-window-drag.c \
                 src/core/boxes-private.h src/core/boxes.c src/core/constraints.c src/core/constraints.h \
                 src/core/display-private.h src/core/display.c \
-                src/core/meta-window-config.c src/core/meta-workspace-manager-private.h src/core/meta-workspace-manager.c \
+                src/core/meta-window-config-private.h src/core/meta-window-config.c \
+                src/core/meta-workspace-manager-private.h src/core/meta-workspace-manager.c \
                 src/core/place.c \
                 src/core/window-private.h src/core/window.c src/core/workspace-private.h src/core/workspace.c \
                 src/tests/test-client.c src/tests/test-runner.c \
