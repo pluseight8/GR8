@@ -5,6 +5,9 @@
 use crate::geometry::Rectangle;
 use core::ffi::{c_int, c_uint};
 
+#[path = "window-mapped-inhibition.rs"]
+mod window_mapped_inhibition;
+
 #[path = "window-restore-geometry.rs"]
 mod window_restore_geometry;
 
