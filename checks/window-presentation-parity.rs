@@ -74,7 +74,7 @@ fn compare_library() -> CString {
     let wrappers = section(
         &port,
         "\nstatic void\nwindow_apply_presentation (",
-        "\nstatic void\nmeta_window_show (",
+        "\ngboolean\nmeta_window_is_showing_for_first_time (",
     );
     let directory = Path::new("build/window-presentation-parity");
     fs::create_dir_all(directory).expect("create fixture directory");

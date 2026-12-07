@@ -116,6 +116,20 @@ typedef enum
   GR8_PRESENT_DESTROY,
 } Gr8PresentationAction;
 
+typedef enum
+{
+  GR8_FIRST_SHOW_ROUNDTRIP,
+  GR8_FIRST_SHOW_TARGET_STATUS,
+  GR8_FIRST_SHOW_FOCUS,
+  GR8_FIRST_SHOW_QUEUE_FOCUS,
+} Gr8FirstShowAction;
+
+enum
+{
+  GR8_FIRST_SHOW_LIVE = 1,
+  GR8_FIRST_SHOW_INTERACTABLE = 2,
+};
+
 /* Each window has a "stamp" which is a non-recycled 64-bit ID. They
  * start after the end of the XID space so that, for stacking
  * we can keep a guint64 that represents one or the other
@@ -302,6 +316,11 @@ typedef struct
   guint64 storage[3];
 } Gr8WindowPresentation;
 
+typedef struct
+{
+  guint storage[3];
+} Gr8WindowFirstShow;
+
 typedef void (* Gr8QueueEffect) (MetaDisplay   *display,
                                   MetaWindow    *window,
                                   MetaQueueType  queue_types);
@@ -324,6 +343,10 @@ G_STATIC_ASSERT (META_WINDOW_SUSPEND_STATE_SUSPENDED == 3);
 G_STATIC_ASSERT (GR8_PRESENT_SHOW == 0);
 G_STATIC_ASSERT (GR8_PRESENT_HIDE == 1);
 G_STATIC_ASSERT (GR8_PRESENT_DESTROY == 2);
+G_STATIC_ASSERT (GR8_FIRST_SHOW_ROUNDTRIP == 0);
+G_STATIC_ASSERT (GR8_FIRST_SHOW_TARGET_STATUS == 1);
+G_STATIC_ASSERT (GR8_FIRST_SHOW_FOCUS == 2);
+G_STATIC_ASSERT (GR8_FIRST_SHOW_QUEUE_FOCUS == 3);
 G_STATIC_ASSERT (META_COMP_EFFECT_CREATE == 0);
 G_STATIC_ASSERT (META_COMP_EFFECT_UNMINIMIZE == 1);
 G_STATIC_ASSERT (META_COMP_EFFECT_DESTROY == 2);
@@ -425,12 +448,25 @@ void gr8_window_presentation_publish (const Gr8WindowPresentation *state,
                                        gboolean                  (* has_buffer) (MetaWindow *),
                                        gboolean                  (* tied_to_drag) (MetaWindow *),
                                        void                      (* apply) (MetaWindow *, gboolean, int));
+void gr8_window_first_show_init (Gr8WindowFirstShow *state);
+void gr8_window_first_show_prepare (const Gr8WindowFirstShow *state,
+                                     gboolean                  mapped);
+gboolean gr8_window_first_show_pending (const Gr8WindowFirstShow *state);
+MetaWindowStartupTime gr8_window_first_show_startup_time (const Gr8WindowFirstShow *state);
+void gr8_window_first_show_set_startup (const Gr8WindowFirstShow *state,
+                                         guint32                   timestamp);
+void gr8_window_first_show_clear_startup (const Gr8WindowFirstShow *state);
+void gr8_window_first_show_complete (const Gr8WindowFirstShow *state,
+                                      MetaWindow               *window,
+                                      gboolean                  request_focus,
+                                      guint                    (* apply) (MetaWindow *, guint, guint32));
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
 {
   Gr8WindowQueue queue;
   Gr8WindowPresentation presentation;
+  Gr8WindowFirstShow first_show;
   Gr8WindowSuspend suspend;
 
   GPtrArray *transient_children;
@@ -1133,6 +1169,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_suspend_init (&priv->suspend);
   gr8_window_queue_init (&priv->queue);
   gr8_window_presentation_init (&priv->presentation);
+  gr8_window_first_show_init (&priv->first_show);
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
@@ -1463,14 +1500,13 @@ meta_window_constructed (GObject *object)
   meta_window_set_minimized_state (window, FALSE);
   window->iconic = FALSE;
   /* if already mapped, no need to worry about focus-on-first-time-showing */
-  window->showing_for_first_time = !window->mapped;
+  gr8_window_first_show_prepare (&priv->first_show, window->mapped);
   /* if already mapped we don't want to do the placement thing;
    * override-redirect windows are placed by the app */
   window->placed = ((window->mapped && !window->hidden) || window->override_redirect);
   window->unmanaging = FALSE;
   window->withdrawn = FALSE;
   window->initial_workspace_set = FALSE;
-  window->initial_timestamp_set = FALSE;
   window->net_wm_user_time_set = FALSE;
   window->input = TRUE;
 
@@ -1520,7 +1556,6 @@ meta_window_constructed (GObject *object)
   window->layer = META_LAYER_LAST; /* invalid value */
   window->stack_position = -1;
   window->initial_workspace = 0; /* not used */
-  window->initial_timestamp = 0; /* not used */
 
   window->compositor_private = NULL;
 
@@ -1587,15 +1622,17 @@ meta_window_constructed (GObject *object)
    */
   if (!window->override_redirect && !window->net_wm_user_time_set)
     {
+      MetaWindowStartupTime startup = meta_window_get_startup_time (window);
+
       /* First, maybe the app was launched with startup notification using an
        * obsolete version of the spec; use that timestamp if it exists.
        */
-      if (window->initial_timestamp_set)
+      if (startup.present)
         {
           /* NOTE: Do NOT toggle net_wm_user_time_set to true; this is just
            * being recorded as a fallback for potential transients
            */
-          window->net_wm_user_time = window->initial_timestamp;
+          window->net_wm_user_time = startup.value;
         }
       else if (window->transient_for != NULL)
         {
@@ -2261,8 +2298,10 @@ intervening_user_event_occurred (MetaWindow *window)
 {
   guint32 compare;
   MetaWindow *focus_window;
+  MetaWindowStartupTime startup;
 
   focus_window = meta_display_get_focus_window (window->display);
+  startup = meta_window_get_startup_time (window);
 
   meta_topic (META_DEBUG_STARTUP,
               "COMPARISON:\n"
@@ -2272,8 +2311,8 @@ intervening_user_event_occurred (MetaWindow *window)
               "  initial_timestamp    : %u",
               window->net_wm_user_time_set,
               window->net_wm_user_time,
-              window->initial_timestamp_set,
-              window->initial_timestamp);
+              startup.present,
+              startup.value);
   if (focus_window != NULL)
     {
       meta_topic (META_DEBUG_STARTUP,
@@ -2294,8 +2333,7 @@ intervening_user_event_occurred (MetaWindow *window)
   if ( ((window->net_wm_user_time_set == TRUE) &&
         (window->net_wm_user_time == 0))
        ||
-       ((window->initial_timestamp_set == TRUE) &&
-        (window->initial_timestamp == 0)))
+       (startup.present && startup.value == 0))
     {
       meta_topic (META_DEBUG_STARTUP,
                   "window %s explicitly requested no focus",
@@ -2303,7 +2341,7 @@ intervening_user_event_occurred (MetaWindow *window)
       return TRUE;
     }
 
-  if (!(window->net_wm_user_time_set) && !(window->initial_timestamp_set))
+  if (!window->net_wm_user_time_set && !startup.present)
     {
       meta_topic (META_DEBUG_STARTUP,
                   "no information about window %s found",
@@ -2330,15 +2368,15 @@ intervening_user_event_occurred (MetaWindow *window)
    */
   compare = 0;
   if (window->net_wm_user_time_set &&
-      window->initial_timestamp_set)
+      startup.present)
     compare =
       XSERVER_TIME_IS_BEFORE (window->net_wm_user_time,
-                              window->initial_timestamp) ?
-      window->initial_timestamp : window->net_wm_user_time;
+                              startup.value) ?
+      startup.value : window->net_wm_user_time;
   else if (window->net_wm_user_time_set)
     compare = window->net_wm_user_time;
-  else if (window->initial_timestamp_set)
-    compare = window->initial_timestamp;
+  else if (startup.present)
+    compare = startup.value;
 
   if ((focus_window != NULL) &&
       XSERVER_TIME_IS_BEFORE (compare, focus_window->net_wm_user_time))
@@ -2676,7 +2714,11 @@ implement_showing (MetaWindow *window,
 void
 meta_window_update_visibility (MetaWindow  *window)
 {
-  implement_showing (window, meta_window_should_be_showing (window));
+  /* Focus publication can synchronously tear down the target. */
+  g_autoptr (GObject) held_display = g_object_ref (G_OBJECT (window->display));
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+
+  implement_showing (held_window, meta_window_should_be_showing (held_window));
 }
 
 static gboolean
@@ -2721,6 +2763,77 @@ window_publish_to_compositor (MetaWindow            *window,
                                     window_apply_presentation);
 }
 
+gboolean
+meta_window_is_showing_for_first_time (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_first_show_pending (&priv->first_show);
+}
+
+MetaWindowStartupTime
+meta_window_get_startup_time (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_first_show_startup_time (&priv->first_show);
+}
+
+void
+meta_window_set_startup_time (MetaWindow *window,
+                              guint32     timestamp)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_first_show_set_startup (&priv->first_show, timestamp);
+}
+
+void
+meta_window_clear_startup_time (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_first_show_clear_startup (&priv->first_show);
+}
+
+static guint
+apply_first_show_focus (MetaWindow *window,
+                        guint       action,
+                        guint32     timestamp)
+{
+  MetaDisplay *display = window->display;
+
+  switch ((Gr8FirstShowAction) action)
+    {
+    case GR8_FIRST_SHOW_ROUNDTRIP:
+      return meta_display_get_current_time_roundtrip (display);
+    case GR8_FIRST_SHOW_TARGET_STATUS:
+      if (window->unmanaging || display->closing)
+        return 0;
+      return GR8_FIRST_SHOW_LIVE |
+             (meta_display_windows_are_interactable (display)
+              ? GR8_FIRST_SHOW_INTERACTABLE : 0);
+    case GR8_FIRST_SHOW_FOCUS:
+      meta_window_focus (window, timestamp);
+      return 0;
+    case GR8_FIRST_SHOW_QUEUE_FOCUS:
+      meta_display_queue_focus (display, window);
+      return 0;
+    }
+
+  g_assert_not_reached ();
+}
+
+static void
+window_complete_first_show (MetaWindow *window,
+                             gboolean    takes_focus)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_first_show_complete (&priv->first_show, window, takes_focus,
+                                  apply_first_show_focus);
+}
+
 static void
 meta_window_show (MetaWindow *window)
 {
@@ -2759,7 +2872,7 @@ meta_window_show (MetaWindow *window)
    */
 
   if (focus_window &&
-      window->showing_for_first_time &&
+      meta_window_is_showing_for_first_time (window) &&
       !meta_window_is_ancestor_of_transient (focus_window, window) &&
       !place_on_top_on_map &&
       !takes_focus_on_map)
@@ -2774,7 +2887,7 @@ meta_window_show (MetaWindow *window)
     meta_window_force_placement (window, place_flags);
 
   if (focus_window &&
-      window->showing_for_first_time &&
+      meta_window_is_showing_for_first_time (window) &&
       !meta_window_is_ancestor_of_transient (focus_window, window) &&
       window_would_mostly_be_covered_by_always_above_window (window))
     needs_stacking_adjustment = TRUE;
@@ -2857,21 +2970,9 @@ meta_window_show (MetaWindow *window)
    * implement_showing(); we only want to worry about focus if this
    * window has not been shown before.
    */
-  if (window->showing_for_first_time)
-    {
-      window->showing_for_first_time = FALSE;
-      if (takes_focus_on_map)
-        {
-          guint32 timestamp;
-
-          timestamp = meta_display_get_current_time_roundtrip (window->display);
-
-          if (meta_display_windows_are_interactable (window->display))
-            meta_window_focus (window, timestamp);
-          else
-            meta_display_queue_focus (window->display, window);
-        }
-    }
+  window_complete_first_show (window, takes_focus_on_map);
+  if (window->unmanaging || window->display->closing)
+    return;
 
   set_net_wm_state (window);
 
@@ -2893,7 +2994,7 @@ meta_window_show (MetaWindow *window)
    *
    * See http://bugzilla.gnome.org/show_bug.cgi?id=573922
    */
-  window->initial_timestamp_set = FALSE;
+  meta_window_clear_startup_time (window);
 
   if (notify_demands_attention)
     {
@@ -3423,7 +3524,7 @@ meta_window_queue_auto_maximize (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  g_return_if_fail (window->showing_for_first_time);
+  g_return_if_fail (meta_window_is_showing_for_first_time (window));
 
   gr8_window_auto_maximize_request (&priv->pending_auto_maximize,
                                     window->reparents_pending,

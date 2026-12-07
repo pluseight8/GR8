@@ -1050,14 +1050,15 @@ reload_net_startup_id (MetaWindow    *window,
   /* Update timestamp and workspace on a running window */
   if (!window->constructing)
   {
-    window->initial_timestamp_set = 0;
+    meta_window_clear_startup_time (window);
     window->initial_workspace_set = 0;
 
     if (meta_display_apply_startup_properties (window->display, window))
       {
+        MetaWindowStartupTime startup = meta_window_get_startup_time (window);
 
-        if (window->initial_timestamp_set)
-          timestamp = window->initial_timestamp;
+        if (startup.present)
+          timestamp = startup.value;
         if (window->initial_workspace_set)
           workspace = meta_workspace_manager_get_workspace_by_index (workspace_manager,
                                                                      window->initial_workspace);

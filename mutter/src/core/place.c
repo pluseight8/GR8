@@ -377,7 +377,7 @@ meta_window_place (MetaWindow        *window,
     placement.attributes |= PLACEMENT_DENIED_FOCUS;
   if (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND)
     placement.attributes |= PLACEMENT_WAYLAND;
-  if (window->showing_for_first_time)
+  if (meta_window_is_showing_for_first_time (window))
     placement.attributes |= PLACEMENT_SHOWING_FIRST;
   if (window->has_maximize_func)
     placement.attributes |= PLACEMENT_CAN_MAXIMIZE;

@@ -388,6 +388,9 @@ static void meta_topic(int kind, const char *format, ...) {
   g_assert_not_reached ();
 }
 static MetaDisplay *meta_window_get_display (MetaWindow *w) { return &display; }
+static gboolean meta_window_is_showing_for_first_time (MetaWindow *w) {
+  return w->showing_for_first_time;
+}
 static MetaContext *meta_display_get_context (MetaDisplay *d) { return &context; }
 static MetaBackend *meta_context_get_backend (MetaContext *c) { return &backend; }
 static MetaMonitorManager *meta_backend_get_monitor_manager (MetaBackend *b) { return &manager; }

@@ -134,6 +134,12 @@ typedef enum _MetaWindowSuspendState
   META_WINDOW_SUSPEND_STATE_SUSPENDED,
 } MetaWindowSuspendState;
 
+typedef struct
+{
+  guint32 value;
+  gboolean present;
+} MetaWindowStartupTime;
+
 typedef enum _MetaWindowApplyFlags
 {
   META_WINDOW_APPLY_FLAG_NONE = 0,
@@ -272,9 +278,6 @@ struct _MetaWindow
 
   /* Initial workspace property */
   int initial_workspace;
-
-  /* Initial timestamp property */
-  guint32 initial_timestamp;
 
   struct {
     MetaEdgeConstraint top;
@@ -432,9 +435,6 @@ struct _MetaWindow
   /* whether an initial workspace was explicitly set */
   guint initial_workspace_set : 1;
 
-  /* whether an initial timestamp was explicitly set */
-  guint initial_timestamp_set : 1;
-
   /* whether net_wm_user_time has been set yet */
   guint net_wm_user_time_set : 1;
 
@@ -485,9 +485,6 @@ struct _MetaWindow
   /* Have we placed this window according to the floating window placement
    * algorithm? */
   guint placed : 1;
-
-  /* Has this window not ever been shown yet? */
-  guint showing_for_first_time : 1;
 
   /* Are we in meta_window_unmanage()? */
   guint unmanaging : 1;
@@ -868,6 +865,12 @@ void meta_window_clear_queued (MetaWindow *window);
 
 __attribute__ ((visibility ("hidden")))
 gboolean meta_window_is_visible_to_compositor (MetaWindow *window);
+
+gboolean meta_window_is_showing_for_first_time (MetaWindow *window);
+MetaWindowStartupTime meta_window_get_startup_time (MetaWindow *window);
+void meta_window_set_startup_time (MetaWindow *window,
+                                   guint32     timestamp);
+void meta_window_clear_startup_time (MetaWindow *window);
 
 void meta_window_idle_move_resize (MetaWindow *window);
 

@@ -220,6 +220,9 @@ void gr8_window_auto_maximize_request (const Gr8AutoMaximize *, int, GSourceFunc
 static MetaWindowPrivate *meta_window_get_instance_private (MetaWindow *window) {
   return &window->priv;
 }
+static gboolean meta_window_is_showing_for_first_time (MetaWindow *window) {
+  return window->showing_for_first_time;
+}
 
 static void meta_window_maximize (MetaWindow *window) {
   window->reset (window);

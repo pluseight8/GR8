@@ -4606,7 +4606,7 @@ meta_window_x11_configure (MetaWindow *window)
       g_clear_object (&priv->wm_state_config);
     }
 
-  if (window->showing_for_first_time)
+  if (meta_window_is_showing_for_first_time (window))
     meta_window_config_set_initial (window_config);
 
   if (window->size_hints.flags & META_SIZE_HINTS_USER_POSITION)
