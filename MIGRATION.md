@@ -958,6 +958,14 @@ notification queue and notifies only for changed values. Finalization
 releases the six strings in the inherited order. The maintained
 `gnome-51` tip `a9b9d117e9` keeps these setters and reloads from 51.1.
 
+Rust owns the nullable sandboxed application ID and resolves it during
+window construction. A successfully loaded Flatpak key file takes
+precedence over the Snap security label even when the file has no ID.
+Native readers keep the same procfs paths and GLib file and key handling.
+The public getter borrows the string until its replacement or window
+finalization. The resolver is unchanged between Mutter 51.1 and the
+maintained `gnome-51` tip `a9b9d117e9`.
+
 ## Display state map
 
 | State | Current ownership and boundary |
@@ -1083,7 +1091,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 14674 | 219705 | 6.26% |
+| Mutter core and backends | 14775 | 219700 | 6.30% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
