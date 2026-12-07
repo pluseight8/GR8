@@ -111,22 +111,28 @@ remove_frame_messages_timer (MetaWindowActorX11 *actor_x11)
 static gboolean
 send_frame_messages_timeout (gpointer data)
 {
-  MetaWindowActorX11 *actor_x11 = META_WINDOW_ACTOR_X11 (data);
+  g_autoptr (MetaWindowActorX11) actor_x11 = g_object_ref (data);
+  guint timer = actor_x11->send_frame_messages_timer;
   MetaWindow *window =
     meta_window_actor_get_meta_window (META_WINDOW_ACTOR (actor_x11));
   MetaSyncCounter *sync_counter;
-  MetaFrame *frame = meta_window_x11_get_frame (window);
+  MetaFrame *frame;
 
   sync_counter = meta_window_x11_get_sync_counter (window);
   meta_sync_counter_finish_incomplete (sync_counter);
 
+  if (meta_window_actor_is_destroyed (META_WINDOW_ACTOR (actor_x11)))
+    return G_SOURCE_REMOVE;
+
+  frame = meta_window_x11_get_frame (window);
   if (frame)
     {
       sync_counter = meta_frame_get_sync_counter (frame);
       meta_sync_counter_finish_incomplete (sync_counter);
     }
 
-  actor_x11->send_frame_messages_timer = 0;
+  if (actor_x11->send_frame_messages_timer == timer)
+    actor_x11->send_frame_messages_timer = 0;
 
   return G_SOURCE_REMOVE;
 }
@@ -140,7 +146,7 @@ queue_send_frame_messages_timeout (MetaWindowActorX11 *actor_x11)
   MetaLogicalMonitor *logical_monitor;
   MetaSyncCounter *sync_counter;
   int64_t now_us;
-  int64_t current_time;
+  int64_t current_time, last_drawn_time;
   float refresh_rate;
   int interval, offset;
 
@@ -170,7 +176,8 @@ queue_send_frame_messages_timeout (MetaWindowActorX11 *actor_x11)
                                                         now_us);
   interval = (int) (1000000 / refresh_rate) * 6;
   sync_counter = meta_window_x11_get_sync_counter (window);
-  offset = MAX (0, sync_counter->frame_drawn_time + interval - current_time) / 1000;
+  last_drawn_time = meta_sync_counter_get_frame_drawn_time (sync_counter);
+  offset = MAX (0, last_drawn_time + interval - current_time) / 1000;
 
  /* The clutter master clock source has already been added with META_PRIORITY_REDRAW,
   * so the timer will run *after* the clutter frame handling, if a frame is ready
@@ -218,7 +225,7 @@ meta_window_actor_x11_frame_complete (MetaWindowActor  *actor,
                                       int64_t           presentation_time)
 {
   MetaWindow *window = meta_window_actor_get_meta_window (actor);
-  MetaFrame *frame = meta_window_x11_get_frame (window);
+  MetaFrame *frame;
   MetaSyncCounter *sync_counter;
 
   if (meta_window_actor_is_destroyed (actor))
@@ -229,6 +236,10 @@ meta_window_actor_x11_frame_complete (MetaWindowActor  *actor,
                                     frame_info,
                                     presentation_time);
 
+  if (meta_window_actor_is_destroyed (actor))
+    return;
+
+  frame = meta_window_x11_get_frame (window);
   if (frame)
     {
       sync_counter = meta_frame_get_sync_counter (frame);
@@ -1223,11 +1234,18 @@ meta_window_actor_x11_after_paint (MetaWindowActor  *actor,
     {
       sync_counter = meta_window_x11_get_sync_counter (window);
       meta_sync_counter_send_frame_drawn (sync_counter);
+
+      if (meta_window_actor_is_destroyed (actor))
+        return;
+
       window_frame = meta_window_x11_get_frame (window);
       if (window_frame)
         {
           sync_counter = meta_frame_get_sync_counter (window_frame);
           meta_sync_counter_send_frame_drawn (sync_counter);
+
+          if (meta_window_actor_is_destroyed (actor))
+            return;
         }
     }
 

@@ -149,6 +149,7 @@ pub(super) fn run_resize(connection: Connection) {
     let wm_protocols = connection.atom(c"WM_PROTOCOLS");
     let motifs = connection.atom(c"_MOTIF_WM_HINTS");
     let frame_drawn = connection.atom(c"_NET_WM_FRAME_DRAWN");
+    let frame_timings = connection.atom(c"_NET_WM_FRAME_TIMINGS");
     const INITIAL_SERIAL: u64 = 0x1_0000_0000;
 
     // SAFETY: Each window, counter and initialized argument belongs to the
@@ -242,6 +243,20 @@ pub(super) fn run_resize(connection: Connection) {
         },
     );
     assert_eq!(drawn, first);
+    let timings = next_serial(
+        "_NET_WM_FRAME_TIMINGS for the first resize",
+        frame_timings,
+        |data, _| {
+            let serial = serial_words(data[0], data[1]);
+            if serial != INITIAL_SERIAL + 240 {
+                return None;
+            }
+            assert_eq!(data[4], 2000); // META_SYNC_DELAY in microseconds
+            Some(serial)
+        },
+    );
+    assert_eq!(timings, drawn);
+    println!("XSync DRAWN preceded matching TIMINGS with the same 64-bit serial");
     println!("XSync frame feedback retained the high serial word");
     mark("frame-drawn");
 

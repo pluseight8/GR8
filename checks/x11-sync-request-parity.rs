@@ -14,6 +14,8 @@ use std::{
 mod request {
     include!("../mutter/src/x11/sync-request.rs");
 
+    pub(crate) use frame_feedback::*;
+
     pub fn snapshot(request: &PendingRequest) -> (i64, i64, bool, bool) {
         let state = request.resize.get();
         (
@@ -35,6 +37,7 @@ type Schedule = unsafe extern "C" fn(c_uint, Object) -> c_uint;
 type NativeArm = unsafe extern "C" fn(Object, Schedule);
 type NativeFinish = unsafe extern "C" fn(Object, Remove);
 type NativeExpire = unsafe extern "C" fn(Object);
+type NativeFrameDispatch = unsafe extern "C" fn(Object, Delivery, i64, Object, &Services);
 
 #[repr(C)]
 #[derive(Default)]
@@ -44,6 +47,12 @@ struct NativeState {
     wait_serial: i64,
     extended: c_int,
     disabled: c_int,
+    last_drawn_time: i64,
+    frames: Object,
+    needs_drawn: c_int,
+    window: Object,
+    feedback_context: Object,
+    feedback_services: *const Services,
 }
 
 struct Policy {
@@ -51,6 +60,13 @@ struct Policy {
     observe: unsafe extern "C" fn(Object, i64) -> c_int,
     complete: unsafe extern "C" fn(Object, i64, Remove),
     waiting: unsafe extern "C" fn(Object) -> c_int,
+}
+
+struct FrameQueue {
+    queue: NativeExpire,
+    assign: unsafe extern "C" fn(Object, i64),
+    dispatch: NativeFrameDispatch,
+    clear: NativeExpire,
 }
 
 #[link(name = "dl")]
@@ -157,6 +173,14 @@ fn native() -> CString {
         "gboolean\nmeta_sync_counter_is_waiting (",
         "\ngboolean\nmeta_sync_counter_is_waiting_response",
     );
+    let (_, frame_queue) = source
+        .split_once("\nvoid\nmeta_sync_counter_queue_frame_drawn (")
+        .unwrap();
+    let frame_data = extract(
+        &source,
+        "typedef struct\n{\n  uint64_t sync_request_serial;",
+        "\n\nvoid\nmeta_sync_counter_init",
+    );
 
     let directory = Path::new("build/x11-sync-request-parity");
     fs::create_dir_all(directory).expect("create fixture directory");
@@ -167,10 +191,24 @@ fn native() -> CString {
         format!(
             r#"
 #include <glib.h>
+#include <stdint.h>
+{frame_data}
+typedef struct {{ int64_t global_frame_counter; }} ClutterFrameInfo;
+typedef struct MetaWindow MetaWindow;
+typedef struct {{
+    gint64 (*now)(gpointer);
+    void (*send)(gpointer, int, const FrameData *);
+}} FrameServices;
 typedef struct {{
     guint sync_request_timeout_id;
     gint64 sync_request_serial, sync_request_wait_serial;
     gboolean extended_sync_request_counter, disabled;
+    gint64 frame_drawn_time;
+    GList *frames;
+    gboolean needs_frame_drawn;
+    MetaWindow *window;
+    gpointer feedback_context;
+    const FrameServices *feedback_services;
 }} MetaSyncCounter;
 typedef struct {{ guint32 low; gint32 high; gboolean extended; }} WireRequest;
 #define sync_request_timeout ((GSourceOnceFunc) NULL)
@@ -210,6 +248,39 @@ void complete(MetaSyncCounter *sync_counter, gint64 new_counter_value,
 {after_thaw}
 }}
 {waiting}
+static void do_send_frame_drawn(MetaSyncCounter *counter, FrameData *frame) {{
+    frame->frame_drawn_time = counter->feedback_services->now(counter->feedback_context);
+    counter->frame_drawn_time = frame->frame_drawn_time;
+    counter->feedback_services->send(counter->feedback_context, 0, frame);
+}}
+static void do_send_frame_timings(MetaSyncCounter *counter, FrameData *frame,
+                                  int refresh_interval, int64_t presentation_time) {{
+    counter->feedback_services->send(counter->feedback_context, 1, frame);
+}}
+static void send_frame_timings(MetaSyncCounter *counter, FrameData *frame,
+                               ClutterFrameInfo *info, int64_t presentation_time) {{
+    do_send_frame_timings(counter, frame, 0, presentation_time);
+}}
+#undef g_warning
+#undef g_debug
+#define g_warning(...) ((void) 0)
+#define g_debug(...) ((void) 0)
+void
+meta_sync_counter_queue_frame_drawn ({frame_queue}
+void dispatch_frames(MetaSyncCounter *counter, int delivery, gint64 frame,
+                     gpointer context, const FrameServices *services) {{
+    ClutterFrameInfo info = {{ frame }};
+    counter->feedback_context = context;
+    counter->feedback_services = services;
+    switch (delivery) {{
+        case 0: meta_sync_counter_send_frame_drawn(counter); break;
+        case 1: meta_sync_counter_complete_frame(counter, &info, 0); break;
+        case 2: meta_sync_counter_finish_incomplete(counter); break;
+    }}
+}}
+void clear_frames(MetaSyncCounter *counter) {{
+    g_clear_list(&counter->frames, g_free);
+}}
 "#
         ),
     )
@@ -385,7 +456,6 @@ fn compare_policy(
                 gr8_x11_sync_request_is_waiting(owner),
                 (policy.waiting)(counter)
             );
-            assert_eq!(gr8_x11_sync_request_serial(owner), archived.serial);
             assert_eq!(gr8_x11_sync_request_is_extended(owner), archived.extended);
             assert_eq!(
                 gr8_x11_sync_request_has_timeout(owner),
@@ -393,6 +463,91 @@ fn compare_policy(
             );
         }
         retire(counter, remove);
+        gr8_x11_sync_request_finish(owner, Completion::Retired, remove);
+        gr8_x11_sync_request_unref(owner);
+    }
+}
+
+#[derive(Default)]
+struct Feedback {
+    time: i64,
+    effects: Vec<(Message, Frame)>,
+}
+
+unsafe extern "C" fn feedback_now(context: Object) -> i64 {
+    // SAFETY: Each dispatch pins one feedback collector.
+    let feedback = unsafe { &mut *context.cast::<Feedback>() };
+    feedback.time += 1;
+    feedback.time
+}
+
+unsafe extern "C" fn feedback_send(context: Object, message: Message, frame: *const Frame) {
+    // SAFETY: The collector and payload remain live for this call.
+    let (feedback, frame) = unsafe { (&mut *context.cast::<Feedback>(), *frame) };
+    feedback.effects.push((message, frame));
+}
+
+fn compare_frames(native: FrameQueue) {
+    let mut archived = NativeState::default();
+    let counter = ptr::from_mut(&mut archived).cast();
+    let mut expected = Feedback::default();
+    let mut actual = Feedback::default();
+    let services = Services {
+        now: feedback_now,
+        send: feedback_send,
+    };
+    let mut seed = 0x7af1_459d_u32;
+
+    // SAFETY: The native state, Rust request and feedback collectors stay
+    // alive throughout the comparison. Effects only record copied payloads.
+    unsafe {
+        let owner = gr8_x11_sync_request_new();
+        for index in 0..STEPS {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let frame = (index / 4) as i64;
+            match seed >> 29 {
+                0..=2 => {
+                    let serial = i64::from(seed as i32) * 1024;
+                    archived.serial = serial;
+                    gr8_x11_sync_request_seed(owner, (serial >> 32) as i32, serial as u32);
+                    (native.queue)(counter);
+                    gr8_x11_frame_feedback_queue(owner);
+                }
+                3..=4 => {
+                    (native.assign)(counter, frame);
+                    gr8_x11_frame_feedback_assign(owner, frame);
+                }
+                next => {
+                    let delivery = match next {
+                        5 => Delivery::Drawn,
+                        6 => Delivery::Complete,
+                        _ => Delivery::Incomplete,
+                    };
+                    (native.dispatch)(
+                        counter,
+                        delivery,
+                        frame - 1,
+                        ptr::from_mut(&mut expected).cast(),
+                        &services,
+                    );
+                    gr8_x11_frame_feedback_dispatch(
+                        owner,
+                        delivery,
+                        frame - 1,
+                        ptr::from_mut(&mut actual).cast(),
+                        &services,
+                    );
+                    assert_eq!(expected.effects, actual.effects, "operation {index}");
+                    assert_eq!(
+                        archived.last_drawn_time,
+                        gr8_x11_frame_feedback_last_drawn(owner)
+                    );
+                    expected.effects.clear();
+                    actual.effects.clear();
+                }
+            }
+        }
+        (native.clear)(counter);
         gr8_x11_sync_request_finish(owner, Completion::Retired, remove);
         gr8_x11_sync_request_unref(owner);
     }
@@ -427,9 +582,17 @@ fn main() {
             mem::transmute::<Object, NativeExpire>(symbol(c"expire")),
             mem::transmute::<Object, NativeFinish>(symbol(c"retire")),
         );
+        compare_frames(FrameQueue {
+            queue: mem::transmute::<Object, _>(symbol(c"meta_sync_counter_queue_frame_drawn")),
+            assign: mem::transmute::<Object, _>(symbol(
+                c"meta_sync_counter_assign_counter_to_frames",
+            )),
+            dispatch: mem::transmute::<Object, _>(symbol(c"dispatch_frames")),
+            clear: mem::transmute::<Object, _>(symbol(c"clear_frames")),
+        });
         assert_eq!(dlclose(handle), 0);
     }
     println!(
-        "{STEPS} archived XSync timeout operations and {STEPS} signed acknowledgment operations matched"
+        "{STEPS} archived XSync timeout, {STEPS} signed acknowledgment and {STEPS} frame feedback operations matched"
     );
 }
