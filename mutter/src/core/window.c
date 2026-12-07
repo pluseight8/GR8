@@ -357,6 +357,11 @@ typedef struct
 
 typedef struct
 {
+  guintptr storage[META_WINDOW_GTK_N_FIELDS];
+} Gr8WindowGtkIdentity;
+
+typedef struct
+{
   guintptr storage[6];
 } Gr8WindowCloseDialog;
 
@@ -742,6 +747,18 @@ gboolean gr8_window_struts_has (const Gr8WindowStruts *owner);
 gsize gr8_window_struts_copy (const Gr8WindowStruts *owner,
                               MetaStrut             output[META_WINDOW_MAX_STRUTS]);
 gboolean gr8_window_struts_clear (Gr8WindowStruts *owner);
+void gr8_window_gtk_identity_init (Gr8WindowGtkIdentity *owner);
+const char *gr8_window_gtk_identity_get (const Gr8WindowGtkIdentity *owner,
+                                         MetaWindowGtkIdentityField field);
+void gr8_window_gtk_identity_replace (const Gr8WindowGtkIdentity *owner,
+                                      MetaWindowGtkIdentityField field,
+                                      const char                 *value);
+void gr8_window_gtk_identity_update (const Gr8WindowGtkIdentity *owner,
+                                     const char * const          values[META_WINDOW_GTK_N_FIELDS],
+                                     MetaWindow                 *window,
+                                     void                      (* notify) (MetaWindow *,
+                                                                            MetaWindowGtkIdentityField));
+void gr8_window_gtk_identity_clear (const Gr8WindowGtkIdentity *owner);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -749,6 +766,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowQueue queue;
   Gr8WindowPresentation presentation;
   Gr8WindowFirstShow first_show;
+  Gr8WindowGtkIdentity gtk_identity;
   Gr8WindowCloseDialog close_dialog;
   Gr8WindowFrameTransitions frame_transitions;
   Gr8WindowStruts struts;
@@ -1018,12 +1036,7 @@ meta_window_finalize (GObject *object)
   gr8_window_identity_metadata_finalize (&priv->identity_metadata);
   g_free (window->desc);
   g_free (window->sandboxed_app_id);
-  g_free (window->gtk_application_id);
-  g_free (window->gtk_unique_bus_name);
-  g_free (window->gtk_application_object_path);
-  g_free (window->gtk_window_object_path);
-  g_free (window->gtk_app_menu_object_path);
-  g_free (window->gtk_menubar_object_path);
+  gr8_window_gtk_identity_clear (&priv->gtk_identity);
   g_free (window->placement.rule);
   gr8_window_annotations_retire (&priv->annotations);
 
@@ -1095,22 +1108,22 @@ meta_window_get_property (GObject         *object,
       g_value_set_boolean (value, window->wm_state_above);
       break;
     case PROP_GTK_APPLICATION_ID:
-      g_value_set_string (value, window->gtk_application_id);
+      g_value_set_string (value, meta_window_get_gtk_application_id (window));
       break;
     case PROP_GTK_UNIQUE_BUS_NAME:
-      g_value_set_string (value, window->gtk_unique_bus_name);
+      g_value_set_string (value, meta_window_get_gtk_unique_bus_name (window));
       break;
     case PROP_GTK_APPLICATION_OBJECT_PATH:
-      g_value_set_string (value, window->gtk_application_object_path);
+      g_value_set_string (value, meta_window_get_gtk_application_object_path (window));
       break;
     case PROP_GTK_WINDOW_OBJECT_PATH:
-      g_value_set_string (value, window->gtk_window_object_path);
+      g_value_set_string (value, meta_window_get_gtk_window_object_path (window));
       break;
     case PROP_GTK_APP_MENU_OBJECT_PATH:
-      g_value_set_string (value, window->gtk_app_menu_object_path);
+      g_value_set_string (value, meta_window_get_gtk_app_menu_object_path (window));
       break;
     case PROP_GTK_MENUBAR_OBJECT_PATH:
-      g_value_set_string (value, window->gtk_menubar_object_path);
+      g_value_set_string (value, meta_window_get_gtk_menubar_object_path (window));
       break;
     case PROP_ON_ALL_WORKSPACES:
       g_value_set_boolean (value, window->on_all_workspaces);
@@ -1482,6 +1495,8 @@ meta_window_init (MetaWindow *window)
   gr8_window_queue_init (&priv->queue);
   gr8_window_presentation_init (&priv->presentation);
   gr8_window_first_show_init (&priv->first_show);
+  G_STATIC_ASSERT (META_WINDOW_GTK_N_FIELDS == 6);
+  gr8_window_gtk_identity_init (&priv->gtk_identity);
   G_STATIC_ASSERT (META_CLOSE_DIALOG_RESPONSE_FORCE_CLOSE == 1);
   gr8_window_close_dialog_init (&priv->close_dialog, window,
                                 &close_dialog_services);
@@ -8274,6 +8289,15 @@ meta_window_get_sandboxed_app_id (MetaWindow *window)
   return window->sandboxed_app_id;
 }
 
+static const char *
+get_gtk_identity (MetaWindow                 *window,
+                   MetaWindowGtkIdentityField field)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_gtk_identity_get (&priv->gtk_identity, field);
+}
+
 /**
  * meta_window_get_gtk_application_id:
  * @window: a #MetaWindow
@@ -8283,7 +8307,7 @@ meta_window_get_sandboxed_app_id (MetaWindow *window)
 const char *
 meta_window_get_gtk_application_id (MetaWindow *window)
 {
-  return window->gtk_application_id;
+  return get_gtk_identity (window, META_WINDOW_GTK_APPLICATION_ID);
 }
 
 /**
@@ -8295,7 +8319,7 @@ meta_window_get_gtk_application_id (MetaWindow *window)
 const char *
 meta_window_get_gtk_unique_bus_name (MetaWindow *window)
 {
-  return window->gtk_unique_bus_name;
+  return get_gtk_identity (window, META_WINDOW_GTK_UNIQUE_BUS_NAME);
 }
 
 /**
@@ -8307,7 +8331,7 @@ meta_window_get_gtk_unique_bus_name (MetaWindow *window)
 const char *
 meta_window_get_gtk_application_object_path (MetaWindow *window)
 {
-  return window->gtk_application_object_path;
+  return get_gtk_identity (window, META_WINDOW_GTK_APPLICATION_OBJECT_PATH);
 }
 
 /**
@@ -8319,7 +8343,7 @@ meta_window_get_gtk_application_object_path (MetaWindow *window)
 const char *
 meta_window_get_gtk_window_object_path (MetaWindow *window)
 {
-  return window->gtk_window_object_path;
+  return get_gtk_identity (window, META_WINDOW_GTK_WINDOW_OBJECT_PATH);
 }
 
 /**
@@ -8331,7 +8355,7 @@ meta_window_get_gtk_window_object_path (MetaWindow *window)
 const char *
 meta_window_get_gtk_app_menu_object_path (MetaWindow *window)
 {
-  return window->gtk_app_menu_object_path;
+  return get_gtk_identity (window, META_WINDOW_GTK_APP_MENU_PATH);
 }
 
 /**
@@ -8343,7 +8367,7 @@ meta_window_get_gtk_app_menu_object_path (MetaWindow *window)
 const char *
 meta_window_get_gtk_menubar_object_path (MetaWindow *window)
 {
-  return window->gtk_menubar_object_path;
+  return get_gtk_identity (window, META_WINDOW_GTK_MENUBAR_PATH);
 }
 
 /**
@@ -8920,6 +8944,32 @@ meta_window_set_wm_class (MetaWindow *window,
 }
 
 void
+meta_window_replace_gtk_identity (MetaWindow                 *window,
+                                  MetaWindowGtkIdentityField field,
+                                  const char                 *value)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_gtk_identity_replace (&priv->gtk_identity, field, value);
+}
+
+static void
+notify_gtk_identity (MetaWindow                 *window,
+                      MetaWindowGtkIdentityField field)
+{
+  static const guint property[] = {
+    [META_WINDOW_GTK_APPLICATION_ID] = PROP_GTK_APPLICATION_ID,
+    [META_WINDOW_GTK_UNIQUE_BUS_NAME] = PROP_GTK_UNIQUE_BUS_NAME,
+    [META_WINDOW_GTK_APP_MENU_PATH] = PROP_GTK_APP_MENU_OBJECT_PATH,
+    [META_WINDOW_GTK_MENUBAR_PATH] = PROP_GTK_MENUBAR_OBJECT_PATH,
+    [META_WINDOW_GTK_APPLICATION_OBJECT_PATH] = PROP_GTK_APPLICATION_OBJECT_PATH,
+    [META_WINDOW_GTK_WINDOW_OBJECT_PATH] = PROP_GTK_WINDOW_OBJECT_PATH,
+  };
+
+  g_object_notify_by_pspec (G_OBJECT (window), obj_props[property[field]]);
+}
+
+void
 meta_window_set_gtk_dbus_properties (MetaWindow *window,
                                      const char *application_id,
                                      const char *unique_bus_name,
@@ -8928,26 +8978,19 @@ meta_window_set_gtk_dbus_properties (MetaWindow *window,
                                      const char *application_object_path,
                                      const char *window_object_path)
 {
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  const char *values[META_WINDOW_GTK_N_FIELDS] = {
+    [META_WINDOW_GTK_APPLICATION_ID] = application_id,
+    [META_WINDOW_GTK_UNIQUE_BUS_NAME] = unique_bus_name,
+    [META_WINDOW_GTK_APP_MENU_PATH] = appmenu_path,
+    [META_WINDOW_GTK_MENUBAR_PATH] = menubar_path,
+    [META_WINDOW_GTK_APPLICATION_OBJECT_PATH] = application_object_path,
+    [META_WINDOW_GTK_WINDOW_OBJECT_PATH] = window_object_path,
+  };
+
   g_object_freeze_notify (G_OBJECT (window));
-
-  if (g_set_str (&window->gtk_application_id, application_id))
-    g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_GTK_APPLICATION_ID]);
-
-  if (g_set_str (&window->gtk_unique_bus_name, unique_bus_name))
-    g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_GTK_UNIQUE_BUS_NAME]);
-
-  if (g_set_str (&window->gtk_app_menu_object_path, appmenu_path))
-    g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_GTK_APP_MENU_OBJECT_PATH]);
-
-  if (g_set_str (&window->gtk_menubar_object_path, menubar_path))
-    g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_GTK_MENUBAR_OBJECT_PATH]);
-
-  if (g_set_str (&window->gtk_application_object_path, application_object_path))
-    g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_GTK_APPLICATION_OBJECT_PATH]);
-
-  if (g_set_str (&window->gtk_window_object_path, window_object_path))
-    g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_GTK_WINDOW_OBJECT_PATH]);
-
+  gr8_window_gtk_identity_update (&priv->gtk_identity, values, window,
+                                  notify_gtk_identity);
   g_object_thaw_notify (G_OBJECT (window));
 }
 

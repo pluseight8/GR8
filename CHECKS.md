@@ -971,6 +971,21 @@ including invalid UTF-8 bytes and a nested update during the accessibility
 bus-name notification. The native suite exercises the original Wayland
 toplevel tag fixture on both builds.
 
+## GTK window identity
+
+The [source probe](checks/window-gtk-identity-parity.rs) compares 4,096
+updates against the archived Wayland batch setter and X11 property reloads
+in a real GObject notification queue. It covers nullable strings, repeated
+updates, exact notification order and retirement. The paired native
+XWayland test sets, repeats and deletes all six UTF-8 properties. It checks
+the public borrowed getters and GObject property values from 18 callbacks.
+The Wayland batch comparison runs at the window setter boundary.
+
+```sh
+rustc --edition 2024 -D warnings checks/window-gtk-identity-parity.rs -o build/probe-window-gtk-identity
+build/probe-window-gtk-identity
+```
+
 ## Window feature policy
 
 The [source probe](checks/window-feature-policy-parity.rs) compares 16,384

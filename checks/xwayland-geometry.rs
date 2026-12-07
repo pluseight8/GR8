@@ -6,6 +6,8 @@ use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "gtk-identity-fixture.rs"]
+mod gtk_identity_fixture;
 #[path = "xwayland-sync-alarm-client.rs"]
 mod sync_alarm_client;
 
@@ -1282,6 +1284,57 @@ fn check_focus_reentry(connection: &Connection) {
     }
 }
 
+fn check_gtk_identity(connection: &Connection) {
+    let client = Client::open(connection, SizeHints::default(), 180, 160);
+    let display = client.connection.0;
+    let utf8 = connection.atom(c"UTF8_STRING");
+    let atoms = [
+        c"_GTK_APPLICATION_ID",
+        c"_GTK_UNIQUE_BUS_NAME",
+        c"_GTK_APP_MENU_OBJECT_PATH",
+        c"_GTK_MENUBAR_OBJECT_PATH",
+        c"_GTK_APPLICATION_OBJECT_PATH",
+        c"_GTK_WINDOW_OBJECT_PATH",
+    ]
+    .map(|name| connection.atom(name));
+    let wait = |step| {
+        let marker = gtk_identity_fixture::marker(step);
+        until(&marker, || Path::new(&marker).exists());
+    };
+    // SAFETY: Xlib copies the title for this isolated window.
+    unsafe {
+        XStoreName(display, client.id, gtk_identity_fixture::TITLE.as_ptr());
+        XSync(display, 0);
+    }
+    client.wait_for("GTK identity window mapped", |_| true);
+    wait(0);
+    for (stage, delete) in [false, false, true].into_iter().enumerate() {
+        for (field, atom) in atoms.into_iter().enumerate() {
+            let value = gtk_identity_fixture::VALUES[field].to_bytes();
+            // SAFETY: The window and connection are live and Xlib copies
+            // the format-8 value before returning.
+            unsafe {
+                if delete {
+                    XDeleteProperty(display, client.id, atom);
+                } else {
+                    XChangeProperty(
+                        display,
+                        client.id,
+                        atom,
+                        utf8,
+                        8,
+                        0,
+                        value.as_ptr(),
+                        value.len() as c_int,
+                    );
+                }
+                XSync(display, 0);
+            }
+            wait(stage * atoms.len() + field + 1);
+        }
+    }
+}
+
 fn check_icon_geometry(connection: &Connection) {
     let window = Client::open(connection, SizeHints::default(), 180, 160);
     let icon = connection.atom(c"_NET_WM_ICON_GEOMETRY");
@@ -2020,10 +2073,10 @@ fn main() {
     }
 
     if let Ok(mode) = std::env::var("GR8_FOCUS_TRACE") {
-        if mode == "icon-geometry" {
-            check_icon_geometry(&connection);
-        } else {
-            check_focus_reentry(&connection);
+        match mode.as_str() {
+            "icon-geometry" => check_icon_geometry(&connection),
+            "x11-gtk-identity" => check_gtk_identity(&connection),
+            _ => check_focus_reentry(&connection),
         }
         return;
     }
