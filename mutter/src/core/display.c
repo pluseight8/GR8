@@ -3134,110 +3134,149 @@ find_startup_sequence_by_wmclass (MetaDisplay *display,
   return NULL;
 }
 
-/* Sets the initial_timestamp and initial_workspace properties
- * of a window according to information given us by the
- * startup-notification library.
- *
- * Returns TRUE if startup properties have been applied, and
- * FALSE if they have not (for example, if they had already
- * been applied.)
- */
+typedef enum
+{
+  GR8_STARTUP_CAPTURE_ID,
+  GR8_STARTUP_ADOPT_LEGACY,
+  GR8_STARTUP_LOOKUP_ID,
+  GR8_STARTUP_FOUND,
+  GR8_STARTUP_READ_WORKSPACE,
+  GR8_STARTUP_SET_WORKSPACE,
+  GR8_STARTUP_READ_TIMESTAMP,
+  GR8_STARTUP_SET_TIMESTAMP,
+  GR8_STARTUP_MISSING,
+} Gr8StartupEffect;
+
+enum
+{
+  GR8_STARTUP_HAS_ID = 1 << 0,
+  GR8_STARTUP_HAS_SEQUENCE = 1 << 1,
+  GR8_STARTUP_HAS_VALUE = 1 << 2,
+};
+
+typedef struct
+{
+  guint flags;
+  guint32 value;
+} Gr8StartupObservation;
+
+typedef struct
+{
+  MetaDisplay *display;
+  MetaWindow *window;
+  MetaStartupSequence *sequence;
+  char *id;
+} Gr8StartupProperties;
+
+__attribute__ ((visibility ("hidden")))
+gboolean gr8_window_apply_startup_properties (Gr8StartupProperties  *properties,
+                                               Gr8StartupObservation (* apply) (Gr8StartupProperties *,
+                                                                                 Gr8StartupEffect,
+                                                                                 guint32));
+
+static Gr8StartupObservation
+apply_startup_property (Gr8StartupProperties *properties,
+                        Gr8StartupEffect      effect,
+                        guint32               value)
+{
+  MetaDisplay *display = properties->display;
+  MetaWindow *window = properties->window;
+  MetaStartupSequence *sequence;
+
+  switch (effect)
+    {
+    case GR8_STARTUP_CAPTURE_ID:
+      properties->id = g_strdup (meta_window_get_startup_id (window));
+      meta_topic (META_DEBUG_STARTUP,
+                  "Applying startup props to %s id \"%s\"",
+                  window->desc, properties->id ?: "(none)");
+      break;
+    case GR8_STARTUP_ADOPT_LEGACY:
+      if (!display->startup_notification)
+        break;
+      sequence = find_startup_sequence_by_wmclass (display, window);
+      if (sequence)
+        {
+          /* Completion emits signals that can remove the selected sequence. */
+          properties->sequence = g_object_ref (sequence);
+          g_assert (meta_window_get_stored_startup_id (window) == NULL);
+          meta_window_set_startup_id (window, meta_startup_sequence_get_id (sequence));
+          properties->id = g_strdup (meta_window_get_stored_startup_id (window));
+          meta_topic (META_DEBUG_STARTUP,
+                      "Ending legacy sequence %s due to window %s",
+                      meta_startup_sequence_get_id (sequence), window->desc);
+          meta_startup_sequence_complete (sequence);
+        }
+      break;
+    case GR8_STARTUP_LOOKUP_ID:
+      if (!display->startup_notification)
+        break;
+      sequence = meta_startup_notification_lookup_sequence (display->startup_notification,
+                                                            properties->id);
+      if (sequence)
+        properties->sequence = g_object_ref (sequence);
+      break;
+    case GR8_STARTUP_FOUND:
+      meta_topic (META_DEBUG_STARTUP,
+                  "Found startup sequence for window %s ID \"%s\"",
+                  window->desc, properties->id);
+      break;
+    case GR8_STARTUP_READ_WORKSPACE:
+      if (!meta_window_get_initial_workspace (window).present)
+        return (Gr8StartupObservation) {
+          GR8_STARTUP_HAS_VALUE,
+          (guint32) meta_startup_sequence_get_workspace (properties->sequence),
+        };
+      return (Gr8StartupObservation) { 0 };
+    case GR8_STARTUP_SET_WORKSPACE:
+      meta_topic (META_DEBUG_STARTUP,
+                  "Setting initial window workspace to %d based on startup info",
+                  (int) value);
+      meta_window_set_initial_workspace (window, (int) value);
+      break;
+    case GR8_STARTUP_READ_TIMESTAMP:
+      if (!meta_window_get_startup_time (window).present)
+        return (Gr8StartupObservation) {
+          GR8_STARTUP_HAS_VALUE,
+          (guint32) meta_startup_sequence_get_timestamp (properties->sequence),
+        };
+      return (Gr8StartupObservation) { 0 };
+    case GR8_STARTUP_SET_TIMESTAMP:
+      meta_topic (META_DEBUG_STARTUP,
+                  "Setting initial window timestamp to %u based on startup info",
+                  value);
+      meta_window_set_startup_time (window, value);
+      break;
+    case GR8_STARTUP_MISSING:
+      meta_topic (META_DEBUG_STARTUP,
+                  "Did not find startup sequence for window %s ID \"%s\"",
+                  window->desc, properties->id);
+      break;
+    }
+
+  return (Gr8StartupObservation) {
+    (properties->id ? GR8_STARTUP_HAS_ID : 0) |
+    (properties->sequence ? GR8_STARTUP_HAS_SEQUENCE : 0),
+    0,
+  };
+}
+
+/* Apply startup properties that the window did not already specify. */
 gboolean
 meta_display_apply_startup_properties (MetaDisplay *display,
                                        MetaWindow  *window)
 {
-  const char *startup_id;
-  MetaStartupSequence *sequence = NULL;
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
+  g_autoptr (MetaWindow) hold_window = g_object_ref (window);
+  Gr8StartupProperties properties = {
+    .display = META_DISPLAY (hold_display),
+    .window = hold_window,
+  };
+  gboolean changed = gr8_window_apply_startup_properties (&properties, apply_startup_property);
 
-  /* Does the window have a startup ID stored? */
-  startup_id = meta_window_get_startup_id (window);
-
-  meta_topic (META_DEBUG_STARTUP,
-              "Applying startup props to %s id \"%s\"",
-              window->desc,
-              startup_id ? startup_id : "(none)");
-
-  if (!startup_id)
-    {
-      /* No startup ID stored for the window. Let's ask the
-       * startup-notification library whether there's anything
-       * stored for the resource name or resource class hints.
-       */
-      sequence = find_startup_sequence_by_wmclass (display, window);
-
-      if (sequence)
-        {
-          g_assert (window->startup_id == NULL);
-          window->startup_id = g_strdup (meta_startup_sequence_get_id (sequence));
-          startup_id = window->startup_id;
-
-          meta_topic (META_DEBUG_STARTUP,
-                      "Ending legacy sequence %s due to window %s",
-                      meta_startup_sequence_get_id (sequence),
-                      window->desc);
-
-          meta_startup_sequence_complete (sequence);
-        }
-    }
-
-  /* Still no startup ID? Bail. */
-  if (!startup_id)
-    return FALSE;
-
-  /* We might get this far and not know the sequence ID (if the window
-   * already had a startup ID stored), so let's look for one if we don't
-   * already know it.
-   */
-  if (sequence == NULL)
-    {
-      sequence =
-        meta_startup_notification_lookup_sequence (display->startup_notification,
-                                                   startup_id);
-    }
-
-  if (sequence != NULL)
-    {
-      gboolean changed_something = FALSE;
-
-      meta_topic (META_DEBUG_STARTUP,
-                  "Found startup sequence for window %s ID \"%s\"",
-                  window->desc, startup_id);
-
-      if (!meta_window_get_initial_workspace (window).present)
-        {
-          int space = meta_startup_sequence_get_workspace (sequence);
-          if (space >= 0)
-            {
-              meta_topic (META_DEBUG_STARTUP,
-                          "Setting initial window workspace to %d based on startup info",
-                          space);
-
-              meta_window_set_initial_workspace (window, space);
-              changed_something = TRUE;
-            }
-        }
-
-      if (!meta_window_get_startup_time (window).present)
-        {
-          guint32 timestamp = meta_startup_sequence_get_timestamp (sequence);
-          meta_topic (META_DEBUG_STARTUP,
-                      "Setting initial window timestamp to %u based on startup info",
-                      timestamp);
-
-          meta_window_set_startup_time (window, timestamp);
-          changed_something = TRUE;
-        }
-
-      return changed_something;
-    }
-  else
-    {
-      meta_topic (META_DEBUG_STARTUP,
-                  "Did not find startup sequence for window %s ID \"%s\"",
-                  window->desc, startup_id);
-    }
-
-  return FALSE;
+  g_clear_object (&properties.sequence);
+  g_free (properties.id);
+  return changed;
 }
 
 static gboolean

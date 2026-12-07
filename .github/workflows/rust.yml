@@ -96,6 +96,7 @@ jobs:
             checks/window-first-show-parity.rs checks/window-first-show-signals.rs checks/window-identity-parity.rs \
             checks/window-initial-workspace-parity.rs \
             checks/window-identity-metadata-parity.rs \
+            checks/window-startup-parity.rs \
             checks/window-geometry-scale-parity.rs checks/workspace-layout-parity.rs \
             checks/window-auto-maximize-parity.rs checks/window-icon-geometry-parity.rs \
             checks/window-gtk-identity-parity.rs \
@@ -246,7 +247,7 @@ jobs:
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
-            window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
+            window-queue window-requested-geometry window-restore-ownership window-startup window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
             x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
             x11-window-property x11-workspace-requests; do
@@ -706,6 +707,7 @@ jobs:
             test "$(wc -l < "$log-first-show.log")" -eq 3
             test "$(grep -Fxc 'window creation published with actor and workspace' "$log-observer.log")" -eq 1
             test "$(grep -Fxc 'window metadata published with client title and class' "$log-observer.log")" -eq 1
+            test "$(grep -Fxc 'window startup ID matches backend' "$log-observer.log")" -eq 1
           fi
           SESSION
               done

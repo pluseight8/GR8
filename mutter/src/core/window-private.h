@@ -280,7 +280,6 @@ struct _MetaWindow
 
   MetaWindowType type;
 
-  char *startup_id;
   char *mutter_hints;
   char *sandboxed_app_id;
 
@@ -913,6 +912,9 @@ MetaWindowInitialWorkspace meta_window_get_initial_workspace (MetaWindow *window
 void meta_window_set_initial_workspace (MetaWindow *window,
                                         int         index);
 void meta_window_clear_initial_workspace (MetaWindow *window);
+const char *meta_window_get_stored_startup_id (MetaWindow *window);
+void meta_window_set_startup_id (MetaWindow *window,
+                                 const char *id);
 void meta_window_rescale_size_hints (MetaWindow *window,
                                     float       factor);
 void meta_window_update_wayland_size_hint (MetaWindow     *window,

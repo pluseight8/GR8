@@ -401,6 +401,27 @@ impl<'a> Client<'a> {
                     class.as_ptr(),
                     class.len() as c_int,
                 );
+                // A hidden group leader supplies an ID without setting the
+                // property on the managed first-show window.
+                let leader = XCreateSimpleWindow(display, root, 0, 0, 1, 1, 0, 0, 0);
+                assert_ne!(leader, 0);
+                let startup_id = b"gr8-group-launch";
+                XChangeProperty(
+                    display,
+                    leader,
+                    connection.atom(c"_NET_STARTUP_ID"),
+                    connection.atom(c"UTF8_STRING"),
+                    8,
+                    0,
+                    startup_id.as_ptr(),
+                    startup_id.len() as c_int,
+                );
+                let mut group = WmHints {
+                    flags: 1 << 6, // WindowGroupHint
+                    window_group: leader,
+                    ..WmHints::default()
+                };
+                assert_ne!(XSetWMHints(display, id, &mut group), 0);
             }
             if let Some(mut wm_hints) = wm_hints {
                 assert_ne!(XSetWMHints(display, id, &mut wm_hints), 0);
