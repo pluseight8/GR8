@@ -153,7 +153,8 @@ static void     ensure_mru_position_after (MetaWindow *window,
 static void meta_window_unqueue (MetaWindow    *window,
                                  MetaQueueType  queuebits);
 
-static gboolean should_be_on_all_workspaces (MetaWindow *window);
+static void assign_initial_workspace (MetaWindow           *window,
+                                      MetaWorkspaceManager *workspace_manager);
 
 static void meta_window_flush_calc_showing   (MetaWindow *window);
 
@@ -433,6 +434,13 @@ typedef struct
 G_STATIC_ASSERT (sizeof (Gr8WindowSizeHints) == sizeof (MetaSizeHints));
 G_STATIC_ASSERT (G_ALIGNOF (Gr8WindowSizeHints) == G_ALIGNOF (MetaSizeHints));
 
+typedef struct
+{
+  int storage[2];
+} Gr8WindowInitialWorkspace;
+
+G_STATIC_ASSERT (sizeof (Gr8WindowInitialWorkspace) == sizeof (MetaWindowInitialWorkspace));
+
 typedef enum
 {
   GR8_SIZE_HINT_BASE,
@@ -463,6 +471,10 @@ typedef void (* Gr8DescribeSizeHints) (const char                   *description
                                        const Gr8SizeHintsDiagnostic *diagnostic);
 
 #pragma GCC visibility push(hidden)
+MetaWindowInitialWorkspace gr8_workspace_initial_read (const Gr8WindowInitialWorkspace *state);
+void gr8_workspace_initial_store (Gr8WindowInitialWorkspace *state,
+                                  int                        index,
+                                  gboolean                   present);
 MetaSizeHints gr8_window_size_hints_read (const Gr8WindowSizeHints *state);
 void gr8_window_size_hints_normalize (Gr8WindowSizeHints    *state,
                                       const MetaSizeHints   *input,
@@ -670,6 +682,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowBufferGeometry buffer_geometry;
   Gr8WindowIconGeometry icon_geometry;
   Gr8WindowRequestedGeometry requested_geometry;
+  Gr8WindowInitialWorkspace initial_workspace;
   Gr8WindowSizeHints size_hints;
   Gr8WindowEdgeConstraints edge_constraints;
   Gr8WindowFrameExtents frame_extents;
@@ -1715,7 +1728,6 @@ meta_window_constructed (GObject *object)
   window->placed = ((window->mapped && !window->hidden) || window->override_redirect);
   window->unmanaging = FALSE;
   window->withdrawn = FALSE;
-  window->initial_workspace_set = FALSE;
   window->net_wm_user_time_set = FALSE;
   window->input = TRUE;
 
@@ -1760,7 +1772,6 @@ meta_window_constructed (GObject *object)
 
   window->layer = META_LAYER_LAST; /* invalid value */
   window->stack_position = -1;
-  window->initial_workspace = 0; /* not used */
 
   window->compositor_private = NULL;
 
@@ -1858,103 +1869,7 @@ meta_window_constructed (GObject *object)
   if (window->attached)
     meta_window_recalc_features (window);
 
-  if (window->type == META_WINDOW_DESKTOP ||
-      window->type == META_WINDOW_DOCK)
-    {
-      /* Change the default, but don't enforce this if the user
-       * focuses the dock/desktop and unsticks it using key shortcuts.
-       * Need to set this before adding to the workspaces so the MRU
-       * lists will be updated.
-       */
-      window->on_all_workspaces_requested = TRUE;
-    }
-
-  window->on_all_workspaces = should_be_on_all_workspaces (window);
-
-  /* For the workspace, first honor hints,
-   * if that fails put transients with parents,
-   * otherwise put window on active space
-   */
-
-  if (window->initial_workspace_set)
-    {
-      gboolean on_all_workspaces = window->on_all_workspaces;
-      MetaWorkspace *workspace = NULL;
-
-      if (window->initial_workspace == (int) 0xFFFFFFFF)
-        {
-          meta_topic (META_DEBUG_PLACEMENT,
-                      "Window %s is initially on all spaces",
-                      window->desc);
-
-          /* need to set on_all_workspaces first so that it will be
-           * added to all the MRU lists
-           */
-          window->on_all_workspaces_requested = TRUE;
-
-          on_all_workspaces = TRUE;
-        }
-      else if (!on_all_workspaces)
-        {
-          meta_topic (META_DEBUG_PLACEMENT,
-                      "Window %s is initially on space %d",
-                      window->desc, window->initial_workspace);
-
-          workspace = meta_workspace_manager_get_workspace_by_index (workspace_manager,
-                                                                     window->initial_workspace);
-        }
-
-      /* Ignore when a window requests to be placed on a non-existent workspace
-       */
-      if (on_all_workspaces || workspace != NULL)
-        set_workspace_state (window, on_all_workspaces, workspace);
-    }
-
-  /* override-redirect windows are subtly different from other windows
-   * with window->on_all_workspaces == TRUE. Other windows are part of
-   * some workspace (so they can return to that if the flag is turned off),
-   * but appear on other workspaces. override-redirect windows are part
-   * of no workspace.
-   */
-  if (!window->override_redirect && window->workspace == NULL)
-    {
-      MetaWindow *parent = meta_window_get_transient_for (window);
-
-      if (parent)
-        {
-          meta_topic (META_DEBUG_PLACEMENT,
-                      "Putting window %s on same workspace as parent %s",
-                      window->desc, parent->desc);
-
-          parent = meta_window_get_transient_for (window);
-          if (parent)
-            g_warn_if_fail (!parent->override_redirect);
-
-          parent = meta_window_get_transient_for (window);
-        }
-
-      if (parent)
-        set_workspace_state (window, parent->on_all_workspaces, parent->workspace);
-      else if (window->on_all_workspaces)
-        {
-          meta_topic (META_DEBUG_PLACEMENT,
-                      "Putting window %s on all workspaces",
-                      window->desc);
-
-          set_workspace_state (window, TRUE, NULL);
-        }
-      else
-        {
-          meta_topic (META_DEBUG_PLACEMENT,
-                      "Putting window %s on active workspace",
-                      window->desc);
-
-          set_workspace_state (window, FALSE,
-                               meta_workspace_manager_get_active_workspace (workspace_manager));
-        }
-
-      meta_window_update_struts (window);
-    }
+  assign_initial_workspace (window, workspace_manager);
 
   meta_window_main_monitor_changed (window, NULL);
 
@@ -6282,10 +6197,160 @@ window_sticky_policy (MetaWindow *window)
                                window->unmanaging);
 }
 
-static gboolean
-should_be_on_all_workspaces (MetaWindow *window)
+MetaWindowInitialWorkspace
+meta_window_get_initial_workspace (MetaWindow *window)
 {
-  return window_sticky_policy (window) != GR8_STICKY_SINGLE;
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_workspace_initial_read (&priv->initial_workspace);
+}
+
+void
+meta_window_set_initial_workspace (MetaWindow *window,
+                                   int         index)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_workspace_initial_store (&priv->initial_workspace, index, TRUE);
+}
+
+void
+meta_window_clear_initial_workspace (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_workspace_initial_store (&priv->initial_workspace, 0, FALSE);
+}
+
+typedef enum
+{
+  GR8_INITIAL_PREPARE,
+  GR8_INITIAL_HINT_ALL,
+  GR8_INITIAL_HINT_INDEX,
+  GR8_INITIAL_INHERIT,
+  GR8_INITIAL_PLACE_ALL,
+  GR8_INITIAL_PLACE_ACTIVE,
+  GR8_INITIAL_UPDATE_STRUTS,
+} Gr8InitialWorkspaceEffect;
+
+enum
+{
+  GR8_INITIAL_STICKY = 1 << 0,
+  GR8_INITIAL_FALLBACK = 1 << 1,
+  GR8_INITIAL_INHERITED = 1 << 2,
+};
+
+typedef struct
+{
+  MetaWindowInitialWorkspace hint;
+  guint flags;
+} Gr8InitialWorkspaceState;
+
+typedef struct
+{
+  MetaWindow *window;
+  MetaWorkspaceManager *manager;
+} Gr8InitialWorkspacePlacement;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_workspace_assign_initial (Gr8InitialWorkspacePlacement *placement,
+                                   gboolean                      default_sticky,
+                                   Gr8InitialWorkspaceState    (* apply) (Gr8InitialWorkspacePlacement *,
+                                                                         Gr8InitialWorkspaceEffect,
+                                                                         int));
+
+static Gr8InitialWorkspaceState
+apply_initial_workspace (Gr8InitialWorkspacePlacement *placement,
+                         Gr8InitialWorkspaceEffect     effect,
+                         int                            value)
+{
+  MetaWindow *window = placement->window;
+  guint flags = 0;
+
+  switch (effect)
+    {
+    case GR8_INITIAL_PREPARE:
+      if (value)
+        window->on_all_workspaces_requested = TRUE;
+      window->on_all_workspaces = window_sticky_policy (window) != GR8_STICKY_SINGLE;
+      break;
+    case GR8_INITIAL_HINT_ALL:
+      meta_topic (META_DEBUG_PLACEMENT,
+                  "Window %s is initially on all spaces", window->desc);
+      window->on_all_workspaces_requested = TRUE;
+      set_workspace_state (window, TRUE, NULL);
+      break;
+    case GR8_INITIAL_HINT_INDEX:
+      {
+        MetaWorkspace *workspace;
+        int index;
+
+        meta_topic (META_DEBUG_PLACEMENT,
+                    "Window %s is initially on space %d", window->desc, value);
+        index = meta_window_get_initial_workspace (window).index;
+        workspace = meta_workspace_manager_get_workspace_by_index (placement->manager,
+                                                                    index);
+        if (workspace)
+          set_workspace_state (window, FALSE, workspace);
+        break;
+      }
+    case GR8_INITIAL_INHERIT:
+      {
+        MetaWindow *parent = meta_window_get_transient_for (window);
+
+        if (parent)
+          {
+            meta_topic (META_DEBUG_PLACEMENT,
+                        "Putting window %s on same workspace as parent %s",
+                        window->desc, parent->desc);
+            parent = meta_window_get_transient_for (window);
+            if (parent)
+              g_warn_if_fail (!parent->override_redirect);
+            parent = meta_window_get_transient_for (window);
+          }
+        if (parent)
+          {
+            set_workspace_state (window, parent->on_all_workspaces, parent->workspace);
+            flags |= GR8_INITIAL_INHERITED;
+          }
+        break;
+      }
+    case GR8_INITIAL_PLACE_ALL:
+      if (value)
+        meta_topic (META_DEBUG_PLACEMENT,
+                    "Putting window %s on all workspaces", window->desc);
+      set_workspace_state (window, TRUE, NULL);
+      break;
+    case GR8_INITIAL_PLACE_ACTIVE:
+      meta_topic (META_DEBUG_PLACEMENT,
+                  "Putting window %s on active workspace", window->desc);
+      set_workspace_state (window, FALSE,
+                           meta_workspace_manager_get_active_workspace (placement->manager));
+      break;
+    case GR8_INITIAL_UPDATE_STRUTS:
+      meta_window_update_struts (window);
+      break;
+    }
+
+  if (window->on_all_workspaces)
+    flags |= GR8_INITIAL_STICKY;
+  if (!window->override_redirect && window->workspace == NULL)
+    flags |= GR8_INITIAL_FALLBACK;
+  return (Gr8InitialWorkspaceState) { meta_window_get_initial_workspace (window), flags };
+}
+
+static void
+assign_initial_workspace (MetaWindow           *window,
+                          MetaWorkspaceManager *workspace_manager)
+{
+  g_autoptr (MetaWorkspaceManager) manager = g_object_ref (workspace_manager);
+  Gr8InitialWorkspacePlacement placement = { window, manager };
+
+  /* Desktop and dock windows start sticky, but the user may unstick them. */
+  gr8_workspace_assign_initial (&placement,
+                                window->type == META_WINDOW_DESKTOP ||
+                                window->type == META_WINDOW_DOCK,
+                                apply_initial_workspace);
 }
 
 static gboolean
