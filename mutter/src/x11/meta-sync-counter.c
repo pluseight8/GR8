@@ -60,7 +60,6 @@ void gr8_x11_sync_request_seed (Gr8X11SyncRequest *request,
                                 gint32             high,
                                 guint32            low);
 gboolean gr8_x11_sync_request_is_extended (Gr8X11SyncRequest *request);
-gint64 gr8_x11_sync_request_serial (Gr8X11SyncRequest *request);
 gboolean gr8_x11_sync_request_is_waiting (Gr8X11SyncRequest *request);
 gboolean gr8_x11_sync_request_prepare (Gr8X11SyncRequest *request,
                                        Gr8X11SyncWire    *wire);
@@ -81,23 +80,55 @@ gboolean gr8_x11_sync_request_finish (Gr8X11SyncRequest    *request,
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (Gr8X11SyncRequest, gr8_x11_sync_request_unref);
 
-/* Each time the application updates the sync request counter to a new even value
- * value, we queue a frame into the windows list of frames. Once we're painting
- * an update "in response" to the window, we fill in frame_counter with the
- * Cogl counter for that frame, and send _NET_WM_FRAME_DRAWN at the end of the
- * frame. _NET_WM_FRAME_TIMINGS is sent when we get a frame_complete callback.
- *
- * As an exception, if a window is completely obscured, we try to throttle drawning
- * to a slower frame rate. In this case, frame_counter stays -1 until
- * send_frame_message_timeout() runs, at which point we send both the
- * _NET_WM_FRAME_DRAWN and _NET_WM_FRAME_TIMINGS messages.
- */
+/* Copy of the frame-feedback.rs payload, borrowed for one native effect. */
 typedef struct
 {
   uint64_t sync_request_serial;
   int64_t frame_counter;
   int64_t frame_drawn_time;
 } FrameData;
+
+typedef enum
+{
+  GR8_X11_FEEDBACK_AFTER_PAINT,
+  GR8_X11_FEEDBACK_COMPLETE,
+  GR8_X11_FEEDBACK_INCOMPLETE,
+} Gr8X11FeedbackDelivery;
+
+typedef enum
+{
+  GR8_X11_FEEDBACK_DRAWN,
+  GR8_X11_FEEDBACK_TIMINGS,
+} Gr8X11FeedbackMessage;
+
+typedef struct
+{
+  Gr8X11SyncRequest *request;
+  MetaWindow *window;
+  Window xwindow;
+  Gr8X11FeedbackDelivery delivery;
+  int64_t frame_counter;
+  float refresh_rate;
+  int64_t presentation_time;
+} FeedbackDispatch;
+
+typedef struct
+{
+  int64_t (* now) (FeedbackDispatch *);
+  void (* send) (FeedbackDispatch *, Gr8X11FeedbackMessage, const FrameData *);
+} Gr8X11FeedbackServices;
+
+#pragma GCC visibility push(hidden)
+void gr8_x11_frame_feedback_queue (Gr8X11SyncRequest *request);
+void gr8_x11_frame_feedback_assign (Gr8X11SyncRequest *request,
+                                    gint64             counter);
+gint64 gr8_x11_frame_feedback_last_drawn (Gr8X11SyncRequest *request);
+void gr8_x11_frame_feedback_dispatch (Gr8X11SyncRequest            *request,
+                                      Gr8X11FeedbackDelivery       delivery,
+                                      gint64                       counter,
+                                      FeedbackDispatch             *dispatch,
+                                      const Gr8X11FeedbackServices *services);
+#pragma GCC visibility pop
 
 void
 meta_sync_counter_init (MetaSyncCounter *sync_counter,
@@ -114,9 +145,8 @@ meta_sync_counter_clear (MetaSyncCounter *sync_counter)
 {
   gr8_x11_sync_request_finish (sync_counter->pending_request,
                                GR8_X11_SYNC_RETIRED, mtk_source_remove);
-  g_clear_pointer (&sync_counter->pending_request, gr8_x11_sync_request_unref);
   meta_sync_counter_destroy_sync_alarm (sync_counter);
-  g_clear_list (&sync_counter->frames, g_free);
+  g_clear_pointer (&sync_counter->pending_request, gr8_x11_sync_request_unref);
   sync_counter->window = NULL;
   sync_counter->xwindow = None;
 }
@@ -389,26 +419,18 @@ meta_sync_counter_is_waiting_response (MetaSyncCounter *sync_counter)
 }
 
 static void
-do_send_frame_drawn (MetaSyncCounter *sync_counter,
-                     FrameData       *frame)
+do_send_frame_drawn (FeedbackDispatch *dispatch,
+                     const FrameData  *frame)
 {
-  MetaWindow *window = sync_counter->window;
-  MetaDisplay *display = meta_window_get_display (window);
+  MetaDisplay *display = meta_window_get_display (dispatch->window);
   Display *xdisplay = meta_x11_display_get_xdisplay (display->x11_display);
-  int64_t now_us;
   XClientMessageEvent ev = { 0, };
 
   COGL_TRACE_BEGIN_SCOPED (MetaWindowActorX11FrameDrawn,
                            "Meta::SyncCounter::do_send_frame_drawn()");
 
-  now_us = g_get_monotonic_time ();
-  frame->frame_drawn_time =
-    meta_compositor_monotonic_to_high_res_xserver_time (display->compositor,
-                                                        now_us);
-  sync_counter->frame_drawn_time = frame->frame_drawn_time;
-
   ev.type = ClientMessage;
-  ev.window = sync_counter->xwindow;
+  ev.window = dispatch->xwindow;
   ev.message_type = display->x11_display->atom__NET_WM_FRAME_DRAWN;
   ev.format = 32;
   ev.data.l[0] = frame->sync_request_serial & G_GUINT64_CONSTANT (0xffffffff);
@@ -437,13 +459,12 @@ do_send_frame_drawn (MetaSyncCounter *sync_counter,
 }
 
 static void
-do_send_frame_timings (MetaSyncCounter *sync_counter,
-                       FrameData       *frame,
-                       int              refresh_interval,
-                       int64_t          presentation_time)
+do_send_frame_timings (FeedbackDispatch *dispatch,
+                       const FrameData  *frame,
+                       int               refresh_interval,
+                       int64_t           presentation_time)
 {
-  MetaWindow *window = sync_counter->window;
-  MetaDisplay *display = meta_window_get_display (window);
+  MetaDisplay *display = meta_window_get_display (dispatch->window);
   Display *xdisplay = meta_x11_display_get_xdisplay (display->x11_display);
   XClientMessageEvent ev = { 0, };
 
@@ -451,7 +472,7 @@ do_send_frame_timings (MetaSyncCounter *sync_counter,
                            "Meta::SyncCounter::do_send_frame_timings()");
 
   ev.type = ClientMessage;
-  ev.window = sync_counter->xwindow;
+  ev.window = dispatch->xwindow;
   ev.message_type = display->x11_display->atom__NET_WM_FRAME_TIMINGS;
   ev.format = 32;
   ev.data.l[0] = frame->sync_request_serial & G_GUINT64_CONSTANT (0xffffffff);
@@ -498,53 +519,92 @@ do_send_frame_timings (MetaSyncCounter *sync_counter,
 #endif
 }
 
-static void
-send_frame_timings (MetaSyncCounter  *sync_counter,
-                    FrameData        *frame,
-                    ClutterFrameInfo *frame_info,
-                    int64_t           presentation_time)
+static int64_t
+read_frame_time (FeedbackDispatch *dispatch)
 {
-  float refresh_rate;
-  int refresh_interval;
+  MetaDisplay *display = meta_window_get_display (dispatch->window);
 
-  refresh_rate = frame_info->refresh_rate;
-  /* 0.0 is a flag for not known, but sanity-check against other odd numbers */
-  if (refresh_rate >= 1.0)
-    refresh_interval = (int) (0.5 + 1000000 / refresh_rate);
-  else
-    refresh_interval = 0;
+  return meta_compositor_monotonic_to_high_res_xserver_time (
+    display->compositor, g_get_monotonic_time ());
+}
 
-  do_send_frame_timings (sync_counter, frame,
-                         refresh_interval, presentation_time);
+static void
+send_frame_feedback (FeedbackDispatch       *dispatch,
+                     Gr8X11FeedbackMessage   message,
+                     const FrameData        *frame)
+{
+  int refresh_interval = 0;
+
+  if (message == GR8_X11_FEEDBACK_DRAWN)
+    {
+      do_send_frame_drawn (dispatch, frame);
+      return;
+    }
+
+  if (dispatch->delivery == GR8_X11_FEEDBACK_COMPLETE)
+    {
+      if (G_UNLIKELY (frame->frame_drawn_time == 0))
+        g_warning ("%s: Frame has assigned frame counter but no frame drawn time",
+                   dispatch->window->desc);
+      if (!gr8_x11_sync_request_is_live (dispatch->request))
+        return;
+
+      if (G_UNLIKELY (frame->frame_counter < dispatch->frame_counter))
+        g_debug ("%s: frame_complete callback never occurred for frame %" G_GINT64_FORMAT,
+                 dispatch->window->desc, frame->frame_counter);
+      if (!gr8_x11_sync_request_is_live (dispatch->request))
+        return;
+
+      /* A refresh rate of zero means unknown. */
+      if (dispatch->refresh_rate >= 1.0)
+        refresh_interval = (int) (0.5 + 1000000 / dispatch->refresh_rate);
+    }
+
+  do_send_frame_timings (dispatch, frame, refresh_interval,
+                         dispatch->presentation_time);
+}
+
+static const Gr8X11FeedbackServices feedback_services = {
+  .now = read_frame_time,
+  .send = send_frame_feedback,
+};
+
+static void
+dispatch_frame_feedback (MetaSyncCounter        *sync_counter,
+                         Gr8X11FeedbackDelivery  delivery,
+                         ClutterFrameInfo       *frame_info,
+                         int64_t                 presentation_time)
+{
+  FeedbackDispatch dispatch = {
+    .request = sync_counter->pending_request,
+    .window = sync_counter->window,
+    .xwindow = sync_counter->xwindow,
+    .delivery = delivery,
+    .frame_counter = frame_info ? frame_info->global_frame_counter : 0,
+    .refresh_rate = frame_info ? frame_info->refresh_rate : 0,
+    .presentation_time = presentation_time,
+  };
+  gr8_x11_frame_feedback_dispatch (dispatch.request, delivery, dispatch.frame_counter,
+                                   &dispatch, &feedback_services);
+}
+
+int64_t
+meta_sync_counter_get_frame_drawn_time (MetaSyncCounter *sync_counter)
+{
+  return gr8_x11_frame_feedback_last_drawn (sync_counter->pending_request);
 }
 
 void
 meta_sync_counter_queue_frame_drawn (MetaSyncCounter *sync_counter)
 {
-  FrameData *frame;
-
-  frame = g_new0 (FrameData, 1);
-  frame->frame_counter = -1;
-  frame->sync_request_serial = gr8_x11_sync_request_serial (sync_counter->pending_request);
-
-  sync_counter->frames = g_list_prepend (sync_counter->frames, frame);
-
-  sync_counter->needs_frame_drawn = TRUE;
+  gr8_x11_frame_feedback_queue (sync_counter->pending_request);
 }
 
 void
 meta_sync_counter_assign_counter_to_frames (MetaSyncCounter *sync_counter,
                                             int64_t          counter)
 {
-  GList *l;
-
-  for (l = sync_counter->frames; l; l = l->next)
-    {
-      FrameData *frame = l->data;
-
-      if (frame->frame_counter == -1)
-        frame->frame_counter = counter;
-    }
+  gr8_x11_frame_feedback_assign (sync_counter->pending_request, counter);
 }
 
 void
@@ -552,74 +612,18 @@ meta_sync_counter_complete_frame (MetaSyncCounter  *sync_counter,
                                   ClutterFrameInfo *frame_info,
                                   int64_t           presentation_time)
 {
-  GList *l;
-
-  for (l = sync_counter->frames; l;)
-    {
-      GList *l_next = l->next;
-      FrameData *frame = l->data;
-      int64_t frame_counter = frame_info->global_frame_counter;
-
-      if (frame->frame_counter != -1 && frame->frame_counter <= frame_counter)
-        {
-          MetaWindow *window = sync_counter->window;
-
-          if (G_UNLIKELY (frame->frame_drawn_time == 0))
-            g_warning ("%s: Frame has assigned frame counter but no frame drawn time",
-                       window->desc);
-          if (G_UNLIKELY (frame->frame_counter < frame_counter))
-            g_debug ("%s: frame_complete callback never occurred for frame %" G_GINT64_FORMAT,
-                     window->desc, frame->frame_counter);
-
-          sync_counter->frames = g_list_delete_link (sync_counter->frames, l);
-          send_frame_timings (sync_counter, frame, frame_info, presentation_time);
-          g_free (frame);
-        }
-
-      l = l_next;
-    }
+  dispatch_frame_feedback (sync_counter, GR8_X11_FEEDBACK_COMPLETE,
+                           frame_info, presentation_time);
 }
 
 void
 meta_sync_counter_finish_incomplete (MetaSyncCounter *sync_counter)
 {
-  GList *l;
-
-  for (l = sync_counter->frames; l;)
-    {
-      GList *l_next = l->next;
-      FrameData *frame = l->data;
-
-      if (frame->frame_counter == -1)
-        {
-          do_send_frame_drawn (sync_counter, frame);
-          do_send_frame_timings (sync_counter, frame, 0, 0);
-
-          sync_counter->frames = g_list_delete_link (sync_counter->frames, l);
-          g_free (frame);
-        }
-
-      l = l_next;
-    }
-
-  sync_counter->needs_frame_drawn = FALSE;
+  dispatch_frame_feedback (sync_counter, GR8_X11_FEEDBACK_INCOMPLETE, NULL, 0);
 }
 
 void
 meta_sync_counter_send_frame_drawn (MetaSyncCounter *sync_counter)
 {
-  GList *l;
-
-  if (!sync_counter->needs_frame_drawn)
-    return;
-
-  for (l = sync_counter->frames; l; l = l->next)
-    {
-      FrameData *frame = l->data;
-
-      if (frame->frame_drawn_time == 0)
-        do_send_frame_drawn (sync_counter, frame);
-    }
-
-  sync_counter->needs_frame_drawn = FALSE;
+  dispatch_frame_feedback (sync_counter, GR8_X11_FEEDBACK_AFTER_PAINT, NULL, 0);
 }

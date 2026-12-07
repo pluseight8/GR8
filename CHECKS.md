@@ -933,6 +933,11 @@ The signed-state probe compares another 4,096 defined-range C
 operations. The native extended-mode client also validates the high
 serial word in resize requests and frame-drawn feedback.
 
+The archive probe compares another 4,096 frame feedback operations,
+including the obscured path. The native CI frame probe checks DRAWN
+before TIMINGS for the same 64-bit serial and checks the 2 ms wire delay.
+The live client uses a visible undecorated window.
+
 ## Delayed X11 default focus
 
 The focus comparisons cover ICCCM activation and target replacement.

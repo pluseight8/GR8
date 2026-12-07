@@ -939,7 +939,10 @@ or frame counter. Timeout and acknowledgment preserve the native
 thaw order. Processing stops if thaw retired the counter.
 The same owner tracks the signed current and wait serials, extended
 mode and synchronization disablement. Acknowledgment re-reads live
-state after thaw. Native frame feedback still uses the current serial.
+state after thaw. The owner also tracks queued frame records, last draw
+time and whether drawing is pending. Rust assigns, selects and retires
+records in native newest-first order. Xlib still supplies the clock and
+sends the DRAWN and TIMINGS messages. Delivery stops on retirement.
 
 Rust owns per-window struts. It publishes the complete snapshot after
 the native property read and invalidates a superseded update during
@@ -972,7 +975,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 12171 | 219310 | 5.26% |
+| Mutter core and backends | 12328 | 219330 | 5.32% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

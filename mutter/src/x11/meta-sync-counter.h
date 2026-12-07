@@ -36,13 +36,6 @@ typedef struct
   Gr8X11SyncRequest *pending_request;
   /* alarm monitoring client's _NET_WM_SYNC_REQUEST_COUNTER */
   XSyncAlarm sync_request_alarm;
-
-  int64_t frame_drawn_time;
-  GList *frames;
-
-  /* If set, the client needs to be sent a _NET_WM_FRAME_DRAWN
-   * client message for one or more messages in ->frames */
-  guint needs_frame_drawn : 1;
 } MetaSyncCounter;
 
 void meta_sync_counter_init (MetaSyncCounter *sync_counter,
@@ -69,6 +62,8 @@ gboolean meta_sync_counter_is_extended (MetaSyncCounter *sync_counter);
 gboolean meta_sync_counter_is_waiting (MetaSyncCounter *sync_counter);
 
 gboolean meta_sync_counter_is_waiting_response (MetaSyncCounter *sync_counter);
+
+int64_t meta_sync_counter_get_frame_drawn_time (MetaSyncCounter *sync_counter);
 
 void meta_sync_counter_queue_frame_drawn (MetaSyncCounter *sync_counter);
 

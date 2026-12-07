@@ -412,16 +412,21 @@
 - Rust owns XDG popup grab setup and dismissal state. The integrated
   comparison matched 204 normalized events per scale at 1× and 1.25×.
   Five native cases per build, four ELF/GIR comparisons, 163 Rust tests
-  and the isolated Shell checks passed. The pre-port GR8 showed variable parent activation
-  configures outside the popup trace.
-- Next action: move XSync frame feedback and the Wayland popup grab stack.
+  and the isolated Shell checks passed. Pre-port GR8 already showed
+  variable parent activation configures outside the popup trace.
+- Rust owns XSync frame feedback. The archive comparison matched 4,096
+  frame operations. The two builds matched DRAWN and TIMINGS for the
+  same 64-bit serial at the 2 ms wire delay across six live XWayland
+  sessions. The new CI mode passed locally, along with five native cases
+  per build, four ELF/GIR comparisons, 166 Rust tests and isolated Shell.
+- Next action: move the window close-dialog owner and popup grab stack.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.26% |
+| Mutter core and backends | 5.32% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

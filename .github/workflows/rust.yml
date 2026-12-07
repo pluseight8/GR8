@@ -494,6 +494,8 @@ jobs:
             checks/window-queue-signals.rs -o build/window-queue-signals.so
           rustc --edition 2024 -D warnings --crate-type cdylib \
             checks/window-first-show-signals.rs -o build/window-first-show-signals.so
+          rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/x11-sync-resize-signals.rs -o build/x11-sync-resize-signals.so
           rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
           rustc --edition 2024 -D warnings checks/workspace-switch-parity.rs -o build/probe-workspace-switch
           rustc --edition 2024 -D warnings checks/workspace-membership-parity.rs -o build/probe-workspace-membership
@@ -511,13 +513,14 @@ jobs:
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
                 tile-partner window-stamps window-registry-mixed visibility-queue visibility-queue-mixed \
-                first-show icon-geometry requested-geometry x11-edges x11-suspend; do
+                first-show icon-geometry requested-geometry x11-edges x11-suspend x11-frame-feedback; do
                 case "$mode:$backend" in
                   *-geometry:wayland|x11-*:wayland|*-mixed:wayland) continue ;;
                 esac
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished /run/test/gr8-first-show-armed
                 rm -f /run/test/gr8-icon-ready-*
                 rm -f /run/test/gr8-suspend-*
+                rm -f /run/test/gr8-xsync-resize-*
                 rm -f /run/test/gr8-mixed-queue-start
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
                 timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
@@ -533,6 +536,10 @@ jobs:
           if [[ "$3" == wayland ]]; then options+=(--no-x11); fi
           observer="$workspace/build/focus-signals.so"
           if [[ "$2" == x11-suspend ]]; then observer="$workspace/build/window-suspend-signals.so"; fi
+          if [[ "$2" == x11-frame-feedback ]]; then
+            observer="$workspace/build/x11-sync-resize-signals.so"
+            export GR8_X11_SYNC_RESIZE_TEST=1 G_DEBUG=fatal-criticals
+          fi
           if [[ "$2" == visibility-queue ]]; then
             observer="$workspace/build/window-queue-signals.so"
             export GR8_EXPECT_SECOND_FLUSH=false
@@ -600,6 +607,13 @@ jobs:
             kill -0 "$compositor"
             grep '^suspend-state ' "$log-observer.log" > "$log-suspend.log"
             test "$(wc -l < "$log-suspend.log")" -eq 8
+          elif [[ "$2" == x11-frame-feedback ]]; then
+            "$client" > "$log-wire.log" 2>&1
+            wait "$compositor"
+            grep -Fxq "XSync DRAWN preceded matching TIMINGS with the same 64-bit serial" "$log-wire.log"
+            grep -E '^XSync (acknowledgement|timeout|late acknowledgement|pending timeout)' \
+              "$log-observer.log" > "$log-sync.log"
+            test "$(wc -l < "$log-sync.log")" -eq 4
           elif [[ "$2" == window-registry-mixed ]]; then
             build/focus-client/debug/examples/wayland-config-trace > "$log-wayland-wire.log" 2>&1 &
             wayland_client=$!
@@ -664,6 +678,9 @@ jobs:
           diff -u build/focus-reentry/{original,mutter}/xwayland-requested-geometry-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-edges-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-suspend-suspend.log || status=1
+          for trace in wire sync; do
+            diff -u build/focus-reentry/{original,mutter}/xwayland-x11-frame-feedback-"$trace".log || status=1
+          done
           diff -u build/focus-reentry/{original,mutter}/xwayland-visibility-queue-mixed-queue.log || status=1
           for backend in wayland xwayland; do
             diff -u build/focus-reentry/{original,mutter}/"$backend"-first-show-first-show.log || status=1

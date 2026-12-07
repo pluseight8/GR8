@@ -4,11 +4,15 @@
 extern crate std;
 
 use core::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{c_int, c_uint, c_void},
     num::NonZeroU32,
 };
 use std::rc::Rc;
+
+#[path = "frame-feedback.rs"]
+mod frame_feedback;
+use frame_feedback::Frames;
 
 type Schedule = unsafe extern "C" fn(*mut c_void) -> c_uint;
 type Remove = unsafe extern "C" fn(c_uint) -> c_int;
@@ -64,6 +68,7 @@ fn serial_from_words(high: i32, low: u32) -> i64 {
 pub(crate) struct PendingRequest {
     source: Cell<Source>,
     resize: Cell<ResizeState>,
+    frames: RefCell<Frames>,
 }
 
 #[unsafe(no_mangle)]
@@ -143,13 +148,6 @@ pub(crate) unsafe extern "C" fn gr8_x11_sync_request_is_extended(
     unsafe { request.as_ref() }
         .is_some_and(|request| request.resize.get().extended)
         .into()
-}
-
-/// SAFETY: The caller owns a live reference on the compositor thread.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn gr8_x11_sync_request_serial(request: *const PendingRequest) -> i64 {
-    // SAFETY: The owner remains live through snapshotting for frame feedback.
-    unsafe { &*request }.resize.get().serial
 }
 
 /// SAFETY: The caller supplies null or a live reference on the compositor thread.
