@@ -279,6 +279,15 @@ interface rejects layouts with no logical monitors. The [upstream stacking
 runner](CHECKS.md#mutter-stacking-tests-with-zero-active-outputs) covers
 zero-output transitions for native Wayland and XWayland clients.
 
+The `wayland-popup-reposition` Rust example exercises real XDG popup
+grabs, individual and batched reposition requests, dismissal by a null
+buffer, release of a later buffer, and rejection of a grab after mapping.
+Run it with `WAYLAND_DEBUG=client` in the archived and GR8 headless
+sessions at 1× and 1.25×. Compare the client's assertions and popup wire
+events with serials numbered by configure order. Compare unrelated parent
+activation configures separately. Their presence and position vary across
+GR8 runs, including before the popup lifetime port.
+
 ## Shell animation warnings
 
 During the mixed-output state scenario both staged Mutter builds produced

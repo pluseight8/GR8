@@ -162,6 +162,10 @@ mod xdg_surface_geometry;
 mod popup_reposition;
 
 #[cfg(test)]
+#[path = "../../src/wayland/xdg-popup-lifecycle.rs"]
+mod xdg_popup_lifecycle;
+
+#[cfg(test)]
 #[path = "../../src/wayland/pending-configurations.rs"]
 mod pending_configurations;
 

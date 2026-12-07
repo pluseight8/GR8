@@ -4,8 +4,10 @@
 
 use std::{env, fs, os::fd::AsFd, path::PathBuf};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
-    protocol::{wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    Connection, Dispatch, DispatchError, EventQueue, QueueHandle,
+    backend::WaylandError,
+    delegate_noop,
+    protocol::{wl_buffer, wl_compositor, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface},
 };
 use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
@@ -31,7 +33,9 @@ struct Client {
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     shell: Option<xdg_wm_base::XdgWmBase>,
+    seat: Option<wl_seat::WlSeat>,
     parent_ready: bool,
+    popup_buffer_releases: usize,
     events: Vec<PopupEvent>,
 }
 
@@ -55,6 +59,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
         match interface.as_str() {
             "wl_compositor" => client.compositor = Some(registry.bind(name, 1, queue, ())),
             "wl_shm" => client.shm = Some(registry.bind(name, 1, queue, ())),
+            "wl_seat" => client.seat = Some(registry.bind(name, 1, queue, ())),
             "xdg_wm_base" => {
                 assert!(
                     version >= 3,
@@ -133,10 +138,25 @@ impl Dispatch<xdg_popup::XdgPopup, ()> for Client {
     }
 }
 
+impl Dispatch<wl_buffer::WlBuffer, Role> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        role: &Role,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, wl_buffer::Event::Release) && matches!(role, Role::Popup) {
+            client.popup_buffer_releases += 1;
+        }
+    }
+}
+
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+delegate_noop!(Client: ignore wl_seat::WlSeat);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
 delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
@@ -167,6 +187,46 @@ fn positioner(
     positioner
 }
 
+fn map_popup(
+    queue: &mut EventQueue<Client>,
+    client: &mut Client,
+    parent: &xdg_surface::XdgSurface,
+    buffer: &wl_buffer::WlBuffer,
+) -> (
+    wl_surface::WlSurface,
+    xdg_surface::XdgSurface,
+    xdg_popup::XdgPopup,
+) {
+    let handle = queue.handle();
+    let shell = client.shell.as_ref().expect("xdg_wm_base");
+    let surface = client
+        .compositor
+        .as_ref()
+        .expect("wl_compositor")
+        .create_surface(&handle, ());
+    let xdg = shell.get_xdg_surface(&surface, &handle, Role::Popup);
+    let initial = positioner(shell, &handle, 20, 25);
+    let popup = xdg.get_popup(Some(parent), &initial, &handle, ());
+    initial.destroy();
+    client.events.clear();
+    surface.commit();
+    dispatch_until(queue, client, |client| {
+        client.events.contains(&PopupEvent::Acknowledge)
+    });
+    assert_eq!(
+        client.events,
+        [
+            PopupEvent::Geometry(20, 25, 72, 56),
+            PopupEvent::Configure,
+            PopupEvent::Acknowledge
+        ]
+    );
+    surface.attach(Some(buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(client).expect("map popup");
+    (surface, xdg, popup)
+}
+
 fn main() {
     let connection = Connection::connect_to_env().expect("connect to Mutter");
     let mut queue = connection.new_event_queue();
@@ -191,8 +251,15 @@ fn main() {
     let pool_size = parent_pixels + 72 * 56 * 4;
     file.set_len(pool_size as u64).expect("size shared pixels");
     let pool = shm.create_pool(file.as_fd(), pool_size, &handle, ());
-    let parent_buffer =
-        pool.create_buffer(0, 360, 280, 360 * 4, wl_shm::Format::Xrgb8888, &handle, ());
+    let parent_buffer = pool.create_buffer(
+        0,
+        360,
+        280,
+        360 * 4,
+        wl_shm::Format::Xrgb8888,
+        &handle,
+        Role::Parent,
+    );
     let popup_buffer = pool.create_buffer(
         parent_pixels,
         72,
@@ -200,7 +267,7 @@ fn main() {
         72 * 4,
         wl_shm::Format::Xrgb8888,
         &handle,
-        (),
+        Role::Popup,
     );
     pool.destroy();
 
@@ -214,26 +281,8 @@ fn main() {
     parent.commit();
     queue.roundtrip(&mut client).expect("map parent");
 
-    let popup_surface = compositor.create_surface(&handle, ());
-    let popup_xdg = shell.get_xdg_surface(&popup_surface, &handle, Role::Popup);
-    let initial = positioner(&shell, &handle, 20, 25);
-    let popup = popup_xdg.get_popup(Some(&parent_xdg), &initial, &handle, ());
-    initial.destroy();
-    popup_surface.commit();
-    dispatch_until(&mut queue, &mut client, |client| {
-        client.events.contains(&PopupEvent::Acknowledge)
-    });
-    assert_eq!(
-        client.events,
-        [
-            PopupEvent::Geometry(20, 25, 72, 56),
-            PopupEvent::Configure,
-            PopupEvent::Acknowledge
-        ]
-    );
-    popup_surface.attach(Some(&popup_buffer), 0, 0);
-    popup_surface.commit();
-    queue.roundtrip(&mut client).expect("map popup");
+    let (popup_surface, popup_xdg, popup) =
+        map_popup(&mut queue, &mut client, &parent_xdg, &popup_buffer);
 
     for (token, x, y) in [(0, 52, 48), (u32::MAX, 80, 68), (u32::MAX, 115, 82)] {
         client.events.clear();
@@ -299,10 +348,33 @@ fn main() {
     popup.destroy();
     popup_xdg.destroy();
     popup_surface.destroy();
-    toplevel.destroy();
-    parent_xdg.destroy();
-    parent.destroy();
+    queue.roundtrip(&mut client).expect("release popup");
+
+    let (dismissed, _, dismissed_popup) =
+        map_popup(&mut queue, &mut client, &parent_xdg, &popup_buffer);
+    client.events.clear();
+    dismissed.attach(None, 0, 0);
+    dismissed.commit();
     queue
         .roundtrip(&mut client)
-        .expect("release popup and parent");
+        .expect("dismiss popup with a null buffer");
+    assert!(client.events.is_empty());
+    let before_ignored = client.popup_buffer_releases;
+    dismissed.attach(Some(&popup_buffer), 0, 0);
+    dismissed.commit();
+    queue
+        .roundtrip(&mut client)
+        .expect("ignore later buffer commits for the unmapped popup");
+    assert!(client.events.is_empty());
+    assert_eq!(client.popup_buffer_releases, before_ignored + 1);
+    println!("dismissal: null buffer unmaps popup, later buffer released");
+
+    dismissed_popup.grab(client.seat.as_ref().expect("wl_seat"), 0);
+    let Err(DispatchError::Backend(WaylandError::Protocol(error))) = queue.roundtrip(&mut client)
+    else {
+        panic!("the compositor should reject a late popup grab");
+    };
+    assert_eq!(error.code, xdg_popup::Error::InvalidGrab as u32);
+    assert_eq!(error.message, "tried to grab after popup was mapped");
+    println!("grab: {}", error.message);
 }

@@ -707,6 +707,11 @@ receipt after application. Merging transfers the pending request.
 The native adapter keeps the `repositioned`, popup configure and
 surface configure wire order.
 
+Rust owns the XDG popup's pending grab, active grab handle and
+client-dismissal marker. Setup consumes the pending seat and serial
+together. The native grab stack owns the handle and still delivers
+protocol errors, parent unmap and keyboard focus effects.
+
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -967,7 +972,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 12061 | 219296 | 5.21% |
+| Mutter core and backends | 12171 | 219310 | 5.26% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

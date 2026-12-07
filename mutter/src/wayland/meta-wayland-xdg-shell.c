@@ -167,6 +167,27 @@ G_DEFINE_TYPE (MetaWaylandXdgToplevel,
                meta_wayland_xdg_toplevel,
                META_TYPE_WAYLAND_XDG_SURFACE);
 
+/* Rust XDG popup lifecycle boundary. */
+typedef struct
+{
+  uintptr_t storage[4];
+} Gr8XdgPopupLifecycle;
+
+#pragma GCC visibility push(hidden)
+void gr8_xdg_popup_lifecycle_init (Gr8XdgPopupLifecycle *state);
+gboolean gr8_xdg_popup_lifecycle_stage_grab (Gr8XdgPopupLifecycle *state,
+                                             gboolean              before_mapping,
+                                             MetaWaylandSeat      *seat,
+                                             uint32_t              serial);
+MetaWaylandSeat *gr8_xdg_popup_lifecycle_start_setup (Gr8XdgPopupLifecycle *state,
+                                                      uint32_t             *serial);
+MetaWaylandPopup *gr8_xdg_popup_lifecycle_get_active (const Gr8XdgPopupLifecycle *state);
+void gr8_xdg_popup_lifecycle_set_active (Gr8XdgPopupLifecycle *state,
+                                         MetaWaylandPopup    *popup);
+gboolean gr8_xdg_popup_lifecycle_client_dismissed (const Gr8XdgPopupLifecycle *state);
+void gr8_xdg_popup_lifecycle_mark_client_dismissed (Gr8XdgPopupLifecycle *state);
+#pragma GCC visibility pop
+
 /* Rust popup reposition receipt boundary. */
 typedef struct
 {
@@ -193,17 +214,13 @@ struct _MetaWaylandXdgPopup
 
   Gr8PopupRepositionReceipt reposition_receipt;
 
-  MetaWaylandPopup *popup;
-
-  gboolean dismissed_by_client;
+  Gr8XdgPopupLifecycle lifecycle;
 
   struct {
     MetaWaylandSurface *parent_surface;
 
     MetaWaylandXdgPositioner xdg_positioner;
 
-    MetaWaylandSeat *grab_seat;
-    uint32_t grab_serial;
   } setup;
 };
 
@@ -629,7 +646,7 @@ meta_wayland_xdg_popup_unmap (MetaWaylandXdgPopup *xdg_popup)
   MetaWaylandShellSurface *shell_surface =
     META_WAYLAND_SHELL_SURFACE (xdg_popup);
 
-  g_assert (!xdg_popup->popup);
+  g_assert (!gr8_xdg_popup_lifecycle_get_active (&xdg_popup->lifecycle));
 
   if (xdg_popup->parent_surface)
     {
@@ -644,8 +661,10 @@ meta_wayland_xdg_popup_unmap (MetaWaylandXdgPopup *xdg_popup)
 static void
 dismiss_popup (MetaWaylandXdgPopup *xdg_popup)
 {
-  if (xdg_popup->popup)
-    meta_wayland_popup_dismiss (xdg_popup->popup);
+  MetaWaylandPopup *popup = gr8_xdg_popup_lifecycle_get_active (&xdg_popup->lifecycle);
+
+  if (popup)
+    meta_wayland_popup_dismiss (popup);
   else
     meta_wayland_xdg_popup_unmap (xdg_popup);
 }
@@ -689,16 +708,11 @@ xdg_popup_grab (struct wl_client   *client,
   MetaWaylandSurface *parent_surface;
 
   parent_surface = xdg_popup->setup.parent_surface;
-  if (!parent_surface)
-    {
-      wl_resource_post_error (resource,
-                              XDG_POPUP_ERROR_INVALID_GRAB,
-                              "tried to grab after popup was mapped");
-      return;
-    }
-
-  xdg_popup->setup.grab_seat = seat;
-  xdg_popup->setup.grab_serial = serial;
+  if (!gr8_xdg_popup_lifecycle_stage_grab (&xdg_popup->lifecycle,
+                                           parent_surface != NULL, seat, serial))
+    wl_resource_post_error (resource,
+                            XDG_POPUP_ERROR_INVALID_GRAB,
+                            "tried to grab after popup was mapped");
 }
 
 static void
@@ -1356,12 +1370,8 @@ finish_popup_setup (MetaWaylandXdgPopup *xdg_popup)
   MetaPlacementRule placement_rule;
 
   parent_surface = xdg_popup->setup.parent_surface;
-  seat = xdg_popup->setup.grab_seat;
-  serial = xdg_popup->setup.grab_serial;
-
   xdg_popup->setup.parent_surface = NULL;
-  xdg_popup->setup.grab_seat = NULL;
-  xdg_popup->dismissed_by_client = FALSE;
+  seat = gr8_xdg_popup_lifecycle_start_setup (&xdg_popup->lifecycle, &serial);
 
   if (!meta_wayland_surface_get_window (parent_surface))
     {
@@ -1441,7 +1451,7 @@ finish_popup_setup (MetaWaylandXdgPopup *xdg_popup)
           return;
         }
 
-      xdg_popup->popup = popup;
+      gr8_xdg_popup_lifecycle_set_active (&xdg_popup->lifecycle, popup);
     }
   else
     {
@@ -1459,15 +1469,15 @@ finish_popup_setup (MetaWaylandXdgPopup *xdg_popup)
 static void
 dismiss_invalid_popup (MetaWaylandXdgPopup *xdg_popup)
 {
-  if (xdg_popup->popup)
+  if (gr8_xdg_popup_lifecycle_get_active (&xdg_popup->lifecycle))
     {
       while (TRUE)
         {
           MetaWaylandSurface *top_popup_surface;
           MetaWaylandXdgPopup *top_xdg_popup;
 
-          top_popup_surface =
-            meta_wayland_popup_get_top_popup (xdg_popup->popup);
+          top_popup_surface = meta_wayland_popup_get_top_popup (
+            gr8_xdg_popup_lifecycle_get_active (&xdg_popup->lifecycle));
           if (!top_popup_surface)
             break;
 
@@ -1476,7 +1486,8 @@ dismiss_invalid_popup (MetaWaylandXdgPopup *xdg_popup)
           if (top_xdg_popup->resource)
             xdg_popup_send_popup_done (top_xdg_popup->resource);
 
-          meta_wayland_popup_dismiss (top_xdg_popup->popup);
+          meta_wayland_popup_dismiss (
+            gr8_xdg_popup_lifecycle_get_active (&top_xdg_popup->lifecycle));
 
           if (top_xdg_popup == xdg_popup)
             break;
@@ -1561,7 +1572,8 @@ meta_wayland_xdg_popup_apply_state (MetaWaylandSurfaceRole  *surface_role,
     META_WAYLAND_SURFACE_ROLE_CLASS (meta_wayland_xdg_popup_parent_class);
   surface_role_class->apply_state (surface_role, pending);
 
-  if (xdg_popup->dismissed_by_client && surface->buffer)
+  if (gr8_xdg_popup_lifecycle_client_dismissed (&xdg_popup->lifecycle) &&
+      surface->buffer)
     {
       wl_resource_post_error (xdg_popup->resource,
                               XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
@@ -1641,7 +1653,7 @@ meta_wayland_xdg_popup_reset (MetaWaylandXdgSurface *xdg_surface)
 
   dismiss_popup (xdg_popup);
 
-  xdg_popup->dismissed_by_client = TRUE;
+  gr8_xdg_popup_lifecycle_mark_client_dismissed (&xdg_popup->lifecycle);
 
   xdg_surface_class->reset (xdg_surface);
 }
@@ -1763,7 +1775,8 @@ meta_wayland_xdg_popup_dismiss (MetaWaylandPopupSurface *popup_surface)
     meta_wayland_surface_role_get_surface (surface_role);
   MetaWaylandSurface *top_popup;
 
-  top_popup = meta_wayland_popup_get_top_popup (xdg_popup->popup);
+  top_popup = meta_wayland_popup_get_top_popup (
+    gr8_xdg_popup_lifecycle_get_active (&xdg_popup->lifecycle));
   if (surface != top_popup)
     {
       wl_resource_post_error (xdg_wm_base_resource,
@@ -1771,7 +1784,7 @@ meta_wayland_xdg_popup_dismiss (MetaWaylandPopupSurface *popup_surface)
                               "destroyed popup not top most popup");
     }
 
-  xdg_popup->popup = NULL;
+  gr8_xdg_popup_lifecycle_set_active (&xdg_popup->lifecycle, NULL);
   meta_wayland_xdg_popup_unmap (xdg_popup);
 }
 
@@ -1827,6 +1840,7 @@ static void
 meta_wayland_xdg_popup_init (MetaWaylandXdgPopup *role)
 {
   gr8_popup_reposition_receipt_init (&role->reposition_receipt);
+  gr8_xdg_popup_lifecycle_init (&role->lifecycle);
 }
 
 static void
