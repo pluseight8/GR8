@@ -1638,30 +1638,32 @@ reload_fullscreen_monitors (MetaWindow    *window,
     }
 }
 
-#define RELOAD_STRING(var_name, propname) \
-  static void                                       \
-  reload_ ## var_name (MetaWindow    *window,       \
-                       MetaPropValue *value,        \
-                       gboolean       initial)      \
-  {                                                 \
-    g_free (window->var_name);                      \
-                                                    \
-    if (value->type != META_PROP_VALUE_INVALID)     \
-      window->var_name = g_strdup (value->v.str);   \
-    else                                            \
-      window->var_name = NULL;                      \
-                                                    \
-    g_object_notify (G_OBJECT (window), propname);  \
+#define RELOAD_GTK_IDENTITY(var_name, field, propname)                              \
+  static void                                                                     \
+  reload_ ## var_name (MetaWindow    *window,                                       \
+                       MetaPropValue *value,                                       \
+                       gboolean       initial)                                     \
+  {                                                                               \
+    const char *str = value->type != META_PROP_VALUE_INVALID ? value->v.str : NULL; \
+                                                                                  \
+    meta_window_replace_gtk_identity (window, field, str);                         \
+    g_object_notify (G_OBJECT (window), propname);                                  \
   }
 
-RELOAD_STRING (gtk_unique_bus_name,         "gtk-unique-bus-name")
-RELOAD_STRING (gtk_application_id,          "gtk-application-id")
-RELOAD_STRING (gtk_application_object_path, "gtk-application-object-path")
-RELOAD_STRING (gtk_window_object_path,      "gtk-window-object-path")
-RELOAD_STRING (gtk_app_menu_object_path,    "gtk-app-menu-object-path")
-RELOAD_STRING (gtk_menubar_object_path,     "gtk-menubar-object-path")
+RELOAD_GTK_IDENTITY (gtk_unique_bus_name, META_WINDOW_GTK_UNIQUE_BUS_NAME,
+                     "gtk-unique-bus-name")
+RELOAD_GTK_IDENTITY (gtk_application_id, META_WINDOW_GTK_APPLICATION_ID,
+                     "gtk-application-id")
+RELOAD_GTK_IDENTITY (gtk_application_object_path, META_WINDOW_GTK_APPLICATION_OBJECT_PATH,
+                     "gtk-application-object-path")
+RELOAD_GTK_IDENTITY (gtk_window_object_path, META_WINDOW_GTK_WINDOW_OBJECT_PATH,
+                     "gtk-window-object-path")
+RELOAD_GTK_IDENTITY (gtk_app_menu_object_path, META_WINDOW_GTK_APP_MENU_PATH,
+                     "gtk-app-menu-object-path")
+RELOAD_GTK_IDENTITY (gtk_menubar_object_path, META_WINDOW_GTK_MENUBAR_PATH,
+                     "gtk-menubar-object-path")
 
-#undef RELOAD_STRING
+#undef RELOAD_GTK_IDENTITY
 
 /**
  * meta_x11_display_init_window_prop_hooks:
