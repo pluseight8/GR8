@@ -169,6 +169,13 @@ impl Presentation {
             self.set_pending(Effect::None);
         }
     }
+
+    fn set_registered(&self, registered: bool) {
+        self.0.set(State {
+            registered,
+            ..self.0.get()
+        });
+    }
 }
 
 /// SAFETY: GObject initialization provides uniquely writable aligned storage.
@@ -199,11 +206,7 @@ unsafe extern "C" fn gr8_window_presentation_set_registered(
     registered: c_int,
 ) {
     // SAFETY: This synchronous mutation invokes no callbacks.
-    let owner = unsafe { &*state };
-    owner.0.set(State {
-        registered: registered != 0,
-        ..owner.0.get()
-    });
+    unsafe { &*state }.set_registered(registered != 0);
 }
 
 /// SAFETY: A live window supplies the initialized owner on the compositor thread.
@@ -221,6 +224,84 @@ unsafe extern "C" fn gr8_window_presentation_set_pending(
 ) {
     // SAFETY: This synchronous mutation invokes no callbacks.
     unsafe { &*state }.set_pending(Effect::from_c(effect));
+}
+
+#[repr(C)]
+enum ConstructionEffect {
+    IsStackable,
+    Facts,
+    AddStack,
+    OverrideLayer,
+    PublishProtocolState,
+    AddCompositor,
+    ThawStack,
+    QueueStackSync,
+    LeaveShowDesktop,
+    QueueVisibility,
+    Unminimize,
+    Finish,
+}
+
+const OVERRIDE_REDIRECT: c_uint = 1 << 0;
+const OPENING_DISPLAY: c_uint = 1 << 1;
+const INITIALLY_ICONIC: c_uint = 1 << 2;
+
+/// # Safety
+/// The synchronous native adapter holds the window and display through the
+/// constructor. State is the initialized inline presentation owner.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_finish_construction(
+    state: *const Presentation,
+    context: *mut c_void,
+    apply: unsafe extern "C" fn(*mut c_void, ConstructionEffect) -> c_uint,
+) {
+    use ConstructionEffect::*;
+    // SAFETY: The caller owns a valid adapter for all effects. No Rust
+    // reference to the presentation owner is held across an effect.
+    let apply = |effect| unsafe { apply(context, effect) };
+
+    // Stack position is required before move/resize and actor registration.
+    if apply(IsStackable) != 0 {
+        apply(AddStack);
+    } else if apply(Facts) & OVERRIDE_REDIRECT != 0 {
+        apply(OverrideLayer);
+    }
+    if apply(Facts) & OVERRIDE_REDIRECT == 0 {
+        apply(PublishProtocolState);
+    }
+    apply(AddCompositor);
+    // SAFETY: Registration is published after the native actor is added.
+    unsafe { &*state }.set_registered(true);
+
+    // The setup phase owns a stack freeze. Flush it before the visibility
+    // queue can expose either the window or any already-managed transients.
+    apply(ThawStack);
+    apply(QueueStackSync);
+    apply(LeaveShowDesktop);
+    apply(QueueVisibility);
+    // Keep an explicitly iconic window and preserve the previous window
+    // manager's hidden state while opening a display.
+    if apply(Facts) & (OVERRIDE_REDIRECT | OPENING_DISPLAY | INITIALLY_ICONIC) == 0 {
+        apply(Unminimize);
+    }
+    apply(Finish);
+}
+
+/// # Safety
+/// The native caller retains the display and window through signal delivery.
+/// The first callback returns the live demands-attention state after emission.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_publish_creation(
+    context: *mut c_void,
+    emit_created: unsafe extern "C" fn(*mut c_void) -> c_int,
+    emit_attention: unsafe extern "C" fn(*mut c_void),
+) {
+    // SAFETY: Both synchronous effects receive the same held native context.
+    unsafe {
+        if emit_created(context) != 0 {
+            emit_attention(context);
+        }
+    }
 }
 
 /// SAFETY: The native caller retains the window and initialized state

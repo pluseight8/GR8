@@ -860,6 +860,13 @@ buffer presence and XWayland frame readiness. The show-desktop
 diagnostic and the postponed and bufferless paths keep their original
 order. The GObject and protocol resources retain their existing owners.
 
+Rust orders window construction publication. Native code still owns the
+stack, compositor actor and signal. The Rust presentation owner is updated
+after adding the actor and before thawing the stack. The Wayland and X11
+call sites keep their original window-created timing. The test scope
+covers live first-show and does not exercise destruction during native
+actor insertion.
+
 Rust owns each window's external constraints and their retained snapshot.
 It preserves the GLib key order and checks operation and workspace freshness
 before each native callback. A constraint removed during the solve stays
@@ -1047,7 +1054,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 14171 | 219467 | 6.07% |
+| Mutter core and backends | 14245 | 219528 | 6.09% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

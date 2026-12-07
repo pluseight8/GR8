@@ -1974,16 +1974,42 @@ meta_display_describe_stack_id (MetaDisplay *display,
   return result;
 }
 
-void
-meta_display_notify_window_created (MetaDisplay  *display,
-                                    MetaWindow   *window)
+typedef struct
 {
+  MetaDisplay *display;
+  MetaWindow *window;
+} Gr8WindowCreation;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_window_publish_creation (Gr8WindowCreation *creation,
+                                  gboolean (* emit_created) (Gr8WindowCreation *),
+                                  void (* emit_attention) (Gr8WindowCreation *));
+
+static gboolean
+emit_window_created (Gr8WindowCreation *creation)
+{
+  g_signal_emit (creation->display, display_signals[WINDOW_CREATED], 0, creation->window);
+
+  return creation->window->wm_state_demands_attention;
+}
+
+static void
+emit_creation_attention (Gr8WindowCreation *creation)
+{
+  g_signal_emit_by_name (creation->display, "window-demands-attention", creation->window);
+}
+
+void
+meta_display_notify_window_created (MetaDisplay *display,
+                                    MetaWindow  *window)
+{
+  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
+  g_autoptr (MetaWindow) hold_window = g_object_ref (window);
+  Gr8WindowCreation creation = { META_DISPLAY (hold_display), hold_window };
+
   COGL_TRACE_BEGIN_SCOPED (MetaDisplayNotifyWindowCreated,
                            "Meta::Display::notify_window_created()");
-  g_signal_emit (display, display_signals[WINDOW_CREATED], 0, window);
-
-  if (window->wm_state_demands_attention)
-    g_signal_emit_by_name (display, "window-demands-attention", window);
+  gr8_window_publish_creation (&creation, emit_window_created, emit_creation_attention);
 }
 
 /**
