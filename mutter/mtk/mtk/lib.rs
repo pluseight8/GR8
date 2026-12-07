@@ -102,6 +102,10 @@ mod suspend_observation;
 mod xdg_surface_geometry;
 
 #[cfg(test)]
+#[path = "../../src/wayland/popup-reposition.rs"]
+mod popup_reposition;
+
+#[cfg(test)]
 #[path = "../../src/wayland/pending-configurations.rs"]
 mod pending_configurations;
 

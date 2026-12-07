@@ -628,18 +628,14 @@ meta_wayland_transaction_add_xdg_popup_reposition (MetaWaylandTransaction *trans
                                                    uint32_t               token)
 {
   MetaWaylandTransactionEntry *entry;
-  MetaWaylandSurfaceState *state;
 
   entry = meta_wayland_transaction_ensure_entry (transaction, surface);
 
-  if (entry->state)
-    g_clear_pointer (&entry->state->xdg_positioner, g_free);
-  else
+  if (!entry->state)
     entry->state = meta_wayland_surface_state_new ();
 
-  state = entry->state;
-  state->xdg_positioner = xdg_positioner;
-  state->xdg_popup_reposition_token = token;
+  gr8_pending_popup_reposition_store (&entry->state->popup_reposition,
+                                      xdg_positioner, token);
 }
 
 static void
