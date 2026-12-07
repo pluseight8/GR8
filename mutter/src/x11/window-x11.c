@@ -868,7 +868,7 @@ meta_window_x11_focus (MetaWindow *window,
   MetaWindowX11Private *priv =
     meta_window_x11_get_instance_private (window_x11);
   gboolean is_output_only_with_frame;
-  gboolean was_focused = display->focus_window == window;
+  gboolean was_focused = meta_display_get_focus_window (display) == window;
   int closing = display->closing;
 
   is_output_only_with_frame =
@@ -894,7 +894,7 @@ meta_window_x11_focus (MetaWindow *window,
       if (window->unmanaging || display->closing != closing || !display->x11_display ||
           !gr8_focus_request_owns_effects (generation,
                                            meta_display_get_focus_operation (display),
-                                           display->focus_window == window))
+                                           meta_display_get_focus_window (display) == window))
         return;
     }
 
@@ -902,6 +902,8 @@ meta_window_x11_focus (MetaWindow *window,
     {
       if (!window->input)
         {
+          MetaWindow *focused = meta_display_get_focus_window (display);
+
           /* The "Globally Active Input" window case, where the window
            * doesn't want us to call XSetInputFocus on it, but does
            * want us to send a WM_TAKE_FOCUS.
@@ -913,7 +915,7 @@ meta_window_x11_focus (MetaWindow *window,
            * and eventually the default focus window excluding this one,
            * if meanwhile we don't get any focus request.
            */
-          if (display->focus_window && display->focus_window->unmanaging)
+          if (focused && focused->unmanaging)
             {
               guint64 generation = meta_display_get_focus_operation (display);
 
@@ -921,7 +923,7 @@ meta_window_x11_focus (MetaWindow *window,
               if (window->unmanaging || display->closing != closing || !display->x11_display ||
                   !gr8_focus_request_owns_effects (generation,
                                                    meta_display_get_focus_operation (display),
-                                                   !display->focus_window))
+                                                   !meta_display_get_focus_window (display)))
                 return;
 
               maybe_focus_default_window (display, window, timestamp);
@@ -2908,7 +2910,7 @@ meta_window_x11_configure_request (MetaWindow *window,
   if (event->xconfigurerequest.value_mask & CWStackMode)
     {
       MetaWindow *active_window;
-      active_window = window->display->focus_window;
+      active_window = meta_display_get_focus_window (window->display);
       if (meta_prefs_get_disable_workarounds ())
         {
           meta_topic (META_DEBUG_STACK,

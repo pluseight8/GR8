@@ -321,6 +321,9 @@ typedef struct { MtkRectangle rect, work_area; int number; } MetaLogicalMonitor;
 typedef struct { MtkRectangle anchor_rect; guint anchor, gravity; int width, height, offset_x, offset_y; } MetaPlacementRule;
 typedef struct _MetaWindow MetaWindow;
 typedef struct { MetaWindow *focus_window; } MetaDisplay;
+static inline MetaWindow *meta_display_get_focus_window (MetaDisplay *display) {
+  return display->focus_window;
+}
 typedef struct { int dummy; } MetaBackend, MetaContext, MetaMonitorManager;
 typedef enum {
   META_WINDOW_NORMAL, META_WINDOW_DESKTOP, META_WINDOW_DOCK, META_WINDOW_DIALOG,

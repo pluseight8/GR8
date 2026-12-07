@@ -707,10 +707,14 @@ apply_workspace_activation (gpointer           data,
         status |= GR8_WORKSPACE_EXPLICIT_FOCUS;
       if (activation_get_dragged_window (activation))
         status |= GR8_WORKSPACE_DRAGGED_WINDOW;
-      if (activation->focus_generation != meta_display_get_focus_operation (display) &&
-          display->focus_window && !display->focus_window->unmanaging &&
-          meta_window_located_on_workspace (display->focus_window, target))
-        status |= GR8_WORKSPACE_NEWER_LOCAL_FOCUS;
+      if (activation->focus_generation != meta_display_get_focus_operation (display))
+        {
+          MetaWindow *focused = meta_display_get_focus_window (display);
+
+          if (focused && !focused->unmanaging &&
+              meta_window_located_on_workspace (focused, target))
+            status |= GR8_WORKSPACE_NEWER_LOCAL_FOCUS;
+        }
       break;
     case GR8_WORKSPACE_ACTIVATE_WINDOW:
       meta_window_activate (activation->focus, activation->timestamp);
@@ -1572,8 +1576,8 @@ workspace_focus_request (gpointer       data,
   MetaDisplay *display = focus->workspace->display;
   guint64 generation = meta_display_get_focus_operation (display);
   int closing = display->closing;
-  gboolean previous_focus_unmanaging = display->focus_window &&
-                                       display->focus_window->unmanaging;
+  MetaWindow *previous = meta_display_get_focus_window (display);
+  gboolean previous_focus_unmanaging = previous && previous->unmanaging;
   gboolean still_avoided;
 
   switch (source)
@@ -1596,7 +1600,7 @@ workspace_focus_request (gpointer       data,
       meta_workspace_manager_get_active_workspace (manager) != focus->active_workspace)
     return (Gr8FocusObservation) { .invalidated = TRUE };
 
-  still_avoided = focus->excluded && display->focus_window == focus->excluded;
+  still_avoided = focus->excluded && meta_display_get_focus_window (display) == focus->excluded;
 
   /* The candidate may have been destroyed before any backend focus request.
    * Retry selection so the excluded (possibly closing) window loses focus.

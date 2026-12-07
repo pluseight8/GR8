@@ -668,7 +668,7 @@ traces show the client buffer scale sequence 1, 2 and 1.
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns the geometry generations, unconstrained and buffer rectangles, and saved restore rectangles. Placement state, size hints, edge constraints, visibility, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
-| [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Its focused and pointer-target windows are observed identities with unmanage handling. Rust owns the bounded focus transaction and both display timestamps. | Move the related source and target owners in separate slices. Reuse managed window identities and the backend handoffs. Move display registration and session teardown later. |
+| [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Rust owns the bounded focus transaction, observed focus and pointer identities, tracked input sources and both display timestamps. | Move native display registration and teardown in later slices, preserving the managed window identities and backend handoffs. |
 | [MetaWorkspace](mutter/src/core/workspace-private.h) | Owns membership and MRU list nodes with borrowed windows. Rust owns the immutable work-area snapshots and builtin struts. The workspace borrows its manager and display. | Move membership and MRU with a single transaction across the affected workspace and window. |
 | [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | The final GObject owns the workspace collection and the scoped activation adapter. The active pointer identifies a workspace in the collection. Rust owns layout and independent activation, lifecycle and work-area generations. | Port the collection and active identity together after the workspace APIs can publish membership and notifications without exposing list links. |
 
@@ -684,7 +684,7 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | State in native storage | Current ownership and boundary |
 | --- | --- |
 | Focus generation, emission scope and pending publication | [DisplayFocusState](mutter/src/core/display-focus-state.rs) owns all three values in aligned inline storage initialized and finalized by the display. The former C fields were removed. The dispatcher reads the live Rust generation after each native effect. |
-| `focus_window` and backend focus | [MetaDisplay](mutter/src/core/display-private.h) observes a managed window identity. Dispatch holds temporary references to old and new targets. Backend handoff uses the Wayland seat or X11 focus and can synchronously reenter. |
+| `focus_window` and backend focus | [DisplayFocusState](mutter/src/core/display-focus-state.rs) owns the observed window identity and updates it with the pending notification. C readers use the existing transfer-none `meta_display_get_focus_window` accessor. Native dispatch still holds temporary references to old and new targets. Backend handoff uses the Wayland seat or X11 focus and can synchronously reenter. |
 | `last_focus_time`, `last_user_time` | [DisplayTimestamps](mutter/src/core/focus-activation.rs) owns both values, replaces their C fields, and handles focus timestamp selection and advancing user time. [Wayland activation](mutter/src/wayland/meta-wayland-activation.c) still compares the user timestamp as an unsigned value. X11 policy retains its distinct wraparound comparison. |
 | Pending pointer-rest source and target | [PointerRest](mutter/src/core/pointer-rest.rs) owns the pending registration. Its GSource retains the Rust payload, including the sampled position and optional strong window reference. The former C source ID and payload were removed. |
 | Pointer-window observation | [ObservedWindow](mutter/src/core/observed-window.rs) owns the observed pointer target and its unmanaging handler. The display attaches and disconnects the signal. |
@@ -692,8 +692,8 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | Pending autoraise source and target | [AutoraiseState](mutter/src/core/display-autoraise.rs) owns the source ID and observed window together. The former C fields were removed. The display binds the native Mtk timer and window unmanage cancels it. Only the matching source and target can consume a registration before any stack or pointer effects. |
 | Deferred grab focus | A separate [ObservedWindow](mutter/src/core/observed-window.rs) owns the deferred target and its unmanaging handler. GObject delivers the signal and performs the focus effect. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. |
 
-The display still owns the focused window identity and GObject effects.
-The Rust emission scope stores only the prior flag across the callback.
+The display runs the GObject effects. The Rust emission scope stores only
+the prior flag across the callback.
 Native adapters retain the display and target and pass live closing and
 target facts back to the dispatcher. The Rust owner compares them with
 its generation and coalesces property notifications. The internal C
@@ -751,7 +751,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 7663 | 218739 | 3.38% |
+| Mutter core and backends | 7686 | 218749 | 3.39% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

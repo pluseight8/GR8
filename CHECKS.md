@@ -482,6 +482,11 @@ pointer window. It runs with real Wayland and XWayland clients on each
 compositor. An owner test verifies that clearing one observer on a window
 preserves the other observer's full handler ID.
 
+The keyboard focus owner keeps the observed target and its pending property
+publication in one Rust state. All C readers use the public transfer-none
+getter. Twenty native focus sessions check normal and reentrant
+transitions, destruction, MRU and protocol focus on Wayland and XWayland.
+
 The sticky mouse focus probe runs the archived C callback and the Rust
 owner with real GLib sources. The original loses the replacement ID when
 an active callback schedules another idle, and it can run pending idle

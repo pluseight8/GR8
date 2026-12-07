@@ -1791,7 +1791,7 @@ meta_window_unmanage (MetaWindow  *window,
                   window->desc);
     }
 
-  g_assert (window->display->focus_window != window);
+  g_assert (meta_display_get_focus_window (window->display) != window);
 
   if (window->struts)
     {
@@ -2169,7 +2169,7 @@ intervening_user_event_occurred (MetaWindow *window)
   guint32 compare;
   MetaWindow *focus_window;
 
-  focus_window = window->display->focus_window;
+  focus_window = meta_display_get_focus_window (window->display);
 
   meta_topic (META_DEBUG_STARTUP,
               "COMPARISON:\n"
@@ -2295,7 +2295,7 @@ window_state_on_map (MetaWindow *window,
    */
   if (*takes_focus &&
       meta_prefs_get_focus_new_windows () == G_DESKTOP_FOCUS_NEW_WINDOWS_STRICT &&
-      !meta_window_is_ancestor_of_transient (window->display->focus_window,
+      !meta_window_is_ancestor_of_transient (meta_display_get_focus_window (window->display),
                                              window))
     {
       meta_topic (META_DEBUG_FOCUS,
@@ -2631,7 +2631,7 @@ meta_window_show (MetaWindow *window)
               "Showing window %s, iconic: %d placed: %d",
               window->desc, window->iconic, window->placed);
 
-  focus_window = window->display->focus_window;  /* May be NULL! */
+  focus_window = meta_display_get_focus_window (window->display);  /* May be NULL! */
   did_show = FALSE;
   window_state_on_map (window, &takes_focus_on_map, &place_on_top_on_map);
   needs_stacking_adjustment = FALSE;
@@ -5586,18 +5586,20 @@ apply_window_focus_effect (gpointer             data,
       break;
     case GR8_WINDOW_FOCUS_BACKEND:
       {
+        MetaWindow *focused = meta_display_get_focus_window (display);
         gboolean expects_async_clear =
-          display->focus_window && display->focus_window->unmanaging &&
+          focused && focused->unmanaging &&
           meta_window_is_focus_async (window);
         guint64 generation;
 
         META_WINDOW_GET_CLASS (window)->focus (window, focus->timestamp);
         generation = meta_display_get_focus_operation (display);
+        focused = meta_display_get_focus_window (display);
         /* X11 can clear an unmanaging window while it waits for an
          * asynchronous WM_TAKE_FOCUS reply. */
         if (gr8_focus_request_owns_effects (focus->generation, generation,
-                                            display->focus_window == window ||
-                                            (expects_async_clear && !display->focus_window)))
+                                            focused == window ||
+                                            (expects_async_clear && !focused)))
           focus->generation = generation;
         break;
       }
@@ -6341,7 +6343,7 @@ meta_window_propagate_focus_appearance (MetaWindow *window,
   MetaDisplay *display = window->display;
   g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
   g_autoptr (MetaWindow) child = g_object_ref (window);
-  MetaWindow *focus_window = display->focus_window;
+  MetaWindow *focus_window = meta_display_get_focus_window (display);
   guint64 generation = meta_display_get_focus_operation (display);
   int closing = display->closing;
   MetaWindow *parent;
@@ -6398,13 +6400,13 @@ meta_window_set_focused_internal (MetaWindow *window,
 
       g_signal_emit (window, window_signals[FOCUS], 0);
 
-      if (window->unmanaging || window->display->focus_window != window)
+      if (window->unmanaging || meta_display_get_focus_window (window->display) != window)
         return;
 
       if (!window->attached_focus_window)
         meta_window_update_appears_focused (window);
 
-      if (!window->unmanaging && window->display->focus_window == window)
+      if (!window->unmanaging && meta_display_get_focus_window (window->display) == window)
         meta_window_propagate_focus_appearance (window, TRUE);
     }
   else
@@ -8438,7 +8440,7 @@ meta_window_focus_request_is_current (MetaWindow *window,
 
   if (current == previous_operation + 1)
     {
-      MetaWindow *target = display->focus_window;
+      MetaWindow *target = meta_display_get_focus_window (display);
 
       if (target)
         committed_expected_target =
@@ -8542,8 +8544,8 @@ meta_window_handle_ungrabbed_event (MetaWindow         *window,
   generation = meta_display_get_focus_operation (display);
   if (focus_action == GR8_CLICK_FOCUS_REQUEST)
     {
-      gboolean previous_focus_unmanaging = display->focus_window &&
-                                           display->focus_window->unmanaging;
+      MetaWindow *previous = meta_display_get_focus_window (display);
+      gboolean previous_focus_unmanaging = previous && previous->unmanaging;
       guint64 after_focus;
 
       meta_topic (META_DEBUG_FOCUS,
@@ -8594,8 +8596,8 @@ meta_window_handle_ungrabbed_event (MetaWindow         *window,
     .menu_button = meta_prefs_get_mouse_button_menu (),
     .event_modifiers = clutter_event_get_state (event),
     .grab_modifiers = meta_display_get_compositor_modifiers (display),
-    .grab_allowed = !display->focus_window ||
-                    !meta_window_shortcuts_inhibited (display->focus_window, source),
+    .grab_allowed = !meta_display_get_focus_window (display) ||
+                    !meta_window_shortcuts_inhibited (meta_display_get_focus_window (display), source),
     .raise_on_click = meta_prefs_get_raise_on_click (),
   };
   click_action = gr8_click_action (binding);

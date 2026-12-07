@@ -1447,13 +1447,14 @@ process_event (MetaDisplay          *display,
   if (!meta_key_binding_has_handler_func (binding))
     goto not_found;
 
-  if (display->focus_window &&
+  MetaWindow *focus_window = meta_display_get_focus_window (display);
+  if (focus_window &&
       !(binding->handler->flags & META_KEY_BINDING_NON_MASKABLE))
     {
       ClutterInputDevice *source;
 
       source = clutter_event_get_source_device (event);
-      if (meta_window_shortcuts_inhibited (display->focus_window, source))
+      if (meta_window_shortcuts_inhibited (focus_window, source))
         goto not_found;
     }
 
@@ -1584,13 +1585,14 @@ process_overlay_key (MetaDisplay  *display,
                      MetaWindow   *window)
 {
   MetaKeyBindingManager *keys = &display->key_binding_manager;
+  MetaWindow *focus_window = meta_display_get_focus_window (display);
 
-  if (display->focus_window && !keys->overlay_key_only_pressed)
+  if (focus_window && !keys->overlay_key_only_pressed)
     {
       ClutterInputDevice *source;
 
       source = clutter_event_get_source_device (event);
-      if (meta_window_shortcuts_inhibited (display->focus_window, source))
+      if (meta_window_shortcuts_inhibited (focus_window, source))
         return FALSE;
     }
 
@@ -2000,21 +2002,21 @@ handle_activate_window_menu (MetaDisplay           *display,
                              MetaKeyBinding        *binding,
                              gpointer               user_data)
 {
-  if (display->focus_window)
+  if (meta_display_get_focus_window (display))
     {
       int x, y;
       MtkRectangle frame_rect;
       MtkRectangle child_rect;
 
-      meta_window_get_frame_rect (display->focus_window, &frame_rect);
-      meta_window_get_client_area_rect (display->focus_window, &child_rect);
+      meta_window_get_frame_rect (meta_display_get_focus_window (display), &frame_rect);
+      meta_window_get_client_area_rect (meta_display_get_focus_window (display), &child_rect);
 
       x = frame_rect.x + child_rect.x;
       if (clutter_get_text_direction () == CLUTTER_TEXT_DIRECTION_RTL)
         x += child_rect.width;
 
       y = frame_rect.y + child_rect.y;
-      meta_window_show_menu (display->focus_window, META_WINDOW_MENU_WM, x, y);
+      meta_window_show_menu (meta_display_get_focus_window (display), META_WINDOW_MENU_WM, x, y);
     }
 }
 
@@ -2501,14 +2503,14 @@ handle_restore_shortcuts (MetaDisplay           *display,
 {
   ClutterInputDevice *source;
 
-  if (!display->focus_window)
+  if (!meta_display_get_focus_window (display))
     return;
 
   source = clutter_event_get_source_device (event);
 
   meta_topic (META_DEBUG_KEYBINDINGS, "Restoring normal keyboard shortcuts");
 
-  meta_window_force_restore_shortcuts (display->focus_window, source);
+  meta_window_force_restore_shortcuts (meta_display_get_focus_window (display), source);
 }
 
 /**

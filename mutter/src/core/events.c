@@ -78,8 +78,8 @@ get_window_for_event (MetaDisplay        *display,
   /* Always use the key focused window for key events. */
   if (IS_KEY_EVENT (clutter_event_type (event)))
     {
-      return stage_has_key_focus (display) ? display->focus_window
-        : NULL;
+      return stage_has_key_focus (display)
+        ? meta_display_get_focus_window (display) : NULL;
     }
 
   window_actor = meta_window_actor_from_actor (event_actor);
@@ -151,11 +151,12 @@ meta_display_handle_event (MetaDisplay        *display,
   if (IS_KEY_EVENT (event_type))
     {
       gboolean should_inhibit_a11y = FALSE;
+      MetaWindow *focus_window = meta_display_get_focus_window (display);
 
-      if (display->focus_window)
+      if (focus_window)
         {
           ClutterInputDevice *source = clutter_event_get_source_device (event);
-          should_inhibit_a11y = meta_window_shortcuts_inhibited (display->focus_window, source);
+          should_inhibit_a11y = meta_window_shortcuts_inhibited (focus_window, source);
         }
 
       if (!should_inhibit_a11y)

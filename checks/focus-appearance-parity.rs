@@ -139,6 +139,9 @@ static MetaWindow *meta_window_get_transient_for (MetaWindow *window) {
 static guint64 meta_display_get_focus_operation (MetaDisplay *display) {
   return display->generation;
 }
+static inline MetaWindow *meta_display_get_focus_window (MetaDisplay *display) {
+  return display->focus_window;
+}
 static gboolean should_propagate_focus_appearance (MetaWindow *window) { return TRUE; }
 static void meta_window_update_appears_focused (MetaWindow *window) {
   if (window != &parent)

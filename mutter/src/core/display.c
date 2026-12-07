@@ -120,7 +120,7 @@ typedef struct
 /* Rust initializes and drops the opaque state in this aligned storage. */
 typedef struct
 {
-  guint64 storage[2];
+  guint64 storage[3];
 } Gr8DisplayFocusState;
 
 #pragma GCC visibility push(hidden)
@@ -131,7 +131,9 @@ gboolean gr8_display_focus_state_begin (const Gr8DisplayFocusState *state,
                                        guint64                    *generation,
                                        gpointer                    context,
                                        void                     (* stop) (gpointer));
-void gr8_display_focus_state_changed (const Gr8DisplayFocusState *state);
+MetaWindow * gr8_display_focus_state_get_window (const Gr8DisplayFocusState *state);
+void gr8_display_focus_state_set_window (const Gr8DisplayFocusState *state,
+                                         MetaWindow                 *window);
 gboolean gr8_display_focus_state_take_notification (const Gr8DisplayFocusState *state);
 #pragma GCC visibility pop
 
@@ -393,7 +395,7 @@ meta_display_get_property(GObject         *object,
       g_value_set_flags (value, meta_display_get_compositor_modifiers (display));
       break;
     case PROP_FOCUS_WINDOW:
-      g_value_set_object (value, display->focus_window);
+      g_value_set_object (value, meta_display_get_focus_window (display));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -962,7 +964,6 @@ meta_display_new (MetaContext  *context,
   display->display_opening = TRUE;
 
   display->pending_pings = NULL;
-  display->focus_window = NULL;
   display->workspace_manager = NULL;
 #ifdef HAVE_XWAYLAND
   display->x11_display = NULL;
@@ -1609,7 +1610,7 @@ static void
 finish_previous_focus (Gr8DisplayFocus *focus,
                        gboolean         publish)
 {
-  MetaWindow *current = focus->display->focus_window;
+  MetaWindow *current = meta_display_get_focus_window (focus->display);
 
   if (!focus->previous || !current ||
       !meta_window_unit_cgroup_equal (focus->previous, current))
@@ -1666,17 +1667,19 @@ apply_display_focus_effect (gpointer              data,
                      target, ms2us (focus->timestamp));
       break;
     case GR8_DISPLAY_FOCUS_BLUR:
-      if (display->focus_window)
-        {
-          focus->previous = g_object_ref (display->focus_window);
-          display->focus_window = NULL;
-          gr8_display_focus_state_changed (&priv->focus_state);
-          meta_window_set_focused_internal (focus->previous, FALSE);
-        }
+      {
+        MetaWindow *previous = meta_display_get_focus_window (display);
+
+        if (previous)
+          {
+            focus->previous = g_object_ref (previous);
+            gr8_display_focus_state_set_window (&priv->focus_state, NULL);
+            meta_window_set_focused_internal (focus->previous, FALSE);
+          }
+      }
       break;
     case GR8_DISPLAY_FOCUS_INSTALL:
-      display->focus_window = target;
-      gr8_display_focus_state_changed (&priv->focus_state);
+      gr8_display_focus_state_set_window (&priv->focus_state, target);
       meta_topic (META_DEBUG_FOCUS, "* Focus --> %s", target ? target->desc : "NULL");
       if (target)
         meta_window_set_focused_internal (target, TRUE);
@@ -1693,14 +1696,18 @@ apply_display_focus_effect (gpointer              data,
         meta_display_remove_autoraise_callback (display);
       break;
     case GR8_DISPLAY_FOCUS_RECOVER:
-      /* The backend has already seen the rejected target. Resend the live
-       * previous window or explicitly clear backend focus. */
-      if (focus_window_is_showing (display->focus_window))
-        meta_display_set_input_focus (display, display->focus_window, focus->timestamp);
-      else if (focus_window_is_showing (focus->previous))
-        meta_display_set_input_focus (display, focus->previous, focus->timestamp);
-      else
-        meta_display_unset_input_focus (display, focus->timestamp);
+      {
+        MetaWindow *current = meta_display_get_focus_window (display);
+
+        /* The backend has already seen the rejected target. Resend the live
+         * previous window or explicitly clear backend focus. */
+        if (focus_window_is_showing (current))
+          meta_display_set_input_focus (display, current, focus->timestamp);
+        else if (focus_window_is_showing (focus->previous))
+          meta_display_set_input_focus (display, focus->previous, focus->timestamp);
+        else
+          meta_display_unset_input_focus (display, focus->timestamp);
+      }
       break;
     }
 
@@ -1708,7 +1715,7 @@ apply_display_focus_effect (gpointer              data,
     status |= GR8_DISPLAY_FOCUS_DISPLAY_LIVE;
   if (focus_target_is_available (focus))
     status |= GR8_DISPLAY_FOCUS_AVAILABLE;
-  if (display->focus_window == target)
+  if (meta_display_get_focus_window (display) == target)
     status |= GR8_DISPLAY_FOCUS_SAME_TARGET;
   return status;
 }
@@ -2040,12 +2047,12 @@ in_tab_chain (MetaWindow  *window,
   gboolean in_dock_tab_chain;
   gboolean in_group_tab_chain = FALSE;
 #ifdef HAVE_XWAYLAND
+  MetaWindow *focus = meta_display_get_focus_window (window->display);
   MetaGroup *focus_group = NULL;
   MetaGroup *window_group = NULL;
 
-  if (window->display->focus_window &&
-      window->display->focus_window->client_type == META_WINDOW_CLIENT_TYPE_X11)
-    focus_group = meta_window_x11_get_group (window->display->focus_window);
+  if (focus && focus->client_type == META_WINDOW_CLIENT_TYPE_X11)
+    focus_group = meta_window_x11_get_group (focus);
 
   if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
     window_group = meta_window_x11_get_group (window);
@@ -2306,8 +2313,9 @@ meta_display_get_tab_next (MetaDisplay   *display,
     }
   else
     {
-      skip = display->focus_window != NULL &&
-             tab_list->data == display->focus_window;
+      MetaWindow *focus = meta_display_get_focus_window (display);
+
+      skip = focus && tab_list->data == focus;
       if (backward)
         ret = find_tab_backward (display, type, workspace, tab_list, skip);
       else
@@ -2336,7 +2344,7 @@ meta_display_get_tab_current (MetaDisplay   *display,
 {
   MetaWindow *window;
 
-  window = display->focus_window;
+  window = meta_display_get_focus_window (display);
 
   if (window != NULL &&
       in_tab_chain (window, type) &&
@@ -2686,7 +2694,9 @@ meta_display_get_size (MetaDisplay *display,
 MetaWindow *
 meta_display_get_focus_window (MetaDisplay *display)
 {
-  return display->focus_window;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  return gr8_display_focus_state_get_window (&priv->focus_state);
 }
 
 /**
@@ -3850,14 +3860,14 @@ focus_mouse_mode (MetaDisplay *display,
   g_autoptr (MetaWindow) held_window = window ? g_object_ref (window) : NULL;
   guint64 generation = meta_display_get_focus_operation (display);
   int closing = display->closing;
-  gboolean previous_focus_unmanaging = display->focus_window &&
-                                       display->focus_window->unmanaging;
+  MetaWindow *previous = meta_display_get_focus_window (display);
+  gboolean previous_focus_unmanaging = previous && previous->unmanaging;
 
   switch (gr8_focus_pointer_target (meta_prefs_get_focus_mode (),
                                     held_window != NULL,
                                     held_window && held_window->override_redirect,
                                     held_window && held_window->type == META_WINDOW_DESKTOP,
-                                    display->focus_window != NULL))
+                                    previous != NULL))
     {
     case GR8_POINTER_NONE:
       break;
@@ -3881,7 +3891,7 @@ focus_mouse_mode (MetaDisplay *display,
       meta_topic (META_DEBUG_FOCUS,
                   "Unsetting focus from %s due to mouse entering "
                   "the DESKTOP window",
-                  display->focus_window->desc);
+                  previous->desc);
       meta_display_unset_input_focus (display, timestamp_ms);
       break;
     default:
@@ -4090,6 +4100,7 @@ void
 meta_display_maybe_update_sticky_mouse_focus (MetaDisplay *display)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+  MetaWindow *window;
 
   switch (meta_prefs_get_focus_mode ())
     {
@@ -4102,9 +4113,9 @@ meta_display_maybe_update_sticky_mouse_focus (MetaDisplay *display)
 
   clear_sticky_mouse_focus (display);
 
-  if (display->focus_window)
+  window = meta_display_get_focus_window (display);
+  if (window)
     {
-      MetaWindow *window = display->focus_window;
       MetaBackend *backend = backend_from_display (display);
       ClutterBackend *clutter_backend =
         meta_backend_get_clutter_backend (backend);

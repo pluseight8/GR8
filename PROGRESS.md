@@ -5,8 +5,9 @@
 - Latest hosted-green revision: `18e70802f40cbb0b1a7eb1e45f99893ae0c08fc8`.
   [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47868541949)
   passed both jobs for the pointer-window observer increment.
-- Active stages: Window Geometry Ownership and the remaining display focus
-  owners. The observed keyboard focus target is the next display boundary.
+- Active stages: Window Geometry Ownership and Workspace Collection and
+  Membership Ownership. The next workspace slice covers per-workspace
+  membership order and MRU.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -81,25 +82,32 @@
   focus cases passed on both builds, the full differential probe step passed,
   and the isolated Shell Super and workspace swipe checks matched the
   reference. The root workspace passed 104 Rust tests.
-- Open in display: the observed focused window and native display/backend
-  registration and teardown. Window geometry and workspace collection
-  ownership remain independent boundaries in [ROADMAP.md](ROADMAP.md).
+- The observed keyboard focus window now belongs to the Rust transaction.
+  The getter still transfers no ownership. The local comparison exercised
+  20 Wayland and XWayland focus sessions. Eight native cases passed on each
+  build, the ELF/GIR and full differential probes passed, and the workspace
+  passed 105 Rust tests. Both isolated Shell sessions mapped Settings over
+  XWayland and matched the Super and workspace swipe results.
+- Open in display: native display/backend registration and teardown. Window
+  geometry and workspace collection ownership remain independent boundaries
+  in [ROADMAP.md](ROADMAP.md).
 - Known limits: no physical input or output verification in the latest stage.
   Cache and reference geometry probes ran under sanitizers, while the full
   display server used its normal build. Miri was unavailable. The upstream
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the observed keyboard focus target into the Rust focus
-  transaction. Preserve the existing native getter and focus handoffs, and
-  compare nested transitions and target removal on both window backends.
+- Next action: move each workspace's ordered membership and MRU indexes
+  together, preserving the public window-list ownership, filtering and
+  notification order. Keep the manager collection and active identity at
+  their current owner for this increment.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.38% |
+| Mutter core and backends | 3.39% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
