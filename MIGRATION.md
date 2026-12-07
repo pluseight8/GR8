@@ -794,6 +794,16 @@ the native roundtrip and checks that the target and display are still
 live before dispatching focus. Native type and placement eligibility
 and timestamp comparison still run through their original callers.
 
+Rust owns each window's strong transient parent reference and lazily
+allocated array of borrowed children. Both links are published before
+releasing the former parent. A reentrant change can replace the current
+relationship, and the superseded caller skips its remaining work.
+The setter rechecks for cycles after the native backend hook and
+reads the active parent for workspace scope after focus effects.
+Unmanage retains the relationship during the `unmanaging` and
+`unmanaged` signals and retires it afterward. The existing public
+parent getter and borrowed child-array contract remain available.
+
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, suspension, first-show maximization, compositor presentation, geometry generations, live edge constraints, the unconstrained, buffer, icon, saved restore and last X11 request rectangles, and the Wayland subclass configure queue. Placement state, normalized size hints, focus and workspace flags remain native. The subclasses still own the native surface or X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
@@ -889,7 +899,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 10200 | 219125 | 4.45% |
+| Mutter core and backends | 10336 | 219133 | 4.50% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

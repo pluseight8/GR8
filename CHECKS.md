@@ -856,6 +856,17 @@ first-show request once and skip focus if the native roundtrip loses
 the target. On both Wayland and XWayland the signal observer checks
 focus, nested raise and shown in that order.
 
+## Transient window relationships
+
+The transient-family probe compares 512 seeded sequences of 24
+operations against archived setter and retirement code. A directed
+GObject finalization test checks both links before recursive reparenting
+and verifies that a superseded sticky parent does not change workspace
+scope. Another reentrant backend operation checks cycle prevention.
+The Wayland and XWayland retirement observers both verify linked state
+during `unmanaging` and `unmanaged`, and unlinking after those
+signals. The existing stacking and focus assertions remain enabled.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions

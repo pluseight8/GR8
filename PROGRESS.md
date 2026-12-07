@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `74ebfb5be0839a81201102b6535c47fa7595a9c2`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47889040355)
-  passed both jobs for the Wayland window configure queue. The earlier
+- Latest hosted-green revision: `f255ba54138f0374e8de271578a521686af6bf68`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47891704951)
+  passed both jobs for compositor window presentation. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -276,6 +276,13 @@
   first-show commands. Both builds passed 15 selected native scenarios,
   the mixed queue trace and four ELF/GIR comparisons. The workspace passed
   137 Rust tests. The isolated Shell Super and swipe checks matched.
+- Rust owns both directions of transient window relationships. The
+  archived probe matched 12,288 operations. The GObject reentry
+  fixture confirms that no superseded parent controls workspace
+  scope. Native Wayland and XWayland observers matched link lifetime
+  during unmanage and after retirement. The workspace passed 137
+  Rust tests. Both builds passed 19 selected cases and four ELF/GIR
+  comparisons. The isolated Shell Super and swipe checks matched.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -290,6 +297,11 @@
   per build. The test can observe the managed-window list before the X11
   property update settles. The exact event ordering in the failed run is
   unknown. The hosted rerun passed with the assertion intact.
+  [A later hosted run](https://github.com/pluseight8/GR8/actions/runs/47890857707)
+  hit the same assertion in the pinned reference immediately after the
+  same client command. A similar pinned fixture also failed locally
+  at parent destruction. A fresh paired 19-case run passed with the
+  assertions intact.
   The [Wayland size-hint cleanup rerun](https://github.com/pluseight8/GR8/actions/runs/47881762604/attempts/2)
   passed its Rust, ABI and native size-hint assertions. Its wire comparator
   found two extra GR8 configuration pairs after the final client commit.
@@ -303,15 +315,17 @@
   comparator tests passed.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move transient family ownership. Follow with the
-  Wayland suspension observation and X11 display protocol owners.
+  The native CI builds disable the optional legacy startup-notification
+  integration. The launch-time owner has archived and live focus coverage.
+- Next action: verify the XWayland close-fixture synchronization and
+  move the Wayland suspension observation and X11 display protocol owners.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.45% |
+| Mutter core and backends | 4.50% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

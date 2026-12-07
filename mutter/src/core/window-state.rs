@@ -8,6 +8,9 @@ use core::ffi::{c_int, c_uint};
 #[path = "window-first-show.rs"]
 mod window_first_show;
 
+#[path = "window-transient.rs"]
+mod window_transient;
+
 #[path = "window-auto-maximize.rs"]
 mod window_auto_maximize;
 

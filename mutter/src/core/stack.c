@@ -45,7 +45,7 @@
 #endif
 
 #define WINDOW_TRANSIENT_FOR_WHOLE_GROUP(w)        \
-        (meta_window_has_transient_type (w) && w->transient_for == NULL)
+        (meta_window_has_transient_type (w) && meta_window_get_transient_for (w) == NULL)
 
 static void meta_window_set_stack_position_no_sync (MetaWindow *window,
                                                     int         position);
@@ -541,11 +541,8 @@ create_constraints (Constraint **constraints,
         }
       else
 #endif
-      if (w->transient_for != NULL)
         {
-          MetaWindow *parent;
-
-          parent = w->transient_for;
+          MetaWindow *parent = meta_window_get_transient_for (w);
 
           if (parent && meta_window_is_in_stack (parent))
             {
@@ -637,7 +634,7 @@ ensure_above (MetaWindow *above,
   gboolean is_transient;
 
   is_transient = meta_window_has_transient_type (above) ||
-                 above->transient_for == below;
+                 meta_window_get_transient_for (above) == below;
   if (is_transient && above->layer < below->layer)
     {
       meta_topic (META_DEBUG_STACK,

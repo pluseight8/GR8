@@ -90,6 +90,7 @@ jobs:
             checks/window-restore-ownership-parity.rs \
             checks/window-queue-parity.rs checks/window-queue-signals.rs \
             checks/window-suspend-state-parity.rs checks/window-suspend-signals.rs \
+            checks/window-transient-parity.rs checks/window-transient-signals.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
             checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs \
@@ -212,7 +213,7 @@ jobs:
             wayland-configure-queue wayland-configure-snapshots \
             window-state window-dispatch window-frame-extents window-geometry window-geometry-scale \
             window-auto-maximize window-first-show window-icon-geometry window-mapped-inhibition window-presentation \
-            window-queue window-requested-geometry window-restore-ownership window-suspend-state \
+            window-queue window-requested-geometry window-restore-ownership window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-toplevel-size-hints; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
@@ -326,6 +327,43 @@ jobs:
           fi
           grep -Fq 'meta_monitor_manager_get_logical_monitor_from_number: assertion' \
             build/original/meson-logs/workspace-hotplug-original.txt
+      - name: Compare transient link retirement on both backends
+        if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
+        env:
+          GLYCIN_DISABLE_SANDBOX: i-know-the-risks
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+          META_DBUS_RUNNER_DISABLE_LOGIND_PASSTHROUGH: 1
+        run: |
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
+          install -d -m 1777 /tmp/.X11-unix
+          workspace="$PWD"
+          rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/window-transient-signals.rs -o build/window-transient-signals.so
+          for tree in original mutter; do
+            test_source="$workspace/mutter/src/tests"
+            if [[ "$tree" == original ]]; then test_source="$workspace/build/reference/src/tests"; fi
+            build_dir="$workspace/build/$tree"
+            for scenario in closed-transient closed-transient-no-default-focus; do
+              log="$build_dir/meson-logs/transient-links-$scenario.txt"
+              (
+                cd "$build_dir"
+                export G_TEST_SRCDIR="$test_source" G_TEST_BUILDDIR="$build_dir/src/tests"
+                export GSETTINGS_SCHEMA_DIR="$build_dir/src/tests:$build_dir/data"
+                export MUTTER_TEST_PLUGIN_PATH="$build_dir/src/compositor/plugins/libdefault.so"
+                export LD_PRELOAD="libumockdev-preload.so.0:$workspace/build/window-transient-signals.so"
+                export GR8_TRANSIENT_SANDBOX=true
+                timeout 45 "$test_source/meta-dbus-runner.py" -- \
+                  "$build_dir/src/tests/mutter-test-runner" "$test_source/stacking/$scenario.metatest"
+              ) > "$log" 2>&1 || { cat "$log"; exit 1; }
+              grep '^transient ' "$log" > "$log.trace"
+              test "$(wc -l < "$log.trace")" -eq 3
+            done
+          done
+          for scenario in closed-transient closed-transient-no-default-focus; do
+            diff -u build/{original,mutter}/meson-logs/transient-links-"$scenario".txt.trace
+          done
       - name: Compare Wayland size request and commit traces
         if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
         env:
@@ -843,6 +881,7 @@ jobs:
             build/constraint-freshness/*.log
             build/workspace-lifecycle/*/*.log
             build/workspace-work-area/*.log
+            build/*/meson-logs/transient-links-*.txt*
             build/*/meson-logs/xdg-size-wire-*.txt
             build/*/meson-logs/configure-ack-wire.txt
             build/*/meson-logs/suspension-wire.txt
