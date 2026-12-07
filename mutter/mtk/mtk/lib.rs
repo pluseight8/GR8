@@ -15,8 +15,8 @@ mod work_area_cache;
 mod constraint_geometry;
 
 #[cfg(test)]
-#[path = "../../src/core/deferred-grab-focus.rs"]
-mod deferred_grab_focus;
+#[path = "../../src/core/observed-window.rs"]
+mod observed_window;
 
 #[cfg(test)]
 #[path = "../../src/core/focus-activation.rs"]

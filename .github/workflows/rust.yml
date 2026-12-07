@@ -124,6 +124,7 @@ jobs:
             stacking/close-pending-headless.metatest \
             stacking/deferred-focus-grab.metatest \
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
+            stacking/pointer-window-observer.metatest \
             stacking/sloppy-focus-pointer-rest.metatest stacking/sloppy-focus-auto-raise.metatest \
             stacking/unminimize.metatest \
             stacking/workspace-modal-family.metatest stacking/workspace-drag.metatest \
@@ -259,7 +260,7 @@ jobs:
               pointer-constraints client-resize-focus-change map-on-hotplug \
               focus-follows-mouse focus-restore click-to-focus-and-raise \
               sloppy-focus sloppy-focus-auto-raise sloppy-focus-pointer-rest \
-              sloppy-focus-switch-with-keyboard overview-focus deferred-focus-grab \
+              sloppy-focus-switch-with-keyboard overview-focus deferred-focus-grab pointer-window-observer \
               focus-default-window-globally-active-input focus-default-window-desktop-last-wayland \
               focus-default-window-desktop-last-x11 closed-transient closed-transient-no-default-focus \
               closed-transient-no-input-no-take-focus-parent closed-transient-no-input-no-take-focus-parents \

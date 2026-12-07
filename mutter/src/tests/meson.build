@@ -1375,6 +1375,7 @@ stacking_tests = [
   'cloned-windows',
   'sloppy-focus',
   'sloppy-focus-pointer-rest',
+  'pointer-window-observer',
   'sloppy-focus-auto-raise',
   'sloppy-focus-switch-with-keyboard',
   'sticky',

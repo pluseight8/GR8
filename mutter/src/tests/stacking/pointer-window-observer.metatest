@@ -1,0 +1,68 @@
+resize_monitor default 800 600
+set_pref focus-mode sloppy
+set_pref focus-change-on-pointer-rest false
+move_cursor_to 750 550
+
+new_client w wayland
+create w/1 csd
+set_default_size w/1 140 100
+show w/1
+create w/2 csd
+set_default_size w/2 140 100
+show w/2
+create w/3 csd
+set_default_size w/3 140 100
+show w/3
+wait_reconfigure w/1 w/2 w/3
+move w/1 0 0
+move w/2 200 0
+move w/3 400 0
+wait_reconfigure w/1 w/2 w/3
+
+# While the pointer stays over w/2, closing the old observer target w/3
+# must leave the target available to sticky-focus invalidation.
+move_cursor_to 450 50
+assert_focused w/3
+move_cursor_to 225 50
+assert_focused w/2
+local_activate w/1
+assert_focused w/1
+destroy w/3
+wait
+assert_focused w/1
+move_cursor_to 310 50
+wait_focused w/2
+assert_keyboard_focus w/2
+destroy w/2
+destroy w/1
+wait
+move_cursor_to 750 550
+
+new_client x x11
+create x/1 csd
+set_default_size x/1 140 100
+show x/1
+create x/2 csd
+set_default_size x/2 140 100
+show x/2
+create x/3 csd
+set_default_size x/3 140 100
+show x/3
+wait
+move x/1 0 0
+move x/2 200 0
+move x/3 400 0
+wait
+
+move_cursor_to 450 50
+wait_focused x/3
+move_cursor_to 225 50
+wait_focused x/2
+destroy x/3
+wait
+local_activate x/1
+wait_focused x/1
+move_cursor_to 310 50
+wait_focused x/2
+destroy x/2
+destroy x/1

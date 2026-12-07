@@ -476,6 +476,12 @@ releasing the grab does not choose the old target. This fixture runs on
 both the pinned reference and GR8. It complements the existing overview
 focus and X11 ICCCM default-focus checks.
 
+The pointer-window fixture replaces the observed window, closes the former
+target and checks that invalidating sticky focus still focuses the current
+pointer window. It runs with real Wayland and XWayland clients on each
+compositor. An owner test verifies that clearing one observer on a window
+preserves the other observer's full handler ID.
+
 The Rust observer and clients run a normal transition and four synchronous
 reentry probes in both native compositors with Wayland and XWayland. The
 validator checks the display and window notification order, all three

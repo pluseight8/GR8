@@ -4,8 +4,6 @@
 #[path = "constraint-geometry.rs"]
 mod constraint_geometry;
 mod constraints;
-#[path = "deferred-grab-focus.rs"]
-mod deferred_grab_focus;
 #[path = "focus-activation.rs"]
 mod focus_activation;
 #[path = "focus-application.rs"]
@@ -18,6 +16,8 @@ mod frame_conversion;
 mod geometry;
 #[path = "monitor-selection.rs"]
 mod monitor_selection;
+#[path = "observed-window.rs"]
+mod observed_window;
 mod placement;
 #[path = "window-dispatch.rs"]
 mod window_dispatch;

@@ -58,10 +58,16 @@
   native builds passed 19 scenarios including viewport and XWayland. The
   isolated Shell Super and workspace swipe checks matched the reference.
   A valid rectangle is published only by the current move/resize completion.
-- Open in display: pointer-window observation, sticky mouse focus, the
-  observed focused window and native display/backend registration and
-  teardown. Window geometry and workspace collection ownership are the
-  next independent boundaries in [ROADMAP.md](ROADMAP.md).
+- Pointer-window observation now uses the same Rust owner type as deferred
+  grab focus in a separate slot. The native fixture checks replacement and
+  removal of an old observer target on Wayland and XWayland. Six selected
+  native scenarios passed on both builds, the full differential probe step
+  passed, and the isolated Shell Super and workspace swipe checks matched
+  the reference. The root workspace passed 98 Rust tests.
+- Open in display: sticky mouse focus, the observed focused window and
+  native display/backend registration and teardown. Window geometry and
+  workspace collection ownership remain independent boundaries in
+  [ROADMAP.md](ROADMAP.md).
 - Known limits: no physical input or output verification in the latest stage.
   Cache and reference geometry probes ran under sanitizers, while the full
   display server used its normal build. Miri was unavailable. The upstream

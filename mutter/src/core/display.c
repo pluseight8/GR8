@@ -219,22 +219,22 @@ gboolean gr8_display_autoraise_consume (const Gr8DisplayAutoraise *state,
 typedef struct
 {
   gsize storage[2];
-} Gr8DeferredGrabFocus;
+} Gr8ObservedWindow;
 
 typedef struct
 {
   MetaWindow *window;
   gulong handler;
-} Gr8DeferredTarget;
+} Gr8ObservedTarget;
 
 #pragma GCC visibility push(hidden)
-void gr8_deferred_grab_focus_init (Gr8DeferredGrabFocus *state);
-void gr8_deferred_grab_focus_finalize (Gr8DeferredGrabFocus *state);
-MetaWindow * gr8_deferred_grab_focus_window (const Gr8DeferredGrabFocus *state);
-void gr8_deferred_grab_focus_set (const Gr8DeferredGrabFocus *state,
-                                  MetaWindow                 *window,
-                                  gulong                      handler);
-Gr8DeferredTarget gr8_deferred_grab_focus_take (const Gr8DeferredGrabFocus *state);
+void gr8_observed_window_init (Gr8ObservedWindow *state);
+void gr8_observed_window_finalize (Gr8ObservedWindow *state);
+MetaWindow * gr8_observed_window_get (const Gr8ObservedWindow *state);
+void gr8_observed_window_set (const Gr8ObservedWindow *state,
+                              MetaWindow              *window,
+                              gulong                   handler);
+Gr8ObservedTarget gr8_observed_window_take (const Gr8ObservedWindow *state);
 #pragma GCC visibility pop
 
 typedef struct _MetaDisplayPrivate
@@ -252,10 +252,8 @@ typedef struct _MetaDisplayPrivate
 
   Gr8DisplayAutoraise autoraise;
 
-  MetaWindow *pointer_window;
-  gulong pointer_window_unmanaging_handler_id;
-
-  Gr8DeferredGrabFocus focus_on_grab_dismissed;
+  Gr8ObservedWindow pointer_window;
+  Gr8ObservedWindow focus_on_grab_dismissed;
 
   struct {
     MetaWindow *sticky_focus;
@@ -403,7 +401,8 @@ meta_display_finalize (GObject *object)
   gr8_pointer_rest_shutdown (&priv->pointer_rest);
   meta_display_remove_autoraise_callback (display);
   gr8_display_autoraise_finalize (&priv->autoraise);
-  gr8_deferred_grab_focus_finalize (&priv->focus_on_grab_dismissed);
+  gr8_observed_window_finalize (&priv->pointer_window);
+  gr8_observed_window_finalize (&priv->focus_on_grab_dismissed);
   gr8_display_focus_state_finalize (&priv->focus_state);
   G_OBJECT_CLASS (meta_display_parent_class)->finalize (object);
 }
@@ -729,7 +728,8 @@ meta_display_init (MetaDisplay *display)
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
   gr8_display_autoraise_init (&priv->autoraise);
   gr8_pointer_rest_init (&priv->pointer_rest, &pointer_rest_services);
-  gr8_deferred_grab_focus_init (&priv->focus_on_grab_dismissed);
+  gr8_observed_window_init (&priv->pointer_window);
+  gr8_observed_window_init (&priv->focus_on_grab_dismissed);
 }
 
 static void
@@ -1254,12 +1254,28 @@ meta_display_windows_are_interactable (MetaDisplay *display)
 }
 
 static void
-clear_focus_on_grab_dismissed (MetaDisplayPrivate *priv)
+clear_observed_window (Gr8ObservedWindow *state)
 {
-  Gr8DeferredTarget target =
-    gr8_deferred_grab_focus_take (&priv->focus_on_grab_dismissed);
+  Gr8ObservedTarget target = gr8_observed_window_take (state);
 
   g_clear_signal_handler (&target.handler, target.window);
+}
+
+static void
+observe_window (Gr8ObservedWindow *state,
+                 MetaDisplay       *display,
+                 MetaWindow        *window,
+                 GCallback          unmanaging)
+{
+  clear_observed_window (state);
+
+  if (window)
+    {
+      gulong handler = g_signal_connect (window, "unmanaging",
+                                          unmanaging, display);
+
+      gr8_observed_window_set (state, window, handler);
+    }
 }
 
 static void
@@ -1269,13 +1285,13 @@ on_is_grabbed_changed (ClutterStage *stage,
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
   MetaWindow *window =
-    gr8_deferred_grab_focus_window (&priv->focus_on_grab_dismissed);
+    gr8_observed_window_get (&priv->focus_on_grab_dismissed);
 
   if (!window)
     return;
 
   meta_window_focus (window, META_CURRENT_TIME);
-  clear_focus_on_grab_dismissed (priv);
+  clear_observed_window (&priv->focus_on_grab_dismissed);
 }
 
 static void
@@ -1285,9 +1301,9 @@ focus_on_grab_dismissed_unmanaging_cb (MetaWindow  *window,
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
   g_return_if_fail (
-    gr8_deferred_grab_focus_window (&priv->focus_on_grab_dismissed) == window);
+    gr8_observed_window_get (&priv->focus_on_grab_dismissed) == window);
 
-  clear_focus_on_grab_dismissed (priv);
+  clear_observed_window (&priv->focus_on_grab_dismissed);
 }
 
 void
@@ -1295,15 +1311,9 @@ meta_display_queue_focus (MetaDisplay *display,
                           MetaWindow  *window)
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
-  gulong handler;
 
-  clear_focus_on_grab_dismissed (priv);
-
-  handler =
-    g_signal_connect (window, "unmanaging",
-                      G_CALLBACK (focus_on_grab_dismissed_unmanaging_cb),
-                      display);
-  gr8_deferred_grab_focus_set (&priv->focus_on_grab_dismissed, window, handler);
+  observe_window (&priv->focus_on_grab_dismissed, display, window,
+                  G_CALLBACK (focus_on_grab_dismissed_unmanaging_cb));
 }
 
 /**
@@ -3924,10 +3934,7 @@ on_pointer_window_unmanaging (MetaWindow  *window,
 {
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  g_clear_signal_handler (&priv->pointer_window_unmanaging_handler_id,
-                          priv->pointer_window);
-  priv->pointer_window_unmanaging_handler_id = 0;
-  priv->pointer_window = NULL;
+  clear_observed_window (&priv->pointer_window);
 }
 
 typedef struct
@@ -3997,19 +4004,9 @@ meta_display_handle_window_enter (MetaDisplay *display,
   };
   Gr8PointerEnter event;
 
-  if (priv->pointer_window != window)
-    {
-      g_clear_signal_handler (&priv->pointer_window_unmanaging_handler_id,
-                              priv->pointer_window);
-      priv->pointer_window = window;
-      if (window)
-        {
-          priv->pointer_window_unmanaging_handler_id =
-            g_signal_connect (window, "unmanaging",
-                              G_CALLBACK (on_pointer_window_unmanaging),
-                              display);
-        }
-    }
+  if (gr8_observed_window_get (&priv->pointer_window) != window)
+    observe_window (&priv->pointer_window, display, window,
+                    G_CALLBACK (on_pointer_window_unmanaging));
 
   event = (Gr8PointerEnter) {
     .mode = meta_prefs_get_focus_mode (),
@@ -4037,7 +4034,8 @@ invalidate_mouse_focus_cb (gpointer user_data)
   MetaDisplay *display = META_DISPLAY (user_data);
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  focus_mouse_mode (display, priv->pointer_window, META_CURRENT_TIME);
+  focus_mouse_mode (display, gr8_observed_window_get (&priv->pointer_window),
+                    META_CURRENT_TIME);
   priv->mouse_focus.idle_handle_id = 0;
 }
 
