@@ -23,6 +23,8 @@ mod monitor_selection;
 #[path = "observed-window.rs"]
 mod observed_window;
 mod placement;
+#[path = "../x11/server-focus.rs"]
+mod server_focus;
 #[path = "window-dispatch.rs"]
 mod window_dispatch;
 #[path = "window-mode.rs"]

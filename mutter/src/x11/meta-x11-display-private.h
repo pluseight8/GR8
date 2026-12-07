@@ -52,6 +52,34 @@ typedef struct _MetaX11AlarmFilter
   gpointer user_data;
 } MetaX11AlarmFilter;
 
+typedef struct
+{
+  gulong storage[5];
+} Gr8X11Focus;
+
+#pragma GCC visibility push(hidden)
+void gr8_x11_focus_init (Gr8X11Focus *focus);
+Window gr8_x11_focus_request (const Gr8X11Focus *focus,
+                              MetaX11Display   *display,
+                              Window            window,
+                              guint32           timestamp,
+                              gulong          (* reserve) (MetaX11Display *,
+                                                           Window,
+                                                           guint32));
+Window gr8_x11_focus_window (const Gr8X11Focus *focus);
+gboolean gr8_x11_focus_observe (const Gr8X11Focus *focus,
+                                Window            window,
+                                gulong            serial);
+gboolean gr8_x11_focus_try_recovery (const Gr8X11Focus *focus,
+                                    gulong            serial,
+                                    Window           *window);
+void gr8_x11_focus_apply_observed (const Gr8X11Focus *focus,
+                                  MetaX11Display   *display,
+                                  MetaWindow       *window,
+                                  void            (* apply) (MetaX11Display *,
+                                                             MetaWindow *));
+#pragma GCC visibility pop
+
 struct _MetaX11Display
 {
   GObject parent;
@@ -76,14 +104,7 @@ struct _MetaX11Display
   Window leader_window;
   Window timestamp_pinging_window;
 
-  /* The window and serial of the most recent FocusIn event. */
-  Window server_focus_window;
-  gulong server_focus_serial;
-
-  /* For windows we've focused that don't necessarily have an X window,
-   * like the no_focus_window or the stage X window. */
-  Window focus_xwindow;
-  gulong focus_serial;
+  Gr8X11Focus focus;
 
   /* This window holds the focus when we don't want to focus
    * any actual clients
@@ -142,16 +163,6 @@ struct _MetaX11Display
     GList *input_streams;
     GList *output_streams;
   } selection;
-
-  /* If true, server->focus_serial refers to us changing the focus; in
-   * this case, we can ignore focus events that have exactly focus_serial,
-   * since we take care to make another request immediately afterwards.
-   * But if focus is being changed by another client, we have to accept
-   * multiple events with the same serial.
-   */
-  guint focused_by_us : 1;
-
-  guint is_server_focus : 1;
 
   guint closing : 1;
 
@@ -229,11 +240,6 @@ MetaLogicalMonitor *meta_x11_display_xinerama_index_to_logical_monitor (MetaX11D
 
 void meta_x11_display_update_workspace_layout (MetaX11Display *x11_display);
 void meta_x11_display_update_workspace_names  (MetaX11Display *x11_display);
-
-void meta_x11_display_update_focus_window (MetaX11Display *x11_display,
-                                           Window          xwindow,
-                                           gulong          serial,
-                                           gboolean        focused_by_us);
 
 MetaDisplay * meta_x11_display_get_display (MetaX11Display *x11_display);
 
