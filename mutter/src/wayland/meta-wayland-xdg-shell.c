@@ -99,11 +99,12 @@ typedef struct
 #pragma GCC visibility push(hidden)
 void gr8_xdg_surface_geometry_reset (Gr8XdgSurfaceGeometry *state);
 MtkRectangle gr8_xdg_surface_geometry_get (const Gr8XdgSurfaceGeometry *state);
-gboolean gr8_xdg_surface_geometry_request (Gr8XdgSurfaceGeometry *state,
-                                            const MtkRectangle   *applied,
-                                            MtkRectangle         *requested);
-gboolean gr8_xdg_surface_geometry_resolve (Gr8XdgSurfaceGeometry *state,
-                                            MtkRectangle          rectangle);
+gboolean gr8_xdg_surface_geometry_request (Gr8XdgSurfaceGeometry        *state,
+                                            const Gr8PendingXdgGeometry *pending,
+                                            MtkRectangle               *requested);
+void gr8_xdg_surface_geometry_resolve (Gr8XdgSurfaceGeometry *state,
+                                       Gr8PendingXdgGeometry *pending,
+                                       MtkRectangle          rectangle);
 #pragma GCC visibility pop
 
 typedef struct _MetaWaylandXdgSurfacePrivate
@@ -972,6 +973,7 @@ apply_toplevel_size_hints (MetaWaylandXdgToplevel  *xdg_toplevel,
   Gr8PendingSizeHintsSnapshot requested =
     gr8_pending_size_hints_snapshot (&pending->pending_size_hints);
   unsigned int accepted = 0;
+  gboolean geometry_changed;
 
   if (requested.present)
     {
@@ -998,9 +1000,11 @@ apply_toplevel_size_hints (MetaWaylandXdgToplevel  *xdg_toplevel,
         }
     }
 
-  if ((accepted || pending->has_new_geometry) &&
+  geometry_changed = gr8_pending_xdg_geometry_changed (&pending->xdg_geometry);
+
+  if ((accepted || geometry_changed) &&
       gr8_xdg_toplevel_size_hints_apply (&xdg_toplevel->size_hints,
-                                         accepted, pending->has_new_geometry,
+                                         accepted, geometry_changed,
                                          window, meta_window_wayland_set_min_size,
                                          meta_window_wayland_set_max_size))
     meta_window_recalc_features (window);
@@ -1956,11 +1960,8 @@ xdg_surface_set_window_geometry (struct wl_client   *client,
       return;
     }
 
-  pending->has_new_geometry = TRUE;
-  pending->new_geometry.x = x;
-  pending->new_geometry.y = y;
-  pending->new_geometry.width = width;
-  pending->new_geometry.height = height;
+  gr8_pending_xdg_geometry_store (&pending->xdg_geometry,
+                                   (MtkRectangle) { x, y, width, height });
 }
 
 static void
@@ -2057,7 +2058,7 @@ meta_wayland_xdg_surface_post_apply_state (MetaWaylandSurfaceRole  *surface_role
   MtkRectangle new_geometry = { 0 };
 
   if (gr8_xdg_surface_geometry_request (&priv->geometry_state,
-                                         pending->has_new_geometry ? &pending->new_geometry : NULL,
+                                         &pending->xdg_geometry,
                                          &requested_geometry))
     {
       meta_wayland_shell_surface_determine_geometry (shell_surface,
@@ -2066,7 +2067,7 @@ meta_wayland_xdg_surface_post_apply_state (MetaWaylandSurfaceRole  *surface_role
 
       if (new_geometry.width == 0 || new_geometry.height == 0)
         {
-          if (pending->has_new_geometry)
+          if (gr8_pending_xdg_geometry_changed (&pending->xdg_geometry))
             {
               MetaWaylandSurface *surface =
                 meta_wayland_surface_role_get_surface (surface_role);
@@ -2091,8 +2092,9 @@ meta_wayland_xdg_surface_post_apply_state (MetaWaylandSurfaceRole  *surface_role
                                                      &new_geometry);
     }
 
-  if (gr8_xdg_surface_geometry_resolve (&priv->geometry_state, new_geometry))
-    pending->has_new_geometry = TRUE;
+  gr8_xdg_surface_geometry_resolve (&priv->geometry_state,
+                                    &pending->xdg_geometry,
+                                    new_geometry);
 }
 
 static void

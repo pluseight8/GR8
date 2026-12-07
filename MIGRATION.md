@@ -696,6 +696,12 @@ snapshot by value and publishes through the Rust owner after
 the native warning and fallback paths. Toplevel and popup callers
 keep their existing rectangle getter.
 
+Rust owns the pending XDG request in each Wayland surface transaction.
+Its merge preserves the stored rectangle when the incoming transaction
+only marks geometry dirty. The pending and applied owners exchange
+rectangle values inside Rust. Protocol validation and warnings retain
+their native order.
+
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -915,7 +921,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 10457 | 219151 | 4.55% |
+| Mutter core and backends | 10532 | 219162 | 4.59% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

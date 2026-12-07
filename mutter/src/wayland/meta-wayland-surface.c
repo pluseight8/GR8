@@ -442,7 +442,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
   state->buffer_damage = mtk_region_create ();
   wl_list_init (&state->frame_callback_list);
 
-  state->has_new_geometry = FALSE;
+  gr8_pending_xdg_geometry_clear (&state->xdg_geometry);
   gr8_pending_configure_ack_reset (&state->configure_ack);
   gr8_pending_size_hints_reset (&state->pending_size_hints);
 
@@ -578,12 +578,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
       to->background_blur_region_set = TRUE;
     }
 
-  if (from->has_new_geometry)
-    {
-      to->new_geometry = from->new_geometry;
-      to->has_new_geometry = TRUE;
-    }
-
+  gr8_pending_xdg_geometry_merge (&from->xdg_geometry, &to->xdg_geometry);
   gr8_pending_configure_ack_merge (&from->configure_ack, &to->configure_ack);
   gr8_pending_size_hints_merge (&from->pending_size_hints, &to->pending_size_hints);
 
@@ -695,6 +690,7 @@ meta_wayland_surface_state_finalize (GObject *object)
 static void
 meta_wayland_surface_state_init (MetaWaylandSurfaceState *state)
 {
+  gr8_pending_xdg_geometry_init (&state->xdg_geometry);
   meta_wayland_surface_state_set_default (state);
 }
 

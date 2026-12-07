@@ -331,15 +331,21 @@
   three additional fractional-scale checks. Four ELF/GIR pairs and
   the isolated Shell Super and swipe checks matched. The workspace
   passed 140 Rust tests.
-- Next action: move the pending XDG surface geometry, then continue with
-  the X11 display protocol owners.
+- Rust owns pending XDG geometry through surface commits. The source
+  probe matched 16,384 operations. Both builds passed 12 selected
+  native cases and four ELF/GIR comparisons. The size-hint wire
+  comparison matched 17 events through the two acknowledged commits.
+  The workspace passed 142 Rust tests. The isolated Shell Super
+  and swipe checks matched the reference.
+- Next action: publish the X11 sync alarm index, then continue with
+  the remaining X11 display protocol owners.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.55% |
+| Mutter core and backends | 4.59% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

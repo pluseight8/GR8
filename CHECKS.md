@@ -848,6 +848,9 @@ clipping, empty geometry fallback, and nested resets and applications
 during warnings. The native suites exercise invalid basic and
 subsurface geometry, surface reuse, popups and XWayland. Causal
 order is compared per client when several clients share a trace.
+The same probe covers pending request, reset, merge, derived dirty
+state and applied geometry. The size-hint probe checks the pending
+geometry used for bounds validation.
 
 ## Window compositor presentation
 
