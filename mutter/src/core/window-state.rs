@@ -11,6 +11,9 @@ mod window_feature_policy;
 #[path = "window-identity-metadata.rs"]
 mod window_identity_metadata;
 
+#[path = "window-gtk-identity.rs"]
+mod window_gtk_identity;
+
 #[path = "window-first-show.rs"]
 mod window_first_show;
 

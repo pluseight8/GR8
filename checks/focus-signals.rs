@@ -78,6 +78,8 @@ macro_rules! api {
 
 #[path = "tile-partner-signals.rs"]
 mod tile_partner_signals;
+#[path = "window-gtk-identity-signals.rs"]
+mod window_gtk_identity_signals;
 #[path = "window-stamp-signals.rs"]
 mod window_stamp_signals;
 #[path = "workspace-membership-signals.rs"]
@@ -377,6 +379,11 @@ pub unsafe extern "C" fn meta_context_start(context: Object, error: *mut Object)
             if mode == "icon-geometry" {
                 let display = (api().context_get_display)(context);
                 g_timeout_add(20, observe_icon_geometry, display);
+                return started;
+            }
+            if mode == "x11-gtk-identity" {
+                let display = (api().context_get_display)(context);
+                g_timeout_add(20, window_gtk_identity_signals::observe, display);
                 return started;
             }
             MODE.get_or_init(|| mode);
