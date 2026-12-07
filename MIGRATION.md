@@ -5,6 +5,9 @@
 The goal is a complete GNOME-derived desktop with all GR8-owned executable
 code in Rust. Keep GNOME 51.1 as the initial reference and preserve a runnable
 session during replacement. The project is still before its first release.
+The [roadmap](ROADMAP.md) tracks the order of the remaining ownership and
+desktop ports. The [progress checkpoint](PROGRESS.md) tracks the latest
+verified revision, test evidence and the next implementation slice.
 
 Import Mutter and Shell with full Git subtree history. A manifest alone would
 not carry local edits and ancestry. Importing every upstream at once would

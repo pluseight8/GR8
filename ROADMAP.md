@@ -1,0 +1,46 @@
+# GR8 migration roadmap
+
+The target is a functional GNOME fork with all own executable code in Rust.
+Upstream history and licenses apply to inherited implementations throughout
+the migration. The roadmap can change as ownership boundaries and test
+dependencies become clearer. [PROGRESS.md](PROGRESS.md) records the current
+checkpoint, and [MIGRATION.md](MIGRATION.md) records the implementation
+inventory and evidence.
+
+## Mutter state ownership
+
+1. **Display.** Start with focus operation generation and publication.
+   Follow with focus and user timestamps, pointer-rest and autoraise sources,
+   and deferred focus. Preserve distinct X11, Wayland and compositor time
+   contracts and revalidate owners after reentrant callbacks.
+2. **Window geometry.** Move live geometry, restore rectangles and their
+   commit-time ownership behind a single store. Keep pending Wayland commits
+   and XWayland configure operations distinct.
+3. **Workspace collection and membership.** Move the ordered collection,
+   active identity, membership and MRU through coherent transactions. The
+   layout, manager generations and work-area cache already have Rust owners.
+4. **Window lifecycle.** Move registration, visibility, unmanage and teardown
+   in stages that preserve object lifetimes and focus handoff on both backends.
+
+## Remaining compositor and desktop
+
+| Area | Dependency or validation gate |
+| --- | --- |
+| Mutter Core and Mtk | Finish remaining core providers, policies and geometry ownership. Preserve the public ABI and introspection while callers migrate. |
+| Wayland and XWayland | Preserve protocol behavior, synchronization, scale, activation and focus. Compare traces and client-visible results against the pinned reference. |
+| Input and display management | Verify physical input, output topology, rotation, scaling and hotplug in disposable test environments. |
+| Clutter and Cogl | Inventory scene, event and rendering contracts, then port independently verifiable pieces. Measure rendering parity and performance. |
+| St and GR8 Shell | Port widgets, layout and interaction in slices. Apply GNOME HIG and preserve accessibility, Overview, Super and workspace gestures. Track extension compatibility explicitly. |
+| System services | Inventory session, lock, login, portals and their privilege boundaries. Verify live session behavior and failure recovery in disposable VMs. |
+| Settings | Preserve existing settings and port the remaining panels and services. Check persistence, accessibility and interoperability. |
+| Developer tools, other components and apps | Inventory and port each maintained component. Record its callers, licenses and acceptance checks. |
+
+## Completion gates
+
+- Account for every inherited implementation until it is replaced and removed.
+  Track external system dependencies separately and audit intermediary build
+  outputs and executable scripts for remaining own non-Rust code.
+- Remove temporary compatibility code after its final callers migrate.
+- Verify a complete desktop with both window backends and existing GNOME
+  functionality. Complete functional, integration, regression, security and
+  performance audits. Confirm CI and update the documentation before completion.
