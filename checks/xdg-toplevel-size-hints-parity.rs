@@ -43,14 +43,39 @@ unsafe extern "C" {
     fn dlclose(handle: *mut c_void) -> c_int;
 }
 
-fn build_fixture() -> CString {
-    let path = "src/wayland/meta-wayland-xdg-shell.c";
+fn pinned_source(path: &str) -> String {
     let upstream = Command::new("git")
         .args(["show", &format!("{PIN}:{path}")])
         .output()
         .expect("read pinned source");
     assert!(upstream.status.success());
-    let upstream = String::from_utf8(upstream.stdout).expect("upstream source UTF-8");
+    String::from_utf8(upstream.stdout).expect("upstream source UTF-8")
+}
+
+fn build_fixture() -> CString {
+    let path = "src/wayland/meta-wayland-xdg-shell.c";
+    let upstream = pinned_source(path);
+    let upstream_surface = pinned_source("src/wayland/meta-wayland-surface.c");
+    let (_, reference_reset) = upstream_surface
+        .split_once("  state->has_new_min_size = FALSE;\n")
+        .expect("old reset begins");
+    let (reference_reset, _) = reference_reset
+        .split_once("\n\n  state->has_new_buffer_transform")
+        .expect("old reset ends");
+    let (_, reference_merge) = upstream_surface
+        .split_once("  if (from->has_new_min_size)\n")
+        .expect("old merge begins");
+    let (reference_merge, _) = reference_merge
+        .split_once("\n  if (from->scale > 0)")
+        .expect("old merge ends");
+    let reference_set = |bound| {
+        let boundary = format!("  pending->has_new_{bound}_size = TRUE;\n");
+        let (_, set) = upstream.split_once(&boundary).expect("old setter begins");
+        let (set, _) = set.split_once("\n}").expect("old setter ends");
+        format!(
+            "static void reference_set_{bound} (MetaWaylandSurfaceState *pending, int width, int height) {{\n{boundary}{set}\n}}\n"
+        )
+    };
     let (_, original_validation) = upstream
         .split_once("static gboolean\nis_new_size_hints_valid (")
         .expect("original validation");
@@ -76,6 +101,14 @@ fn build_fixture() -> CString {
     let (port_types, _) = port_types
         .split_once("\nstruct _MetaWaylandXdgToplevel\n")
         .expect("C boundary ends");
+    let port_surface = fs::read_to_string("mutter/src/wayland/meta-wayland-surface-private.h")
+        .expect("read GR8 pending state boundary");
+    let (_, pending_types) = port_surface
+        .split_once("/* Rust pending xdg_toplevel size hints boundary. */\n")
+        .expect("pending boundary starts");
+    let (pending_types, _) = pending_types
+        .split_once("\nstruct _MetaWaylandSurfaceState\n")
+        .expect("pending boundary ends");
 
     let dir = Path::new("build/xdg-toplevel-size-hints-parity");
     fs::create_dir_all(dir).expect("fixture directory");
@@ -84,10 +117,14 @@ fn build_fixture() -> CString {
     fs::write(
         &fixture,
         format!(
-            "{HEADER}{port_types}{MOCK}\nstatic gboolean\nis_new_size_hints_valid ({original_validation}\n\
+            "{HEADER}{pending_types}{STATE}{port_types}{MOCK}\nstatic gboolean\nis_new_size_hints_valid ({original_validation}\n\
              static void reference_apply (MetaWaylandXdgToplevel *xdg_toplevel, MetaWindow *window, MetaWaylandSurfaceState *pending)\n\
              {{\n gboolean update_min_size = FALSE;\n gboolean update_max_size = FALSE;\n{original_apply}\n\
-             static void\napply_toplevel_size_hints ({port_apply}\n{DRIVER}"
+             static void\napply_toplevel_size_hints ({port_apply}\n\
+             static void reference_reset (MetaWaylandSurfaceState *state) {{\n  state->has_new_min_size = FALSE;\n{reference_reset}\n}}\n\
+             static void reference_merge (MetaWaylandSurfaceState *from, MetaWaylandSurfaceState *to) {{\n  if (from->has_new_min_size)\n{reference_merge}\n}}\n\
+             {}{}{DRIVER}",
+            reference_set("min"), reference_set("max"),
         ),
     )
     .expect("write comparison fixture");
@@ -142,6 +179,40 @@ fn main() {
         unsafe { probe(original, steps.as_ptr(), events.as_mut_ptr()) };
         events
     };
+
+    let mut explicit = [Step::default(); STEPS];
+    explicit[0] = Step {
+        changes: 1,
+        minimum: Size {
+            width: 200,
+            height: 160,
+        },
+        ..Step::default()
+    };
+    explicit[1].changes = 2;
+    explicit[2].changes = 4 | 16;
+    explicit[3].changes = 16;
+    let expected = run(1, &explicit);
+    assert_eq!(
+        expected[1][0],
+        Event {
+            kind: 4,
+            width: 200,
+            height: 160
+        }
+    );
+    assert_eq!(
+        expected[1][1],
+        Event {
+            kind: 5,
+            width: 0,
+            height: 0
+        }
+    );
+    assert_eq!(expected[2], expected[1]);
+    assert_eq!(expected[3], [Event::default(); EVENTS]);
+    assert_eq!(run(0, &explicit), expected);
+
     let mut random = 0x9fad_11d5_c83a_569du64;
     const CASES: usize = 2048;
     for sequence in 0..CASES {
@@ -152,7 +223,7 @@ fn main() {
                 random ^= random << 17;
                 random as u32
             };
-            let changes = next() & 15;
+            let changes = next() & 31;
             let mut size = || Size {
                 width: ((next() % 5) * 100) as c_int,
                 height: ((next() % 5) * 80) as c_int,
@@ -173,7 +244,9 @@ fn main() {
     }
     // SAFETY: All fixture calls have ended.
     assert_eq!(unsafe { dlclose(library) }, 0);
-    println!("{CASES} sequences of {STEPS} xdg_toplevel size commits matched Mutter 51.1");
+    println!(
+        "{CASES} sequences of {STEPS} xdg_toplevel size requests, merges, and commits matched Mutter 51.1"
+    );
 }
 
 const HEADER: &str = r#"
@@ -183,9 +256,13 @@ typedef struct { int kind, width, height; } Event;
 typedef struct { int width, height; } Size;
 typedef struct { unsigned int changes; Size minimum, maximum, effective_minimum, effective_maximum; } Step;
 typedef struct { Step step; Event *events; unsigned int count; } MetaWindow;
+"#;
+
+const STATE: &str = r#"
 typedef struct {
   gboolean has_new_min_size, has_new_max_size, has_new_geometry;
   int new_min_width, new_min_height, new_max_width, new_max_height;
+  Gr8PendingSizeHints pending_size_hints;
 } MetaWaylandSurfaceState;
 "#;
 
@@ -232,25 +309,42 @@ const DRIVER: &str = r#"
 void run_size_hint_fixture (gboolean original, const Step steps[8], Event events[8][6]) {
   MetaWaylandXdgToplevel xdg_toplevel = { 0 };
   MetaWindow window = { 0 };
+  MetaWaylandSurfaceState queued = { 0 };
   void (*apply) (MetaWaylandXdgToplevel *, MetaWindow *, MetaWaylandSurfaceState *) =
     original ? reference_apply : apply_toplevel_size_hints;
 
-  if (!original)
+  if (!original) {
     gr8_xdg_toplevel_size_hints_init (&xdg_toplevel.size_hints);
+    gr8_pending_size_hints_reset (&queued.pending_size_hints);
+  }
   for (int step = 0; step < 8; step++) {
     const Step input = steps[step];
-    MetaWaylandSurfaceState pending = {
-      .has_new_min_size = (input.changes & 1) != 0,
-      .has_new_max_size = (input.changes & 2) != 0,
-      .has_new_geometry = (input.changes & 4) != 0,
-      .new_min_width = input.minimum.width,
-      .new_min_height = input.minimum.height,
-      .new_max_width = input.maximum.width,
-      .new_max_height = input.maximum.height,
-    };
+    MetaWaylandSurfaceState pending = { 0 };
+
+    if (original) {
+      if (input.changes & 16)
+        reference_reset (&queued);
+      if (input.changes & 1)
+        reference_set_min (&pending, input.minimum.width, input.minimum.height);
+      if (input.changes & 2)
+        reference_set_max (&pending, input.maximum.width, input.maximum.height);
+      reference_merge (&pending, &queued);
+    } else {
+      if (input.changes & 16)
+        gr8_pending_size_hints_reset (&queued.pending_size_hints);
+      gr8_pending_size_hints_reset (&pending.pending_size_hints);
+      if (input.changes & 1)
+        gr8_pending_size_hints_set (&pending.pending_size_hints, GR8_XDG_SIZE_HINTS_MINIMUM,
+                                    (Gr8XdgClientSize) { input.minimum.width, input.minimum.height });
+      if (input.changes & 2)
+        gr8_pending_size_hints_set (&pending.pending_size_hints, GR8_XDG_SIZE_HINTS_MAXIMUM,
+                                    (Gr8XdgClientSize) { input.maximum.width, input.maximum.height });
+      gr8_pending_size_hints_merge (&pending.pending_size_hints, &queued.pending_size_hints);
+    }
+    queued.has_new_geometry = (input.changes & 4) != 0;
     window = (MetaWindow) { input, events[step], 0 };
     xdg_toplevel.resource = (input.changes & 8) ? &window : NULL;
-    apply (&xdg_toplevel, &window, &pending);
+    apply (&xdg_toplevel, &window, &queued);
   }
   if (!original)
     gr8_xdg_toplevel_size_hints_finalize (&xdg_toplevel.size_hints);

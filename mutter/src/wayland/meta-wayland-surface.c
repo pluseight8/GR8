@@ -444,8 +444,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
 
   state->has_new_geometry = FALSE;
   state->has_acked_configure_serial = FALSE;
-  state->has_new_min_size = FALSE;
-  state->has_new_max_size = FALSE;
+  gr8_pending_size_hints_reset (&state->pending_size_hints);
 
   state->has_new_buffer_transform = FALSE;
   state->has_new_viewport_src_rect = FALSE;
@@ -591,19 +590,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
       to->has_acked_configure_serial = TRUE;
     }
 
-  if (from->has_new_min_size)
-    {
-      to->new_min_width = from->new_min_width;
-      to->new_min_height = from->new_min_height;
-      to->has_new_min_size = TRUE;
-    }
-
-  if (from->has_new_max_size)
-    {
-      to->new_max_width = from->new_max_width;
-      to->new_max_height = from->new_max_height;
-      to->has_new_max_size = TRUE;
-    }
+  gr8_pending_size_hints_merge (&from->pending_size_hints, &to->pending_size_hints);
 
   if (from->scale > 0)
     to->scale = from->scale;

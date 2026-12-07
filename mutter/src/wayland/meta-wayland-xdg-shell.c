@@ -113,12 +113,6 @@ typedef struct
   int storage[6];
 } Gr8XdgToplevelSizeHints;
 
-typedef struct
-{
-  int width;
-  int height;
-} Gr8XdgClientSize;
-
 enum
 {
   GR8_XDG_SIZE_HINTS_MINIMUM = 1,
@@ -458,9 +452,9 @@ xdg_toplevel_set_max_size (struct wl_client   *client,
       return;
     }
 
-  pending->has_new_max_size = TRUE;
-  pending->new_max_width = width;
-  pending->new_max_height = height;
+  gr8_pending_size_hints_set (&pending->pending_size_hints,
+                              GR8_XDG_SIZE_HINTS_MAXIMUM,
+                              (Gr8XdgClientSize) { width, height });
 }
 
 static void
@@ -491,9 +485,9 @@ xdg_toplevel_set_min_size (struct wl_client   *client,
       return;
     }
 
-  pending->has_new_min_size = TRUE;
-  pending->new_min_width = width;
-  pending->new_min_height = height;
+  gr8_pending_size_hints_set (&pending->pending_size_hints,
+                              GR8_XDG_SIZE_HINTS_MINIMUM,
+                              (Gr8XdgClientSize) { width, height });
 }
 
 static void
@@ -960,38 +954,27 @@ apply_toplevel_size_hints (MetaWaylandXdgToplevel  *xdg_toplevel,
                           MetaWindow              *window,
                           MetaWaylandSurfaceState *pending)
 {
+  Gr8PendingSizeHintsSnapshot requested =
+    gr8_pending_size_hints_snapshot (&pending->pending_size_hints);
   unsigned int accepted = 0;
 
-  if (pending->has_new_min_size || pending->has_new_max_size)
+  if (requested.present)
     {
-      unsigned int changed = 0;
-      Gr8XdgClientSize minimum;
-      Gr8XdgClientSize maximum;
-
-      if (pending->has_new_min_size)
+      if (!(requested.present & GR8_XDG_SIZE_HINTS_MINIMUM))
         {
-          changed |= GR8_XDG_SIZE_HINTS_MINIMUM;
-          minimum = (Gr8XdgClientSize) { pending->new_min_width,
-                                        pending->new_min_height };
-        }
-      else
-        {
-          meta_window_wayland_get_min_size (window, &minimum.width, &minimum.height);
+          meta_window_wayland_get_min_size (window, &requested.minimum.width,
+                                            &requested.minimum.height);
         }
 
-      if (pending->has_new_max_size)
+      if (!(requested.present & GR8_XDG_SIZE_HINTS_MAXIMUM))
         {
-          changed |= GR8_XDG_SIZE_HINTS_MAXIMUM;
-          maximum = (Gr8XdgClientSize) { pending->new_max_width,
-                                        pending->new_max_height };
-        }
-      else
-        {
-          meta_window_wayland_get_max_size (window, &maximum.width, &maximum.height);
+          meta_window_wayland_get_max_size (window, &requested.maximum.width,
+                                            &requested.maximum.height);
         }
 
       accepted = gr8_xdg_toplevel_size_hints_accept (&xdg_toplevel->size_hints,
-                                                     changed, minimum, maximum);
+                                                     requested.present,
+                                                     requested.minimum, requested.maximum);
       if (accepted == GR8_XDG_SIZE_HINTS_INVALID && xdg_toplevel->resource)
         {
           wl_resource_post_error (xdg_toplevel->resource,
