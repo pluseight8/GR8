@@ -28,61 +28,9 @@
 
 #include <errno.h>
 
-#include "compositor/compositor-private.h"
 #include "core/util-private.h"
 #include "core/window-private.h"
 #include "meta/workspace.h"
-
-static void
-close_dialog_response_cb (MetaCloseDialog         *dialog,
-                          MetaCloseDialogResponse  response,
-                          MetaWindow              *window)
-{
-  if (response == META_CLOSE_DIALOG_RESPONSE_FORCE_CLOSE)
-    meta_window_kill (window);
-  else
-    meta_window_ensure_close_dialog_timeout (window);
-}
-
-static void
-meta_window_maybe_ensure_close_dialog (MetaWindow *window)
-{
-  MetaDisplay *display;
-
-  if (window->close_dialog)
-    return;
-
-  display = window->display;
-  window->close_dialog = meta_compositor_create_close_dialog (display->compositor,
-                                                              window);
-  if (!window->close_dialog)
-    return;
-  g_signal_connect (window->close_dialog, "response",
-                    G_CALLBACK (close_dialog_response_cb), window);
-}
-
-void
-meta_window_show_close_dialog (MetaWindow *window)
-{
-  meta_window_maybe_ensure_close_dialog (window);
-
-  if (!window->close_dialog)
-    return;
-
-  meta_close_dialog_show (window->close_dialog);
-
-  if (window->display &&
-      !meta_compositor_get_current_window_drag (window->display->compositor) &&
-      window == meta_display_get_focus_window (window->display))
-    meta_close_dialog_focus (window->close_dialog);
-}
-
-void
-meta_window_hide_close_dialog (MetaWindow *window)
-{
-  if (window->close_dialog)
-    meta_close_dialog_hide (window->close_dialog);
-}
 
 void
 meta_window_check_alive (MetaWindow *window,
@@ -143,13 +91,4 @@ meta_window_kill (MetaWindow *window)
     }
 
   META_WINDOW_GET_CLASS (window)->kill (window);
-}
-
-void
-meta_window_free_delete_dialog (MetaWindow *window)
-{
-  if (window->close_dialog &&
-      meta_close_dialog_is_visible (window->close_dialog))
-    meta_close_dialog_hide (window->close_dialog);
-  g_clear_object (&window->close_dialog);
 }

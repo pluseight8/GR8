@@ -307,8 +307,7 @@ meta_display_handle_event (MetaDisplay        *display,
        * events go through, so fancy clutter dialogs can get to handle
        * all events.
        */
-      if (window->close_dialog &&
-          meta_close_dialog_is_visible (window->close_dialog))
+      if (meta_window_is_close_dialog_visible (window))
         return CLUTTER_EVENT_PROPAGATE;
     }
 

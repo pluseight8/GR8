@@ -91,6 +91,7 @@ jobs:
             checks/window-first-show-parity.rs checks/window-first-show-signals.rs checks/window-identity-parity.rs \
             checks/window-geometry-scale-parity.rs checks/workspace-layout-parity.rs \
             checks/window-auto-maximize-parity.rs checks/window-icon-geometry-parity.rs \
+            checks/window-close-dialog-parity.rs \
             checks/window-mapped-inhibition-parity.rs checks/window-presentation-parity.rs \
             checks/window-requested-geometry-parity.rs \
             checks/window-restore-ownership-parity.rs \
@@ -224,7 +225,7 @@ jobs:
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition sticky-focus \
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
-            window-auto-maximize window-first-show window-icon-geometry window-identity window-mapped-inhibition window-presentation \
+            window-auto-maximize window-close-dialog window-first-show window-icon-geometry window-identity window-mapped-inhibition window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
             x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request; do

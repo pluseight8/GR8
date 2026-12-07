@@ -419,14 +419,20 @@
   same 64-bit serial at the 2 ms wire delay across six live XWayland
   sessions. The new CI mode passed locally, along with five native cases
   per build, four ELF/GIR comparisons, 166 Rust tests and isolated Shell.
-- Next action: move the window close-dialog owner and popup grab stack.
+- Rust owns the close dialog, response connection and retry source.
+  The archive probe matched normal plugin effects and checked retry
+  replacement, retained dialog responses and retirement during show.
+  Eight Wayland and XWayland ping sessions matched. Four native cases
+  per build, four ELF/GIR comparisons, 166 Rust tests and isolated Shell
+  passed. The live ping probe uses Mutter's default plugin.
+- Next action: move the Wayland popup grab stack.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.32% |
+| Mutter core and backends | 5.43% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
