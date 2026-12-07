@@ -294,6 +294,12 @@ void gr8_display_repaint_laters_cancel (const Gr8DisplayRepaintLaters *state,
 #pragma GCC visibility pop
 
 typedef struct _Gr8DisplayWindowStamps Gr8DisplayWindowStamps;
+typedef struct _Gr8DisplayWaylandWindows Gr8DisplayWaylandWindows;
+
+typedef GSList *(* Gr8PrependWaylandWindows) (MetaWindow *const  *windows,
+                                              gsize               n_windows,
+                                              GSList             *list,
+                                              MetaListWindowsFlags flags);
 
 #pragma GCC visibility push(hidden)
 Gr8DisplayWindowStamps *gr8_display_window_stamps_new (void);
@@ -305,6 +311,16 @@ gboolean gr8_display_window_stamps_register (const Gr8DisplayWindowStamps *stamp
                                              MetaWindow                   *window);
 gboolean gr8_display_window_stamps_unregister (const Gr8DisplayWindowStamps *stamps,
                                                guint64                       stamp);
+Gr8DisplayWaylandWindows *gr8_display_wayland_windows_new (void);
+void gr8_display_wayland_windows_free (Gr8DisplayWaylandWindows *members);
+void gr8_display_wayland_windows_register (const Gr8DisplayWaylandWindows *members,
+                                            MetaWindow                     *window);
+void gr8_display_wayland_windows_unregister (const Gr8DisplayWaylandWindows *members,
+                                              MetaWindow                     *window);
+GSList *gr8_display_wayland_windows_prepend (const Gr8DisplayWaylandWindows *members,
+                                             GSList                        *list,
+                                             MetaListWindowsFlags           flags,
+                                             Gr8PrependWaylandWindows       prepend);
 #pragma GCC visibility pop
 
 typedef struct _MetaDisplayPrivate
@@ -323,6 +339,7 @@ typedef struct _MetaDisplayPrivate
   Gr8DisplayAutoraise autoraise;
   Gr8DisplayRepaintLaters repaint_laters;
   Gr8DisplayWindowStamps *window_stamps;
+  Gr8DisplayWaylandWindows *wayland_windows;
 
   Gr8ObservedWindow pointer_window;
   Gr8ObservedWindow focus_on_grab_dismissed;
@@ -469,6 +486,7 @@ meta_display_finalize (GObject *object)
   gr8_display_autoraise_finalize (&priv->autoraise);
   gr8_sticky_mouse_focus_finalize (&priv->mouse_focus);
   gr8_display_repaint_laters_finalize (&priv->repaint_laters);
+  g_clear_pointer (&priv->wayland_windows, gr8_display_wayland_windows_free);
   g_clear_pointer (&priv->window_stamps, gr8_display_window_stamps_free);
   gr8_observed_window_finalize (&priv->pointer_window);
   gr8_observed_window_finalize (&priv->focus_on_grab_dismissed);
@@ -1025,7 +1043,7 @@ meta_display_new (MetaContext  *context,
   meta_display_init_events (display);
 
   priv->window_stamps = gr8_display_window_stamps_new ();
-  display->wayland_windows = g_hash_table_new (NULL, NULL);
+  priv->wayland_windows = gr8_display_wayland_windows_new ();
 
   monitor_manager = meta_backend_get_monitor_manager (backend);
   g_signal_connect (monitor_manager, "monitors-changed-internal",
@@ -1117,6 +1135,29 @@ ptrcmp (gconstpointer a, gconstpointer b)
     return 0;
 }
 
+static gboolean
+window_matches_list_flags (MetaWindow          *window,
+                           MetaListWindowsFlags flags)
+{
+  return META_IS_WINDOW (window) && !window->unmanaging &&
+         (!window->override_redirect || (flags & META_LIST_INCLUDE_OVERRIDE_REDIRECT) != 0);
+}
+
+static GSList *
+prepend_wayland_windows (MetaWindow *const   *windows,
+                         gsize               n_windows,
+                         GSList             *list,
+                         MetaListWindowsFlags flags)
+{
+  for (gsize i = 0; i < n_windows; i++)
+    {
+      if (window_matches_list_flags (windows[i], flags))
+        list = g_slist_prepend (list, windows[i]);
+    }
+
+  return list;
+}
+
 /**
  * meta_display_list_windows:
  * @display: a #MetaDisplay
@@ -1132,44 +1173,32 @@ GSList*
 meta_display_list_windows (MetaDisplay          *display,
                            MetaListWindowsFlags  flags)
 {
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
   GSList *winlist;
   GSList *prev;
   GSList *tmp;
-  GHashTableIter iter;
-  gpointer key, value;
 
   winlist = NULL;
 
 #ifdef HAVE_XWAYLAND
   if (display->x11_display)
     {
+      GHashTableIter iter;
+      gpointer value;
+
       g_hash_table_iter_init (&iter, display->x11_display->xids);
-      while (g_hash_table_iter_next (&iter, &key, &value))
+      while (g_hash_table_iter_next (&iter, NULL, &value))
         {
           MetaWindow *window = value;
 
-          if (!META_IS_WINDOW (window) || window->unmanaging)
-            continue;
-
-          if (!window->override_redirect ||
-              (flags & META_LIST_INCLUDE_OVERRIDE_REDIRECT) != 0)
+          if (window_matches_list_flags (window, flags))
             winlist = g_slist_prepend (winlist, window);
         }
     }
 #endif
 
-  g_hash_table_iter_init (&iter, display->wayland_windows);
-  while (g_hash_table_iter_next (&iter, &key, &value))
-    {
-      MetaWindow *window = value;
-
-      if (!META_IS_WINDOW (window) || window->unmanaging)
-        continue;
-
-      if (!window->override_redirect ||
-          (flags & META_LIST_INCLUDE_OVERRIDE_REDIRECT) != 0)
-        winlist = g_slist_prepend (winlist, window);
-    }
+  winlist = gr8_display_wayland_windows_prepend (priv->wayland_windows, winlist,
+                                                 flags, prepend_wayland_windows);
 
   /* Uniquify the list, since both frame windows and plain
    * windows are in the hash
@@ -1262,7 +1291,7 @@ meta_display_close (MetaDisplay *display,
   /* Must be after all calls to meta_window_unmanage() since they
    * unregister windows
    */
-  g_hash_table_destroy (display->wayland_windows);
+  g_clear_pointer (&priv->wayland_windows, gr8_display_wayland_windows_free);
   g_clear_pointer (&priv->window_stamps, gr8_display_window_stamps_free);
 
   meta_display_shutdown_keys (display);
@@ -1791,14 +1820,18 @@ void
 meta_display_register_wayland_window (MetaDisplay *display,
                                       MetaWindow  *window)
 {
-  g_hash_table_add (display->wayland_windows, window);
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  gr8_display_wayland_windows_register (priv->wayland_windows, window);
 }
 
 void
 meta_display_unregister_wayland_window (MetaDisplay *display,
                                         MetaWindow  *window)
 {
-  g_hash_table_remove (display->wayland_windows, window);
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  gr8_display_wayland_windows_unregister (priv->wayland_windows, window);
 }
 
 MetaWindow*

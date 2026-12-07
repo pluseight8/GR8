@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `72b94af4b6ca2664ef61b5144d2ef4aef901d2d3`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47878322827)
-  passed both jobs for first-show maximization. The earlier
+- Latest hosted-green revision: `8f5a19286927997052a60ef5876d3f11a8329cbf`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47879528503)
+  passed both jobs for committed Wayland size hints. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -177,6 +177,11 @@
   redundant Rust storage finalizer is removed. Native Wayland resource
   finalization still runs and the Arch build no longer emits
   `dropping_copy_types` for the owner.
+- Rust owns managed Wayland membership. The differential probe matched
+  65,536 lists and the mixed client observer checks Wayland and XWayland
+  through the same public enumeration. The workspace passed 125 Rust tests.
+  Both builds passed 14 selected native cases and four ELF/GIR matches.
+  The isolated Shell Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -186,15 +191,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the display's Wayland window index and live edge
-  constraints, then continue with window queue ownership.
+- Next action: move live edge constraints and the applied geometry scale,
+  then continue with window and display queue ownership.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.91% |
+| Mutter core and backends | 3.94% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

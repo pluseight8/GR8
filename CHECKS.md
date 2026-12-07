@@ -766,6 +766,14 @@ A native observer checks three managed windows, the borrowed stamp
 lookup before and after unmanage, and the original enumeration order.
 The XWayland run also verifies the separate XID lookup.
 
+## Managed Wayland window collection
+
+The collection probe compares 65,536 ordered lists against the original
+code across membership churn, XID aliases, override-redirect filtering
+and equal MRU positions. The mixed live scenario lists two Wayland
+windows and one XWayland window in the same compositor and verifies that
+closing the first Wayland window leaves both other identities accessible.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered

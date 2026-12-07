@@ -1161,6 +1161,7 @@ gr8_workarea = custom_target('gr8-workarea',
   input: 'core/work-area-ffi.rs',
   output: 'libgr8-workarea.a',
   depend_files: gr8_geometry + files(
+    'core/display-wayland-windows.rs',
     'core/display-window-stamps.rs',
     'core/work-area-cache.rs',
     'core/workspace-members.rs',

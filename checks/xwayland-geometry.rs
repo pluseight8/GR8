@@ -1087,20 +1087,28 @@ fn check_focus_reentry(connection: &Connection) {
         let warmup = Client::open(connection, SizeHints::default(), 200, 160);
         warmup.wait_for("tile setup window managed", |_| true);
     }
-    let titles = [c"GR8 Focus A", c"GR8 Focus B", c"GR8 Focus C"];
-    let mut windows = titles.map(|title| {
-        let client = Client::open(connection, SizeHints::default(), 300, 240);
-        let mut delete = connection.atom(c"WM_DELETE_WINDOW");
-        // SAFETY: Xlib copies the title and protocol from storage valid for
-        // these calls. The window belongs to the live local connection.
-        unsafe {
-            XStoreName(connection.0, client.id, title.as_ptr());
-            assert_ne!(XSetWMProtocols(connection.0, client.id, &mut delete, 1), 0);
-            XSync(connection.0, 0);
-        }
-        client.wait_for("focus candidate mapped", |_| true);
-        Some(client)
-    });
+    let titles: &[&CStr] =
+        if std::env::var("GR8_FOCUS_TRACE").as_deref() == Ok("window-registry-mixed") {
+            &[c"GR8 Focus B"]
+        } else {
+            &[c"GR8 Focus A", c"GR8 Focus B", c"GR8 Focus C"]
+        };
+    let mut windows: Vec<_> = titles
+        .iter()
+        .map(|title| {
+            let client = Client::open(connection, SizeHints::default(), 300, 240);
+            let mut delete = connection.atom(c"WM_DELETE_WINDOW");
+            // SAFETY: Xlib copies the title and protocol from storage valid for
+            // these calls. The window belongs to the live local connection.
+            unsafe {
+                XStoreName(connection.0, client.id, title.as_ptr());
+                assert_ne!(XSetWMProtocols(connection.0, client.id, &mut delete, 1), 0);
+                XSync(connection.0, 0);
+            }
+            client.wait_for("focus candidate mapped", |_| true);
+            Some(client)
+        })
+        .collect();
 
     let protocols = connection.atom(c"WM_PROTOCOLS");
     let delete = connection.atom(c"WM_DELETE_WINDOW");

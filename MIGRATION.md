@@ -742,6 +742,7 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | Deferred grab focus | A separate [ObservedWindow](mutter/src/core/observed-window.rs) owns the deferred target and its unmanaging handler. GObject delivers the signal and performs the focus effect. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. |
 | Deferred work areas and fullscreen coverage | [RepaintLaters](mutter/src/core/display-repaint-laters.rs) coalesces each phase and clears the running registration before the original effects. Close detaches both registrations in work-area then fullscreen order. The native `MetaLaters` dispatcher keeps the original phases. The work-area diagnostic now runs after registration so a logging callback observes the pending phase. |
 | Window stamp registry | [WindowStamps](mutter/src/core/display-window-stamps.rs) owns the map from the internal 64-bit stamp to the borrowed managed window. It copies the immutable key and removes the entry between `unmanaging` and `unmanaged`. Window enumeration, XID lookup, the display's public stable sequence and the capture ID retain their existing owners. |
+| Wayland window registry | [WaylandWindows](mutter/src/core/display-wayland-windows.rs) owns the managed Wayland membership set. Enumeration uses a temporary identity snapshot, applies existing visibility filters, sorts by pointer, removes aliases and applies the optional stable MRU sort. The X11 index retains its original ownership and participates in the same enumeration. |
 
 The display runs the GObject effects. The Rust emission scope stores only
 the prior flag across the callback.
@@ -780,6 +781,12 @@ it. The release callback still clears the live slot after the native focus
 effect. Replacing the slot synchronously inside that focus effect is outside
 the tested transition sequence.
 
+The managed XID table also drives X11 display disposal. It captures
+references in GLib bucket iteration order, with a reference per client,
+frame or user-time alias. Window unmanage can emit synchronous callbacks
+while that snapshot is consumed. A later registry port must account for
+this ordering separately from sorted public window enumeration.
+
 ## Rust source by component
 
 The inventory counts nonblank physical lines in Git-tracked, first-party
@@ -802,7 +809,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 8914 | 218833 | 3.91% |
+| Mutter core and backends | 8986 | 218860 | 3.94% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

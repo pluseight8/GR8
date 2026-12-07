@@ -306,8 +306,8 @@ unsafe extern "C" fn run_probe(display: Object) -> c_int {
             tile_partner_signals::run(display, windows);
             return 0;
         }
-        if mode() == "window-stamps" {
-            window_stamp_signals::run(display, windows);
+        if matches!(mode(), "window-stamps" | "window-registry-mixed") {
+            window_stamp_signals::run(display, windows, mode() == "window-registry-mixed");
             return 0;
         }
         if let Some(scenario) = mode().strip_prefix("workspace-") {

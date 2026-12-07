@@ -127,7 +127,7 @@ unsafe extern "C" fn unmanaged(window: Object, _: Object) {
     }
 }
 
-pub(super) unsafe fn run(display: Object, windows: [Object; 3]) {
+pub(super) unsafe fn run(display: Object, windows: [Object; 3], mixed: bool) {
     // SAFETY: Mutter invokes this probe on its owning thread with all windows
     // still managed. The reference around each window spans nested iteration.
     unsafe {
@@ -137,21 +137,28 @@ pub(super) unsafe fn run(display: Object, windows: [Object; 3]) {
         }
         let identities = windows.map(|window| identify(display, window));
         let listed = listed_windows(display);
-        assert!(
-            identities
-                .windows(2)
-                .all(|pair| pair[0].stable_sequence < pair[1].stable_sequence)
-        );
-        assert!(
-            identities
-                .windows(2)
-                .all(|pair| pair[0].id.wrapping_add(1) == pair[1].id)
-        );
-        assert!(
-            identities
-                .windows(2)
-                .all(|pair| pair[0].stamp < pair[1].stamp)
-        );
+        if mixed {
+            assert_eq!(
+                identities.map(|entry| entry.xid.is_some()),
+                [false, true, false]
+            );
+        } else {
+            assert!(
+                identities
+                    .windows(2)
+                    .all(|pair| pair[0].stable_sequence < pair[1].stable_sequence)
+            );
+            assert!(
+                identities
+                    .windows(2)
+                    .all(|pair| pair[0].id.wrapping_add(1) == pair[1].id)
+            );
+            assert!(
+                identities
+                    .windows(2)
+                    .all(|pair| pair[0].stamp < pair[1].stamp)
+            );
+        }
         for identity in identities {
             assert!(listed.contains(&identity.window));
             assert_eq!(
@@ -167,7 +174,7 @@ pub(super) unsafe fn run(display: Object, windows: [Object; 3]) {
         }
         assert!((api().display_lookup_stack_id)(display, u64::MAX).is_null());
 
-        let target = identities[1];
+        let target = identities[usize::from(!mixed)];
         PROBE.set(Some(Probe { display, target }));
         STAGE.set(0);
         connect(target.window, c"unmanaging", unmanaging as *const c_void);
@@ -181,17 +188,30 @@ pub(super) unsafe fn run(display: Object, windows: [Object; 3]) {
         }
         assert_eq!(STAGE.get(), 2);
         PROBE.set(None);
-        assert!(!listed_windows(display).contains(&target.window));
-        for identity in [identities[0], identities[2]] {
+        let listed = listed_windows(display);
+        assert!(!listed.contains(&target.window));
+        for identity in identities
+            .into_iter()
+            .filter(|entry| entry.window != target.window)
+        {
+            assert!(listed.contains(&identity.window));
             assert_eq!(
                 (api().display_lookup_stack_id)(display, identity.stamp),
                 identity.window
             );
+            if let Some(xid) = identity.xid {
+                assert_eq!(
+                    (api().display_lookup_stack_id)(display, xid),
+                    identity.window
+                );
+            }
         }
         for window in windows {
             g_object_unref(window);
         }
-        let backend = if target.xid.is_some() {
+        let backend = if mixed {
+            "mixed"
+        } else if target.xid.is_some() {
             "xwayland"
         } else {
             "wayland"

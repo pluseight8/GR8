@@ -68,7 +68,7 @@ jobs:
             checks/{constraint,constraint-geometry,monitor-selection,rectangle,transform,window-state}-parity.rs \
             checks/click-focus-parity.rs \
             checks/display-focus-state-parity.rs checks/display-repaint-laters-parity.rs \
-            checks/display-window-stamp-parity.rs checks/window-stamp-signals.rs \
+            checks/display-window-stamp-parity.rs checks/display-wayland-window-parity.rs checks/window-stamp-signals.rs \
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/modal-focus-parity.rs \
@@ -195,7 +195,8 @@ jobs:
           GSETTINGS_BACKEND: memory
         run: |
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
-          for probe in click-focus constraint constraint-geometry display-repaint-laters display-window-stamp \
+          for probe in click-focus constraint constraint-geometry display-repaint-laters \
+            display-wayland-window display-window-stamp \
             focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement pointer-rest sticky-focus \
             window-state window-dispatch window-geometry window-auto-maximize window-icon-geometry window-mapped-inhibition \
@@ -427,9 +428,9 @@ jobs:
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
-                tile-partner window-stamps icon-geometry requested-geometry x11-suspend; do
+                tile-partner window-stamps window-registry-mixed icon-geometry requested-geometry x11-suspend; do
                 case "$mode:$backend" in
-                  *-geometry:wayland|x11-suspend:wayland) continue ;;
+                  *-geometry:wayland|x11-suspend:wayland|window-registry-mixed:wayland) continue ;;
                 esac
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/gr8-icon-ready-*
@@ -456,7 +457,9 @@ jobs:
               --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" "${options[@]}"
           ) > "$log-observer.log" 2>&1 &
           compositor=$!
+          wayland_client=
           cleanup() {
+            if [[ -n "$wayland_client" ]]; then kill "$wayland_client" 2>/dev/null || true; fi
             kill "$compositor" 2>/dev/null || true
             wait "$compositor" 2>/dev/null || true
           }
@@ -494,6 +497,13 @@ jobs:
             kill -0 "$compositor"
             grep '^suspend-state ' "$log-observer.log" > "$log-suspend.log"
             test "$(wc -l < "$log-suspend.log")" -eq 8
+          elif [[ "$2" == window-registry-mixed ]]; then
+            build/focus-client/debug/examples/wayland-config-trace > "$log-wayland-wire.log" 2>&1 &
+            wayland_client=$!
+            "$client" > "$log-xwayland-wire.log" 2>&1
+            wait "$wayland_client"
+            wayland_client=
+            grep -Fxq "window stamps mixed live=3 unmanaging=present unmanaged=absent" "$log-observer.log"
           else
             "$client" > "$log-wire.log" 2>&1
           fi
