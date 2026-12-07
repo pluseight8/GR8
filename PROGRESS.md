@@ -2,12 +2,11 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `b1a18a987975b69c6a29f714fc5926b0887b67bc`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47858231666)
-  passed both the Rust and native jobs for the continuous migration
-  checkpoint. It carries the verified workspace cache implementation.
-- Active stage: Display State Ownership. Pointer-rest and deferred grab focus
-  are the next ownership boundaries.
+- Latest hosted-green revision: `a863d9f0892a9326ecd695727e5ca6b563d21508`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47860354726)
+  passed both the Rust and native jobs for the clock ownership increment.
+- Active stage: Display State Ownership. Deferred grab focus is the next
+  ownership boundary.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -30,22 +29,34 @@
   comparison, and seven selected native scenarios. The replacement and
   destroyed-target case matched on both protocols. The isolated Shell Super
   and workspace swipe checks matched the reference.
-- Open: pointer-rest and deferred focus. Window geometry and workspace
-  collection ownership follow in [ROADMAP.md](ROADMAP.md).
+- The [autoraise run](https://github.com/pluseight8/GR8/actions/runs/47862715990)
+  found an overbroad C extraction in the clock probe. The clock and workspace
+  focus probes now extract only the relevant declarations and provide the
+  new accessor in their fixture. The full native differential probe step
+  passed locally with those fixes and the pointer-rest owner.
+- The pointer-rest source and optional strong window reference now belong
+  to Rust. The private GLib comparison matched eight ordinary traces and
+  passed three lifetime scenarios, including two source-destruction fixes.
+  Five native scenarios and a separate XWayland pointer-rest case passed on
+  both builds, along with ABI/GIR. The isolated Shell Super and workspace
+  swipe checks matched the reference. The hosted jobs verify the published
+  increment.
+- Open: deferred grab focus, pointer-window observation and sticky mouse
+  focus. Window geometry and workspace collection ownership follow in
+  [ROADMAP.md](ROADMAP.md).
 - Known limits: no physical input or output verification in the latest stage.
   Cache and reference geometry probes ran under sanitizers, while the full
   display server used its normal build. Miri was unavailable. The upstream
   work-area reentry abort is tracked separately from ordinary parity checks.
-- Next action: move the pointer-rest source and its payload lifetime into
-  Rust. Compare cancellation, replacement, timeout completion, target
-  removal and existing sloppy-focus sequences before moving deferred focus.
+- Next action: move the pending deferred-grab target and its signal handler
+  as one owner and run the nested real-grab focus comparison on both backends.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 2.99% |
+| Mutter core and backends | 3.08% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

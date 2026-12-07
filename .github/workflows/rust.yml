@@ -68,7 +68,7 @@ jobs:
             checks/config-ownership-parity.rs checks/tile-partner-signals.rs \
             checks/work-area-cache-parity.rs checks/workspace-work-area.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
-            checks/placement-parity.rs checks/window-dispatch-parity.rs \
+            checks/placement-parity.rs checks/pointer-rest-parity.rs checks/window-dispatch-parity.rs \
             checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
@@ -179,7 +179,7 @@ jobs:
         run: |
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry focus-activation focus-appearance focus-selection \
-            modal-focus monitor-selection placement \
+            modal-focus monitor-selection placement pointer-rest \
             window-state window-dispatch window-geometry workspace-layout workspace-lifecycle; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"

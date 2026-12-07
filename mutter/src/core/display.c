@@ -139,6 +139,41 @@ gboolean gr8_display_focus_state_take_notification (const Gr8DisplayFocusState *
 
 typedef struct
 {
+  gsize storage[3];
+} Gr8PointerRest;
+
+typedef struct
+{
+  int x;
+  int y;
+} Gr8PointerPosition;
+
+typedef struct
+{
+  guint (* attach) (GSourceFunc, gpointer, GDestroyNotify);
+  gboolean (* remove) (guint);
+  GDesktopFocusMode (* mode) (void);
+  gboolean (* unmanaging) (MetaWindow *);
+  Gr8PointerPosition (* position) (MetaDisplay *);
+  gboolean (* has_pointer) (MetaWindow *);
+  void (* focus) (MetaDisplay *, MetaWindow *);
+} Gr8PointerRestServices;
+
+static const Gr8PointerRestServices pointer_rest_services;
+
+#pragma GCC visibility push(hidden)
+void gr8_pointer_rest_init (Gr8PointerRest               *timer,
+                            const Gr8PointerRestServices *services);
+void gr8_pointer_rest_queue (const Gr8PointerRest *timer,
+                             MetaDisplay          *display,
+                             MetaWindow           *window,
+                             int                   x,
+                             int                   y);
+void gr8_pointer_rest_shutdown (const Gr8PointerRest *timer);
+#pragma GCC visibility pop
+
+typedef struct
+{
   guint32 private_storage[2];
 } Gr8DisplayTimestamps;
 
@@ -192,6 +227,7 @@ typedef struct _MetaDisplayPrivate
 
   Gr8DisplayFocusState focus_state;
   Gr8DisplayTimestamps timestamps;
+  Gr8PointerRest pointer_rest;
 
   Gr8DisplayAutoraise autoraise;
 
@@ -346,6 +382,7 @@ meta_display_finalize (GObject *object)
   MetaDisplay *display = META_DISPLAY (object);
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
+  gr8_pointer_rest_shutdown (&priv->pointer_rest);
   meta_display_remove_autoraise_callback (display);
   gr8_display_autoraise_finalize (&priv->autoraise);
   gr8_display_focus_state_finalize (&priv->focus_state);
@@ -672,6 +709,7 @@ meta_display_init (MetaDisplay *display)
   gr8_display_focus_state_init (&priv->focus_state);
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
   gr8_display_autoraise_init (&priv->autoraise);
+  gr8_pointer_rest_init (&priv->pointer_rest, &pointer_rest_services);
 }
 
 static void
@@ -1093,6 +1131,7 @@ void
 meta_display_close (MetaDisplay *display,
                     guint32      timestamp)
 {
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
   MetaBackend *backend = backend_from_display (display);
   ClutterActor *stage = meta_backend_get_stage (backend);
   MetaCompositor *compositor;
@@ -1115,7 +1154,7 @@ meta_display_close (MetaDisplay *display,
 
   meta_display_remove_autoraise_callback (display);
 
-  g_clear_handle_id (&display->focus_timeout_id, mtk_source_remove);
+  gr8_pointer_rest_shutdown (&priv->pointer_rest);
 
   compositor = meta_display_get_compositor (display);
   laters = meta_compositor_get_laters (compositor);
@@ -3705,14 +3744,6 @@ meta_display_flush_queued_window (MetaDisplay   *display,
     }
 }
 
-typedef struct
-{
-  MetaDisplay *display;
-  MetaWindow *window;
-  int pointer_x;
-  int pointer_y;
-} MetaFocusData;
-
 typedef enum
 {
   GR8_POINTER_NONE,
@@ -3731,18 +3762,6 @@ typedef struct
   gboolean changes_on_rest;
 } Gr8PointerEnter;
 
-typedef struct
-{
-  int x;
-  int y;
-} Gr8PointerPosition;
-
-typedef struct
-{
-  Gr8PointerAction action;
-  Gr8PointerPosition position;
-} Gr8PointerRestDecision;
-
 G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_CLICK == 0);
 G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_SLOPPY == 1);
 G_STATIC_ASSERT (G_DESKTOP_FOCUS_MODE_MOUSE == 2);
@@ -3759,21 +3778,6 @@ Gr8PointerAction gr8_focus_pointer_target (int      mode,
                                           gboolean override_redirect,
                                           gboolean desktop,
                                           gboolean has_focus);
-
-__attribute__ ((visibility ("hidden")))
-Gr8PointerRestDecision gr8_focus_pointer_rest (int                 mode,
-                                               gboolean            target_unmanaging,
-                                               Gr8PointerPosition   previous,
-                                               Gr8PointerPosition (*position) (gpointer),
-                                               gboolean           (*has_pointer) (gpointer),
-                                               gpointer             context);
-
-static void
-meta_focus_data_free (MetaFocusData *focus_data)
-{
-  g_clear_object (&focus_data->window);
-  g_free (focus_data);
-}
 
 static gboolean
 focus_mouse_mode (MetaDisplay *display,
@@ -3825,10 +3829,9 @@ focus_mouse_mode (MetaDisplay *display,
 }
 
 static Gr8PointerPosition
-sample_pointer_position (gpointer data)
+sample_pointer_position (MetaDisplay *display)
 {
-  MetaFocusData *focus_data = data;
-  MetaBackend *backend = backend_from_display (focus_data->display);
+  MetaBackend *backend = backend_from_display (display);
   MetaCursorTracker *cursor_tracker = meta_backend_get_cursor_tracker (backend);
   graphene_point_t point;
 
@@ -3838,56 +3841,44 @@ sample_pointer_position (gpointer data)
 }
 
 static gboolean
-rest_target_has_pointer (gpointer data)
+rest_target_unmanaging (MetaWindow *window)
 {
-  MetaFocusData *focus_data = data;
-
-  return !focus_data->window || meta_window_has_pointer (focus_data->window);
+  return window->unmanaging;
 }
 
-static gboolean
-focus_on_pointer_rest_callback (gpointer data)
+static void
+focus_on_pointer_rest (MetaDisplay *display,
+                       MetaWindow  *window)
 {
-  MetaFocusData *focus_data = data;
-  MetaWindow *window = focus_data->window;
-  MetaDisplay *display = focus_data->display;
-  g_autoptr (GObject) hold_display = g_object_ref (G_OBJECT (display));
-  guint timeout_id = display->focus_timeout_id;
-  Gr8PointerPosition previous = { focus_data->pointer_x, focus_data->pointer_y };
-  Gr8PointerRestDecision decision;
-
-  decision = gr8_focus_pointer_rest (meta_prefs_get_focus_mode (),
-                                     window && window->unmanaging,
-                                     previous, sample_pointer_position,
-                                     rest_target_has_pointer, focus_data);
-
-  switch (decision.action)
-    {
-    case GR8_POINTER_WAIT_FOR_REST:
-      focus_data->pointer_x = decision.position.x;
-      focus_data->pointer_y = decision.position.y;
-      return G_SOURCE_CONTINUE;
-    case GR8_POINTER_FOCUS:
-      focus_mouse_mode (display, window,
-                        meta_display_get_current_time_roundtrip (display));
-      break;
-    case GR8_POINTER_NONE:
-      break;
-    default:
-      g_assert_not_reached ();
-    }
-
-  /* A focus signal may install another pointer-rest timeout. */
-  if (display->focus_timeout_id == timeout_id)
-    display->focus_timeout_id = 0;
-  return G_SOURCE_REMOVE;
+  focus_mouse_mode (display, window,
+                    meta_display_get_current_time_roundtrip (display));
 }
 
 /* The interval, in milliseconds, we use in focus-follows-mouse
  * mode to check whether the pointer has stopped moving after a
  * crossing event.
  */
-#define FOCUS_TIMEOUT_DELAY 25
+static guint
+attach_pointer_rest_source (GSourceFunc    callback,
+                            gpointer       data,
+                            GDestroyNotify destroy)
+{
+  guint source = mtk_timeout_add_full (G_PRIORITY_DEFAULT, 25,
+                                      callback, data, destroy);
+
+  mtk_source_set_name_by_id (source, "[mutter] focus_on_pointer_rest_callback");
+  return source;
+}
+
+static const Gr8PointerRestServices pointer_rest_services = {
+  .attach = attach_pointer_rest_source,
+  .remove = mtk_source_remove,
+  .mode = meta_prefs_get_focus_mode,
+  .unmanaging = rest_target_unmanaging,
+  .position = sample_pointer_position,
+  .has_pointer = meta_window_has_pointer,
+  .focus = focus_on_pointer_rest,
+};
 
 static void
 queue_pointer_rest_callback (MetaDisplay *display,
@@ -3895,27 +3886,9 @@ queue_pointer_rest_callback (MetaDisplay *display,
                              int          pointer_x,
                              int          pointer_y)
 {
-  MetaFocusData *focus_data;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  focus_data = g_new (MetaFocusData, 1);
-  focus_data->display = display;
-  focus_data->window = NULL;
-  focus_data->pointer_x = pointer_x;
-  focus_data->pointer_y = pointer_y;
-
-  if (window)
-    focus_data->window = g_object_ref (window);
-
-  g_clear_handle_id (&display->focus_timeout_id, mtk_source_remove);
-
-  display->focus_timeout_id =
-    mtk_timeout_add_full (G_PRIORITY_DEFAULT,
-                          FOCUS_TIMEOUT_DELAY,
-                          focus_on_pointer_rest_callback,
-                          focus_data,
-                          (GDestroyNotify) meta_focus_data_free);
-  mtk_source_set_name_by_id (display->focus_timeout_id,
-                             "[mutter] focus_on_pointer_rest_callback");
+  gr8_pointer_rest_queue (&priv->pointer_rest, display, window, pointer_x, pointer_y);
 }
 
 static void

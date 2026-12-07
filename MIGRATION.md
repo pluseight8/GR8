@@ -655,7 +655,7 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | Focus generation, emission scope and pending publication | [DisplayFocusState](mutter/src/core/display-focus-state.rs) owns all three values in aligned inline storage initialized and finalized by the display. The former C fields were removed. The dispatcher reads the live Rust generation after each native effect. |
 | `focus_window` and backend focus | [MetaDisplay](mutter/src/core/display-private.h) observes a managed window identity. Dispatch holds temporary references to old and new targets. Backend handoff uses the Wayland seat or X11 focus and can synchronously reenter. |
 | `last_focus_time`, `last_user_time` | [DisplayTimestamps](mutter/src/core/focus-activation.rs) owns both values, replaces their C fields, and handles focus timestamp selection and advancing user time. [Wayland activation](mutter/src/wayland/meta-wayland-activation.c) still compares the user timestamp as an unsigned value. X11 policy retains its distinct wraparound comparison. |
-| `focus_timeout_id`, pointer-window identity and `mouse_focus` | The GLib source owns the pointer-rest payload and its optional strong window reference. Display state watches pointer and sticky-focus targets through unmanaging handlers, position samples and an idle source. Move each source ID with its payload and cancel only that source after reentry. |
+| Pending pointer-rest source and target | [PointerRest](mutter/src/core/pointer-rest.rs) owns the pending registration. Its GSource retains the Rust payload, including the sampled position and optional strong window reference. The former C source ID and payload were removed. The separate pointer-window and sticky mouse focus observers still use native signal handlers and an idle source. |
 | Pending autoraise source and target | [AutoraiseState](mutter/src/core/display-autoraise.rs) owns the source ID and observed window together. The former C fields were removed. The display binds the native Mtk timer and window unmanage cancels it. Only the matching source and target can consume a registration before any stack or pointer effects. |
 | `focus_on_grab_dismissed` and X11 deferred handoff | The display observes the deferred grab target through an unmanaging signal. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. Transfer the display slot independently of that protocol state. |
 
@@ -675,6 +675,13 @@ after the focus diagnostic, which can reenter. Native code still owns the
 round trip, window traversal and notifications. The maintained `gnome-51`
 revision `a9b9d117e975d493e3a649ca0d55d6e8e5507c7b` has the same display
 and backend timestamp contracts as the 51.1 reference.
+
+Pointer-rest claims a replacement before removing the old source. A weak
+notification caused by dropping the old target can queue a newer request.
+The newer request keeps the slot and the superseded allocation is released
+without being attached. Shutdown retires the slot before native removal.
+Mtk attaches and removes sources on the same thread-default compositor
+context. This migration retains that context contract.
 
 ## Rust source by component
 
@@ -698,7 +705,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 6737 | 218570 | 2.99% |
+| Mutter core and backends | 6938 | 218546 | 3.08% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

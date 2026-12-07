@@ -459,6 +459,16 @@ test replaces the pending target and destroys its window before the timeout
 on both Wayland and XWayland. Both reference sessions and both GR8 sessions
 completed with the same outcome.
 
+The pointer-rest owner probe uses real GLib sources and GObject references
+in a private thread-default context. Eight ordinary traces match the pinned
+C source. The directed tests verify that completion retains a replacement
+queued by focus, that the latest request wins when releasing an old target
+synchronously queues a new one, and that shutdown refuses a request from
+source destruction. The original C can leave an extra registered timeout
+in the latter two cases. The native Wayland test retains its pointer and
+keyboard focus assertions. The XWayland comparison checks the same delayed
+and eventual keyboard focus transitions.
+
 The Rust observer and clients run a normal transition and four synchronous
 reentry probes in both native compositors with Wayland and XWayland. The
 validator checks the display and window notification order, all three
