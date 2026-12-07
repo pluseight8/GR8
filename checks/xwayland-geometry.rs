@@ -1329,6 +1329,71 @@ fn check_suspend_state(connection: &Connection) {
     thread::sleep(Duration::from_secs(4));
 }
 
+fn check_ping_lifecycle(connection: &Connection) {
+    let client = Client::open(connection, SizeHints::default(), 300, 240);
+    let protocol = connection.atom(c"WM_PROTOCOLS");
+    let mut ping = connection.atom(c"_NET_WM_PING");
+    // SAFETY: Xlib copies the title and protocol from live test storage.
+    unsafe {
+        XStoreName(connection.0, client.id, c"GR8 Ping Probe".as_ptr());
+        assert_ne!(XSetWMProtocols(connection.0, client.id, &mut ping, 1), 0);
+        XSync(connection.0, 0);
+    }
+    client.wait_for("XWayland ping candidate mapped", |_| true);
+    std::fs::write("/run/test/gr8-ping-ready", []).unwrap();
+    // SAFETY: Xlib reads the root from the live private connection.
+    let root = unsafe { XDefaultRootWindow(connection.0) };
+    let mut client = Some(client);
+    let mut serials = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !Path::new("/run/test/gr8-ping-finished").exists() {
+        // SAFETY: The private connection stays live, and the kind field
+        // selects the initialized XClientMessageEvent member.
+        unsafe {
+            while XPending(connection.0) > 0 {
+                let mut event = Event { pad: [0; 24] };
+                XNextEvent(connection.0, &mut event);
+                if event.client_message.kind != 33 {
+                    continue;
+                }
+                let message = event.client_message;
+                if message.message_type != protocol
+                    || message.format != 32
+                    || message.data[0] != ping as c_long
+                {
+                    continue;
+                }
+                assert_eq!(
+                    message.window,
+                    client.as_ref().expect("pending test client").id
+                );
+                serials.push(message.data[1] as u32);
+                match serials.len() {
+                    1 | 3 => connection.send(root, root, c"WM_PROTOCOLS", message.data),
+                    2 => {}
+                    4 => {
+                        drop(client.take());
+                        XSync(connection.0, 0);
+                    }
+                    _ => panic!("duplicate ping reached the XWayland client"),
+                }
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "missing XWayland liveness results"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(client.is_none());
+    assert_eq!(serials.len(), 4);
+    assert_ne!(serials[0], 0);
+    assert_eq!(serials[0], serials[1]);
+    assert_eq!(serials[2], serials[0].wrapping_add(2));
+    assert_eq!(serials[3], serials[0].wrapping_add(3));
+    println!("ping wire: immediate reply, timeout, recovery, pending close");
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -1356,6 +1421,11 @@ fn main() {
     let display = unsafe { XOpenDisplay(ptr::null()) };
     assert!(!display.is_null(), "cannot open private XWayland display");
     let connection = Connection(display);
+
+    if std::env::var_os("GR8_DISPLAY_PING_TEST").is_some() {
+        check_ping_lifecycle(&connection);
+        return;
+    }
 
     if std::env::var_os("GR8_XWAYLAND_SYNC_ALARM").is_some() {
         sync_alarm_client::run(&connection);

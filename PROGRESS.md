@@ -311,6 +311,9 @@
   assertions intact. The two affected fixtures now run the existing
   compositor wait before their post-destroy sanity check. Both fixtures
   passed 12 times on each build with all assertions retained.
+  Their hosted run passed the stacking tests. A separate XWayland
+  first-show observer saw focus and raise without a shown signal.
+  Its initial visibility synchronization is being checked separately.
   The [Wayland size-hint cleanup rerun](https://github.com/pluseight8/GR8/actions/runs/47881762604/attempts/2)
   passed its Rust, ABI and native size-hint assertions. Its wire comparator
   found two extra GR8 configuration pairs after the final client commit.
@@ -350,14 +353,19 @@
   sequences. The archive probe matched 4,096 operations. Both builds
   passed five native cases and four ELF/GIR comparisons. The workspace
   passed 148 Rust tests and the isolated Shell checks matched.
-- Next action: move display pings and input dispatch state.
+- Rust owns pending display pings. The archive probe matched 4,096
+  operations. Eight live Wayland and XWayland sessions covered reply,
+  timeout, recovery and close. Both builds passed four additional
+  native cases and four ELF/GIR comparisons. The workspace passed
+  150 Rust tests and the isolated Shell checks matched.
+- Next action: move display input dispatch state and X11 server focus.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.75% |
+| Mutter core and backends | 4.82% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

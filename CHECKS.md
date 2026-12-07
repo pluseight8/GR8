@@ -888,6 +888,12 @@ the runner's existing event boundary before the sanity check runs.
 This keeps the check on both the forward and reverse relationships
 after the compositor processes the close and queued X11 events.
 
+## Display ping and pong
+
+The archive probe compares 4,096 operations. The native Wayland and
+XWayland observers check an immediate pong, timeout, later recovery and
+closing a window with a pending ping.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions

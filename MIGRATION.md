@@ -902,6 +902,11 @@ Rust owns the X11 Sync alarm index. The index copies the XID and borrows
 the native counter until unregister. Xlib still creates and destroys the
 alarms, and native code dispatches the counter callbacks.
 
+Rust owns pending display pings, their window and serial lookups, and
+timeout registrations. Pong, expiration and unmanage retire the live
+entry before native effects. Native backends send the requests and
+publish window liveness.
+
 The managed XID table also drives X11 display disposal. It captures
 references in GLib bucket iteration order, with a reference per client,
 frame or user-time alias. Window unmanage can emit synchronous callbacks
@@ -930,7 +935,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 10917 | 219131 | 4.75% |
+| Mutter core and backends | 11099 | 219078 | 4.82% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

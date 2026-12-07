@@ -56,6 +56,7 @@ struct Client {
     received: usize,
     pending: Vec<Configure>,
     close_requested: bool,
+    ping_serials: Option<Vec<u32>>,
     focus_label: Option<&'static str>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     keyboard_focused: bool,
@@ -148,7 +149,7 @@ impl Dispatch<wl_output::WlOutput, ()> for Client {
 
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
     fn event(
-        _: &mut Self,
+        client: &mut Self,
         shell: &xdg_wm_base::XdgWmBase,
         event: xdg_wm_base::Event,
         _: &(),
@@ -156,7 +157,16 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
         _: &QueueHandle<Self>,
     ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
-            shell.pong(serial);
+            if let Some(serials) = &mut client.ping_serials {
+                serials.push(serial);
+                match serials.len() {
+                    1 | 3 => shell.pong(serial),
+                    2 | 4 => {}
+                    _ => panic!("duplicate ping reached the Wayland client"),
+                }
+            } else {
+                shell.pong(serial);
+            }
         }
     }
 }
@@ -672,8 +682,53 @@ fn run_focus_probe() -> TestResult {
     }
 }
 
+fn run_ping_probe() -> TestResult {
+    let connection = Connection::connect_to_env()?;
+    let mut queue = connection.new_event_queue();
+    let handle = queue.handle();
+    let mut client = Client {
+        ping_serials: Some(Vec::new()),
+        ..Client::default()
+    };
+    connection.display().get_registry(&handle, ());
+    queue.roundtrip(&mut client)?;
+    let mut window = create_window(&client, &handle, "GR8 Ping Probe")?;
+    window.surface.commit();
+    let initial = wait_for_configure(&mut queue, &mut client, 0, "ping probe window", |_| true)?;
+    window.present(&mut client, &mut queue, &initial)?;
+    fs::write("/run/test/gr8-ping-ready", [])?;
+
+    let mut window = Some(window);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !Path::new("/run/test/gr8-ping-finished").exists() {
+        queue.roundtrip(&mut client)?;
+        let serials = client.ping_serials.as_ref().unwrap();
+        if serials.len() == 4
+            && let Some(window) = window.take()
+        {
+            assert_ne!(serials[0], 0);
+            assert_eq!(serials[0], serials[1]);
+            assert_eq!(serials[2], serials[0].wrapping_add(2));
+            assert_eq!(serials[3], serials[0].wrapping_add(3));
+            window.destroy();
+            queue.flush()?;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "missing Wayland liveness results"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(window.is_none());
+    println!("ping wire: immediate reply, timeout, recovery, pending close");
+    Ok(())
+}
+
 fn run() -> TestResult {
     check_sandbox()?;
+    if env::var_os("GR8_DISPLAY_PING_TEST").is_some() {
+        return run_ping_probe();
+    }
     if env::var_os("GR8_FOCUS_TRACE").is_some() {
         return run_focus_probe();
     }
