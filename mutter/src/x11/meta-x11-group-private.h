@@ -25,15 +25,25 @@
 
 #include <X11/Xlib.h>
 
-struct _MetaGroup
-{
-  int refcount;
-  MetaX11Display *x11_display;
-  GSList *windows;
-  Window group_leader;
-  char *startup_id;
-  char *wm_client_machine;
-};
+/* Rust X11 group owner boundary. */
+G_GNUC_INTERNAL MetaGroup * gr8_x11_group_new (MetaX11Display *x11_display,
+                                               Window          group_leader);
+G_GNUC_INTERNAL void gr8_x11_group_free (MetaGroup *group);
+G_GNUC_INTERNAL void gr8_x11_group_ref (MetaGroup *group);
+G_GNUC_INTERNAL int gr8_x11_group_release (MetaGroup *group);
+G_GNUC_INTERNAL MetaX11Display * gr8_x11_group_display (const MetaGroup *group);
+G_GNUC_INTERNAL Window gr8_x11_group_leader (const MetaGroup *group);
+G_GNUC_INTERNAL void gr8_x11_group_add_window (MetaGroup *group,
+                                              MetaWindow *window);
+G_GNUC_INTERNAL void gr8_x11_group_remove_window (MetaGroup *group,
+                                                 MetaWindow *window);
+G_GNUC_INTERNAL GSList * gr8_x11_group_peek_windows (const MetaGroup *group);
+G_GNUC_INTERNAL GSList * gr8_x11_group_list_windows (const MetaGroup *group);
+G_GNUC_INTERNAL const char * gr8_x11_group_startup_id (const MetaGroup *group);
+G_GNUC_INTERNAL const char * gr8_x11_group_set_startup_id (MetaGroup  *group,
+                                                          const char *value);
+G_GNUC_INTERNAL const char * gr8_x11_group_set_client_machine (MetaGroup  *group,
+                                                               const char *value);
 
 MetaGroup * meta_group_new (MetaX11Display *x11_display,
                             Window          group_leader);

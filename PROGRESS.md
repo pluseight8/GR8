@@ -2,9 +2,11 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `d13c6b71c871bac74a4c9dbe6f86f832295ce8df`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47941350902)
-  passed both jobs for GTK application and D-Bus window identity.
+- Latest hosted-green revision: `7e49693b0d`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47946118158)
+  passed both jobs for sandboxed application IDs. The
+  [startup registry run](https://github.com/pluseight8/GR8/actions/runs/47945505508)
+  also passed both jobs for its preceding revision.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -494,7 +496,9 @@
 - Rust owns the startup sequence properties and idempotent completion
   state. The hosted probe exercises native GObject behavior, including
   derived and reentrant completion.
-- Next action: move X11 group ownership and the remaining X11 client
+- Rust owns X11 group references, membership and startup/client machine
+  metadata. Native XWayland supplies group selection and property reads.
+- Next action: move the remaining X11 client-machine and session-client
   metadata into Rust.
 
 ## Rust inventory for this tree
@@ -502,7 +506,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.50% |
+| Mutter core and backends | 6.57% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
