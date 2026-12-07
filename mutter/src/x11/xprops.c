@@ -135,9 +135,9 @@ validate_or_free_results (GetPropertyResults *results,
 
   if (w != NULL)
     {
-      title = w->title;
-      res_class = w->res_class;
-      res_name = w->res_name;
+      title = meta_window_get_title (w);
+      res_class = meta_window_get_wm_class (w);
+      res_name = meta_window_get_wm_class_instance (w);
     }
   else
     {

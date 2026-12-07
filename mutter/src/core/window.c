@@ -256,7 +256,28 @@ typedef struct
   guint64 monitor;
 } Gr8WindowGeometryGenerations;
 
+typedef struct
+{
+  gpointer storage[3];
+} Gr8WindowIdentityMetadata;
+
+typedef enum
+{
+  GR8_WINDOW_TITLE = 0,
+  GR8_WINDOW_CLASS = 1,
+  GR8_WINDOW_INSTANCE = 2,
+} Gr8WindowIdentityField;
+
 #pragma GCC visibility push(hidden)
+void gr8_window_identity_metadata_init (Gr8WindowIdentityMetadata *state);
+void gr8_window_identity_metadata_finalize (Gr8WindowIdentityMetadata *state);
+const char *gr8_window_identity_metadata_get (const Gr8WindowIdentityMetadata *state,
+                                              guint                            field);
+gboolean gr8_window_identity_metadata_set_title (const Gr8WindowIdentityMetadata *state,
+                                                  const char                     *title);
+gboolean gr8_window_identity_metadata_set_wm_class (const Gr8WindowIdentityMetadata *state,
+                                                     const char                     *wm_class,
+                                                     const char                     *wm_instance);
 void gr8_window_geometry_init (Gr8WindowGeometryState *state);
 void gr8_window_geometry_finalize (Gr8WindowGeometryState *state);
 Gr8WindowGeometryGenerations gr8_window_geometry_generations (const Gr8WindowGeometryState *state);
@@ -751,6 +772,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowRestoreGeometry restore_geometry;
   Gr8WindowBufferGeometry buffer_geometry;
   Gr8WindowIconGeometry icon_geometry;
+  Gr8WindowIdentityMetadata identity_metadata;
   Gr8WindowRequestedGeometry requested_geometry;
   Gr8WindowInitialWorkspace initial_workspace;
   Gr8WindowSizeHints size_hints;
@@ -993,9 +1015,7 @@ meta_window_finalize (GObject *object)
   gr8_window_transient_finalize (&priv->transient);
 
   g_free (window->startup_id);
-  g_free (window->res_class);
-  g_free (window->res_name);
-  g_free (window->title);
+  gr8_window_identity_metadata_finalize (&priv->identity_metadata);
   g_free (window->desc);
   g_free (window->sandboxed_app_id);
   g_free (window->gtk_application_id);
@@ -1025,7 +1045,7 @@ meta_window_get_property (GObject         *object,
   switch (prop_id)
     {
     case PROP_TITLE:
-      g_value_set_string (value, window->title);
+      g_value_set_string (value, meta_window_get_title (window));
       break;
     case PROP_DECORATED:
       g_value_set_boolean (value, window->decorated);
@@ -1066,7 +1086,7 @@ meta_window_get_property (GObject         *object,
       g_value_set_boolean (value, window->appears_focused);
       break;
     case PROP_WM_CLASS:
-      g_value_set_string (value, window->res_class);
+      g_value_set_string (value, meta_window_get_wm_class (window));
       break;
     case PROP_RESIZEABLE:
       g_value_set_boolean (value, window->has_resize_func);
@@ -1465,6 +1485,7 @@ meta_window_init (MetaWindow *window)
   G_STATIC_ASSERT (META_CLOSE_DIALOG_RESPONSE_FORCE_CLOSE == 1);
   gr8_window_close_dialog_init (&priv->close_dialog, window,
                                 &close_dialog_services);
+  gr8_window_identity_metadata_init (&priv->identity_metadata);
   gr8_window_frame_transitions_init (&priv->frame_transitions);
   gr8_window_struts_init (&priv->struts);
   gr8_window_transient_init (&priv->transient);
@@ -1676,6 +1697,8 @@ meta_window_update_sandboxed_app_id (MetaWindow *window)
 static void
 meta_window_update_desc (MetaWindow *window)
 {
+  const char *title = meta_window_get_title (window);
+
   g_clear_pointer (&window->desc, g_free);
 
 #ifdef HAVE_XWAYLAND
@@ -1683,7 +1706,7 @@ meta_window_update_desc (MetaWindow *window)
     {
       window->desc = g_strdup_printf ("0x%lx (%s)",
                                       meta_window_x11_get_xwindow (window),
-                                      window->title ? window->title : "[untitled]");
+                                      title ? title : "[untitled]");
     }
   else
 #endif
@@ -1691,7 +1714,7 @@ meta_window_update_desc (MetaWindow *window)
       guint64 small_stamp = window->stamp - G_GUINT64_CONSTANT (0x100000000);
 
       window->desc = g_strdup_printf ("W%" G_GUINT64_FORMAT " (%s)", small_stamp,
-                                      window->title ? window->title : "[untitled]");
+                                      title ? title : "[untitled]");
     }
 }
 
@@ -1883,8 +1906,6 @@ meta_window_constructed (GObject *object)
   frame_rect = meta_window_config_get_rect (window->config);
   meta_window_update_unconstrained_rect (window, frame_rect);
 
-  window->title = NULL;
-
   window->has_focus = FALSE;
   window->attached_focus_window = NULL;
 
@@ -1934,8 +1955,6 @@ meta_window_constructed (GObject *object)
   window->wm_state_below = FALSE;
   window->wm_state_demands_attention = FALSE;
 
-  window->res_class = NULL;
-  window->res_name = NULL;
   window->is_remote = FALSE;
   window->startup_id = NULL;
 
@@ -8208,10 +8227,13 @@ meta_window_get_description (MetaWindow *window)
 const char *
 meta_window_get_wm_class (MetaWindow *window)
 {
+  MetaWindowPrivate *priv;
+
   if (!window)
     return NULL;
 
-  return window->res_class;
+  priv = meta_window_get_instance_private (window);
+  return gr8_window_identity_metadata_get (&priv->identity_metadata, GR8_WINDOW_CLASS);
 }
 
 /**
@@ -8226,10 +8248,13 @@ meta_window_get_wm_class (MetaWindow *window)
 const char *
 meta_window_get_wm_class_instance (MetaWindow *window)
 {
+  MetaWindowPrivate *priv;
+
   if (!window)
     return NULL;
 
-  return window->res_name;
+  priv = meta_window_get_instance_private (window);
+  return gr8_window_identity_metadata_get (&priv->identity_metadata, GR8_WINDOW_INSTANCE);
 }
 
 /**
@@ -8373,9 +8398,12 @@ meta_window_set_role (MetaWindow *window,
 const char *
 meta_window_get_title (MetaWindow *window)
 {
+  MetaWindowPrivate *priv;
+
   g_return_val_if_fail (META_IS_WINDOW (window), NULL);
 
-  return window->title;
+  priv = meta_window_get_instance_private (window);
+  return gr8_window_identity_metadata_get (&priv->identity_metadata, GR8_WINDOW_TITLE);
 }
 
 MetaStackLayer
@@ -8870,7 +8898,9 @@ void
 meta_window_set_title (MetaWindow *window,
                        const char *title)
 {
-  if (g_set_str (&window->title, title))
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  if (gr8_window_identity_metadata_set_title (&priv->identity_metadata, title))
     {
       meta_window_update_desc (window);
 
@@ -8883,7 +8913,9 @@ meta_window_set_wm_class (MetaWindow *window,
                           const char *wm_class,
                           const char *wm_instance)
 {
-  if (g_set_str (&window->res_class, wm_class) || g_set_str (&window->res_name, wm_instance))
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  if (gr8_window_identity_metadata_set_wm_class (&priv->identity_metadata, wm_class, wm_instance))
     g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_WM_CLASS]);
 }
 

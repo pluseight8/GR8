@@ -1960,14 +1960,16 @@ meta_display_describe_stack_id (MetaDisplay *display,
   MetaWindow *window;
   static int pos = 0;
   char *result;
+  const char *title;
 
   result = buffer[pos];
   pos = (pos + 1) % 5;
 
   window = meta_display_lookup_stack_id (display, stack_id);
+  title = window ? meta_window_get_title (window) : NULL;
 
-  if (window && window->title)
-    snprintf (result, sizeof(buffer[0]), "%#" G_GINT64_MODIFIER "x (%.10s)", stack_id, window->title);
+  if (title)
+    snprintf (result, sizeof(buffer[0]), "%#" G_GINT64_MODIFIER "x (%.10s)", stack_id, title);
   else
     snprintf (result, sizeof(buffer[0]), "%#" G_GINT64_MODIFIER "x", stack_id);
 
@@ -3116,14 +3118,16 @@ find_startup_sequence_by_wmclass (MetaDisplay *display,
     {
       MetaStartupSequence *sequence = l->data;
       const char *wmclass;
+      const char *window_class;
+      const char *window_instance;
 
       wmclass = meta_startup_sequence_get_wmclass (sequence);
+      window_class = meta_window_get_wm_class (window);
+      window_instance = meta_window_get_wm_class_instance (window);
 
       if (wmclass != NULL &&
-          ((window->res_class &&
-            strcmp (wmclass, window->res_class) == 0) ||
-           (window->res_name &&
-            strcmp (wmclass, window->res_name) == 0)))
+          ((window_class && strcmp (wmclass, window_class) == 0) ||
+           (window_instance && strcmp (wmclass, window_instance) == 0)))
         return sequence;
     }
 

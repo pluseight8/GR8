@@ -884,6 +884,11 @@ before each native callback. A constraint removed during the solve stays
 alive through the snapshot and is skipped when the registry no longer
 contains it.
 
+Rust owns the title and both WM_CLASS strings. The native adapter
+uses the current borrowed title to format the diagnostic description
+before notifying observers. The pinned setter defers writing the instance
+when the class changes. Maintained gnome-51 updates both before notifying.
+
 Rust owns window roles, tags and accessibility bus names and object paths.
 The native getters return borrowed nullable strings in the same form.
 Accessibility notifications publish the bus name before the object path,
@@ -1070,7 +1075,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 14482 | 219635 | 6.19% |
+| Mutter core and backends | 14569 | 219654 | 6.22% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
