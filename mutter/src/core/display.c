@@ -84,35 +84,6 @@
 
 #define STICKY_FOCUS_UNSTICK_DISTANCE 50.0f
 
-/*
- * Sometimes we want to see whether a window is responding,
- * so we send it a "ping" message and see whether it sends us back a "pong"
- * message within a reasonable time. Here we have a system which lets us
- * nominate one function to be called if we get the pong in time and another
- * function if we don't. The system is rather more complicated than it needs
- * to be, since we only ever use it to destroy windows which are asked to
- * close themselves and don't do so within a reasonable amount of time, and
- * therefore we always use the same callbacks. It's possible that we might
- * use it for other things in future, or on the other hand we might decide
- * that we're never going to do so and simplify it a bit.
- */
-
-/**
- * MetaPingData:
- *
- * Describes a ping on a window. When we send a ping to a window, we build
- * one of these structs, and it eventually gets passed to the timeout function
- * or to the function which handles the response from the window. If the window
- * does or doesn't respond to the ping, we use this information to deal with
- * these facts; we have a handler function for each.
- */
-typedef struct
-{
-  MetaWindow *window;
-  guint32     serial;
-  guint       ping_timeout_id;
-} MetaPingData;
-
 typedef struct
 {
   MetaDisplay *display;
@@ -262,6 +233,41 @@ void gr8_display_repaint_laters_cancel (const Gr8DisplayRepaintLaters *state,
                                         void                         (* remove) (MetaLaters *, guint));
 #pragma GCC visibility pop
 
+typedef struct _Gr8DisplayPendingPings Gr8DisplayPendingPings;
+
+typedef struct
+{
+  guint (* schedule) (guint       timeout,
+                      GSourceFunc callback,
+                      gpointer    data);
+  gboolean (* remove) (guint id);
+  gpointer (* retain) (gpointer object);
+  void (* release) (gpointer object);
+  void (* finish) (MetaWindow *window,
+                   guint32     serial,
+                   gboolean    alive);
+} Gr8DisplayPingServices;
+
+typedef struct
+{
+  MetaWindow *window;
+  guint32 serial;
+} Gr8DisplayPingConflict;
+
+#pragma GCC visibility push(hidden)
+Gr8DisplayPendingPings *gr8_display_pings_new (MetaDisplay                 *display,
+                                               const Gr8DisplayPingServices *services);
+void gr8_display_pings_free (Gr8DisplayPendingPings *owner);
+Gr8DisplayPingConflict gr8_display_pings_begin (Gr8DisplayPendingPings *owner,
+                                                MetaWindow             *window,
+                                                guint32                 serial,
+                                                guint                   timeout);
+void gr8_display_pings_pong (Gr8DisplayPendingPings *owner,
+                             guint32                 serial);
+void gr8_display_pings_remove_window (Gr8DisplayPendingPings *owner,
+                                      MetaWindow             *window);
+#pragma GCC visibility pop
+
 typedef struct _Gr8DisplayWindowStamps Gr8DisplayWindowStamps;
 typedef struct _Gr8DisplayWaylandWindows Gr8DisplayWaylandWindows;
 typedef struct
@@ -314,6 +320,7 @@ typedef struct _MetaDisplayPrivate
 
   Gr8DisplayAutoraise autoraise;
   Gr8DisplayRepaintLaters repaint_laters;
+  Gr8DisplayPendingPings *pending_pings;
   Gr8DisplayWindowStamps *window_stamps;
   Gr8DisplayWaylandWindows *wayland_windows;
   Gr8DisplayWindowSequence window_sequence;
@@ -468,6 +475,7 @@ meta_display_finalize (GObject *object)
   meta_display_remove_autoraise_callback (display);
   gr8_display_autoraise_finalize (&priv->autoraise);
   gr8_display_repaint_laters_finalize (&priv->repaint_laters);
+  g_clear_pointer (&priv->pending_pings, gr8_display_pings_free);
   g_clear_pointer (&priv->wayland_windows, gr8_display_wayland_windows_free);
   g_clear_pointer (&priv->window_stamps, gr8_display_window_stamps_free);
   gr8_observed_window_finalize (&priv->pointer_window);
@@ -731,50 +739,54 @@ meta_display_class_init (MetaDisplayClass *klass)
 }
 
 
-/**
- * ping_data_free:
- *
- * Destructor for #MetaPingData structs. Will destroy the
- * event source for the struct as well.
- */
-static void
-ping_data_free (MetaPingData *ping_data)
+static guint
+schedule_ping (guint       timeout,
+               GSourceFunc callback,
+               gpointer    data)
 {
-  /* Remove the timeout */
-  g_clear_handle_id (&ping_data->ping_timeout_id, mtk_source_remove);
+  guint id = mtk_timeout_add (timeout, callback, data);
 
-  g_free (ping_data);
+  mtk_source_set_name_by_id (id, "[mutter] meta_display_ping_timeout");
+  return id;
 }
+
+static void
+finish_ping (MetaWindow *window,
+             guint32     serial,
+             gboolean    alive)
+{
+  if (alive)
+    {
+      meta_topic (META_DEBUG_DISPLAY, "Matching ping found for pong %u", serial);
+      meta_window_set_alive (window, TRUE);
+      return;
+    }
+
+  meta_window_set_alive (window, FALSE);
+
+  /* notify::is-alive may unmanage the window or close the display. */
+  if (!window->unmanaging && !window->display->closing)
+    meta_window_show_close_dialog (window);
+
+  meta_topic (META_DEBUG_DISPLAY,
+              "Ping %u on window %s timed out", serial, window->desc);
+}
+
+static const Gr8DisplayPingServices ping_services = {
+  .schedule = schedule_ping,
+  .remove = mtk_source_remove,
+  .retain = g_object_ref,
+  .release = g_object_unref,
+  .finish = finish_ping,
+};
 
 void
 meta_display_remove_pending_pings_for_window (MetaDisplay *display,
                                               MetaWindow  *window)
 {
-  GSList *tmp;
-  GSList *dead;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  /* could obviously be more efficient, don't care */
-
-  /* build list to be removed */
-  dead = NULL;
-  for (tmp = display->pending_pings; tmp; tmp = tmp->next)
-    {
-      MetaPingData *ping_data = tmp->data;
-
-      if (ping_data->window == window)
-        dead = g_slist_prepend (dead, ping_data);
-    }
-
-  /* remove what we found */
-  for (tmp = dead; tmp; tmp = tmp->next)
-    {
-      MetaPingData *ping_data = tmp->data;
-
-      display->pending_pings = g_slist_remove (display->pending_pings, ping_data);
-      ping_data_free (ping_data);
-    }
-
-  g_slist_free (dead);
+  gr8_display_pings_remove_window (priv->pending_pings, window);
 }
 
 static MetaCompositor *
@@ -798,6 +810,7 @@ meta_display_init (MetaDisplay *display)
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
   gr8_display_autoraise_init (&priv->autoraise);
   gr8_display_repaint_laters_init (&priv->repaint_laters);
+  priv->pending_pings = gr8_display_pings_new (display, &ping_services);
   gr8_pointer_rest_init (&priv->pointer_rest, &pointer_rest_services);
   gr8_observed_window_init (&priv->pointer_window);
   gr8_observed_window_init (&priv->focus_on_grab_dismissed);
@@ -1007,7 +1020,6 @@ meta_display_new (MetaContext  *context,
   display->closing = 0;
   display->display_opening = TRUE;
 
-  display->pending_pings = NULL;
   display->focus_window = NULL;
   display->workspace_manager = NULL;
 #ifdef HAVE_XWAYLAND
@@ -1930,65 +1942,30 @@ meta_display_queue_retheme_all_windows (MetaDisplay *display)
 }
 
 /**
- * meta_display_ping_timeout:
- * @data: All the information about this ping. It is a #MetaPingData
- *        cast to a #gpointer in order to be passable to a timeout function.
- *        This function will also free this parameter.
- *
- * Does whatever it is we decided to do when a window didn't respond
- * to a ping. We also remove the ping from the display's list of
- * pending pings. This function is called by the event loop when the timeout
- * times out which we created at the start of the ping.
- *
- * Returns: Always returns %FALSE, because this function is called as a
- *          timeout and we don't want to run the timer again.
- */
-static gboolean
-meta_display_ping_timeout (gpointer data)
-{
-  MetaPingData *ping_data = data;
-  MetaWindow *window = ping_data->window;
-  MetaDisplay *display = window->display;
-
-  meta_window_set_alive (window, FALSE);
-  meta_window_show_close_dialog (window);
-
-  ping_data->ping_timeout_id = 0;
-
-  meta_topic (META_DEBUG_DISPLAY,
-              "Ping %u on window %s timed out",
-              ping_data->serial, ping_data->window->desc);
-
-  display->pending_pings = g_slist_remove (display->pending_pings, ping_data);
-  ping_data_free (ping_data);
-
-  return FALSE;
-}
-
-/**
  * meta_display_ping_window:
- * @display: The #MetaDisplay that the window is on
  * @window: The #MetaWindow to send the ping to
- * @timestamp: The timestamp of the ping. Used for uniqueness.
- *             Cannot be CurrentTime; use a real timestamp!
+ * @serial: The nonzero timestamp used to correlate the response.
  *
  * Sends a ping request to a window. The window must respond to
- * the request within a certain amount of time. If it does, we
- * will call one callback; if the time passes and we haven't had
- * a response, we call a different callback. The window must have
- * the hint showing that it can respond to a ping; if it doesn't,
- * we call the "got a response" callback immediately and return.
- * This function returns straight away after setting things up;
- * the callbacks will be called from the event loop.
+ * the configured timeout to remain responsive. Start a request only
+ * when the backend supports pings and neither the window nor the
+ * serial has a pending request.
  */
 void
 meta_display_ping_window (MetaWindow *window,
                           guint32     serial)
 {
-  GSList *l;
-  MetaDisplay *display = window->display;
-  MetaPingData *ping_data;
+  MetaDisplay *display;
+  MetaDisplayPrivate *priv;
+  Gr8DisplayPingConflict conflict;
   unsigned int check_alive_timeout;
+
+  /* Unmanage has already committed to removing the window's registration. */
+  if (window->unmanaging)
+    return;
+
+  display = window->display;
+  priv = meta_display_get_instance_private (display);
 
   check_alive_timeout = meta_prefs_get_check_alive_timeout ();
   if (check_alive_timeout == 0)
@@ -2004,39 +1981,21 @@ meta_display_ping_window (MetaWindow *window,
   if (!meta_window_can_ping (window))
     return;
 
-  for (l = display->pending_pings; l; l = l->next)
+  conflict = gr8_display_pings_begin (priv->pending_pings,
+                                     window, serial, check_alive_timeout);
+  if (conflict.window)
     {
-      MetaPingData *pending_ping_data = l->data;
-
-      if (window == pending_ping_data->window)
-        {
-          meta_topic (META_DEBUG_DISPLAY,
-                      "Window %s already is being pinged with serial %u",
-                      window->desc, pending_ping_data->serial);
-          return;
-        }
-
-      if (serial == pending_ping_data->serial)
-        {
-          meta_topic (META_DEBUG_DISPLAY,
-                      "Ping serial %u was reused for window %s, "
-                      "previous use was for window %s.",
-                      serial, window->desc, pending_ping_data->window->desc);
-          return;
-        }
+      if (conflict.window == window)
+        meta_topic (META_DEBUG_DISPLAY,
+                    "Window %s already is being pinged with serial %u",
+                    window->desc, conflict.serial);
+      else
+        meta_topic (META_DEBUG_DISPLAY,
+                    "Ping serial %u was reused for window %s, "
+                    "previous use was for window %s.",
+                    serial, window->desc, conflict.window->desc);
+      return;
     }
-
-  ping_data = g_new (MetaPingData, 1);
-  ping_data->window = window;
-  ping_data->serial = serial;
-  ping_data->ping_timeout_id =
-    mtk_timeout_add (check_alive_timeout,
-                     meta_display_ping_timeout,
-                     ping_data);
-  mtk_source_set_name_by_id (ping_data->ping_timeout_id,
-                             "[mutter] meta_display_ping_timeout");
-
-  display->pending_pings = g_slist_prepend (display->pending_pings, ping_data);
 
   meta_topic (META_DEBUG_DISPLAY,
               "Sending ping with serial %u to window %s",
@@ -2060,32 +2019,11 @@ void
 meta_display_pong_for_serial (MetaDisplay    *display,
                               guint32         serial)
 {
-  GSList *tmp;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
   meta_topic (META_DEBUG_DISPLAY, "Received a pong with serial %u", serial);
 
-  for (tmp = display->pending_pings; tmp; tmp = tmp->next)
-    {
-      MetaPingData *ping_data = tmp->data;
-
-      if (serial == ping_data->serial)
-        {
-          meta_topic (META_DEBUG_DISPLAY,
-                      "Matching ping found for pong %u",
-                      ping_data->serial);
-
-          /* Remove the ping data from the list */
-          display->pending_pings = g_slist_remove (display->pending_pings,
-                                                   ping_data);
-
-          /* Remove the timeout */
-          g_clear_handle_id (&ping_data->ping_timeout_id, mtk_source_remove);
-
-          meta_window_set_alive (ping_data->window, TRUE);
-          ping_data_free (ping_data);
-          break;
-        }
-    }
+  gr8_display_pings_pong (priv->pending_pings, serial);
 }
 
 static gboolean

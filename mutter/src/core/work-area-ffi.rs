@@ -8,6 +8,8 @@
 mod cache;
 #[path = "../x11/delayed-focus.rs"]
 mod delayed_focus;
+#[path = "display-pings.rs"]
+mod display_pings;
 #[path = "display-wayland-windows.rs"]
 mod display_wayland_windows;
 #[path = "display-window-stamps.rs"]

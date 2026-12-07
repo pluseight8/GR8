@@ -90,8 +90,6 @@ struct _MetaDisplay
   guint32 current_time;
 
   /* Pings which we're waiting for a reply from */
-  GSList     *pending_pings;
-
   MetaKeyBindingManager key_binding_manager;
 
   /* Opening the display */
