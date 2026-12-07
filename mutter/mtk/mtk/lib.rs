@@ -90,6 +90,10 @@ mod window_state;
 mod xdg_toplevel_size_hints;
 
 #[cfg(test)]
+#[path = "../../src/wayland/window-geometry-scale.rs"]
+mod window_geometry_scale;
+
+#[cfg(test)]
 #[path = "../../src/core/workspace-layout.rs"]
 mod workspace_layout;
 

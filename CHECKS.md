@@ -755,6 +755,15 @@ lists and GTK edge messages. The XWayland test verifies
 `_GTK_EDGE_CONSTRAINTS` for normal, left-tiled, right-tiled, maximized
 and restored windows.
 
+## Applied Wayland geometry scale
+
+The scale probe compares 2,048 sequences of eight factor, reconciliation
+and actor publication operations against pinned Mutter. Native tests
+exercise fractional scale, stable rounding, mixed-scale interactive
+resize and monitor changes. The Shell integer-scale fixture compares
+geometry when increasing or decreasing scale, removing an output and
+receiving a newer client commit during a scale change.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions

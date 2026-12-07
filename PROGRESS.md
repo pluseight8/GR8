@@ -178,7 +178,9 @@
   finalization still runs and the Arch build no longer emits
   `dropping_copy_types` for the owner. The
   [pending owner's hosted check](https://github.com/pluseight8/GR8/actions/runs/47880370930)
-  treated the warning as an error. The follow-up removes the call.
+  and the [following suspension check](https://github.com/pluseight8/GR8/actions/runs/47881365183)
+  treated the warning as an error. The follow-up removes the call
+  and its hosted Rust job passes.
 - Rust owns managed Wayland membership. The differential probe matched
   65,536 lists and the mixed client observer checks Wayland and XWayland
   through the same public enumeration. The workspace passed 125 Rust tests.
@@ -191,6 +193,14 @@
   126 Rust tests. Both builds passed seven native cases and four ELF/GIR
   comparisons.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- Rust owns the last applied Wayland scale. The exact-source probe
+  matched 16,384 ordered scale operations and the workspace passed
+  127 Rust tests. The monitor-derived scale remains a live backend
+  query while the applied scale records completed window effects. Seven
+  native scenarios passed on each build with four ELF/GIR matches.
+  Five isolated Shell integer-scale cases matched the previously
+  verified GR8 traces. The isolated Shell Super and workspace swipe
+  checks matched Mutter 51.1.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -200,15 +210,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the applied Wayland geometry scale, then continue with
-  window and display queue ownership.
+- Next action: move the shared frame extents, then continue with window
+  and display queue ownership.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.96% |
+| Mutter core and backends | 3.99% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -62,11 +62,32 @@ typedef struct _UnmaximizeDrag
   uint32_t serial;
 } UnmaximizeDrag;
 
+typedef struct
+{
+  int storage;
+} Gr8WaylandAppliedGeometryScale;
+
+typedef struct
+{
+  int previous;
+  float factor;
+} Gr8GeometryScaleChange;
+
+#pragma GCC visibility push(hidden)
+void gr8_wayland_geometry_scale_init (Gr8WaylandAppliedGeometryScale *state);
+int gr8_wayland_geometry_scale_read (const Gr8WaylandAppliedGeometryScale *state);
+void gr8_wayland_geometry_scale_store (Gr8WaylandAppliedGeometryScale *state,
+                                        int                             scale);
+gboolean gr8_wayland_geometry_scale_plan (const Gr8WaylandAppliedGeometryScale *state,
+                                           int                                   desired,
+                                           Gr8GeometryScaleChange               *change);
+#pragma GCC visibility pop
+
 struct _MetaWindowWayland
 {
   MetaWindow parent;
 
-  int geometry_scale;
+  Gr8WaylandAppliedGeometryScale applied_geometry_scale;
 
   MetaWaylandClient *client;
   MetaWaylandSurface *surface;
@@ -100,7 +121,7 @@ set_geometry_scale_for_window (MetaWindowWayland *wl_window,
 {
   MetaWindowActor *window_actor;
 
-  wl_window->geometry_scale = geometry_scale;
+  gr8_wayland_geometry_scale_store (&wl_window->applied_geometry_scale, geometry_scale);
 
   window_actor = meta_window_actor_from_window (META_WINDOW (wl_window));
   if (window_actor)
@@ -126,7 +147,8 @@ meta_window_wayland_manage (MetaWindow *window)
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
   MetaDisplay *display = window->display;
 
-  wl_window->geometry_scale = meta_window_wayland_get_geometry_scale (window);
+  gr8_wayland_geometry_scale_store (&wl_window->applied_geometry_scale,
+                                    meta_window_wayland_get_geometry_scale (window));
 
   meta_display_register_wayland_window (display, window);
 
@@ -814,7 +836,7 @@ geometry_scale_update_is_current (MetaWindowWayland     *wl_window,
 
   return !window->unmanaging &&
          window->monitor == monitor &&
-         wl_window->geometry_scale == applied_scale &&
+         gr8_wayland_geometry_scale_read (&wl_window->applied_geometry_scale) == applied_scale &&
          wl_window->surface == surface &&
          (!surface || surface->role == role);
 }
@@ -828,7 +850,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
   g_autoptr (MetaLogicalMonitor) monitor = NULL;
   g_autoptr (MetaWaylandSurface) surface = NULL;
   g_autoptr (MetaWaylandSurfaceRole) role = NULL;
-  int old_geometry_scale = wl_window->geometry_scale;
+  Gr8GeometryScaleChange change;
   int geometry_scale;
   float scale_factor;
   MtkRectangle frame_rect, unconstrained_rect, buffer_rect;
@@ -837,7 +859,8 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
     return;
 
   geometry_scale = meta_window_wayland_get_geometry_scale (window);
-  if (old_geometry_scale == geometry_scale)
+  if (!gr8_wayland_geometry_scale_plan (&wl_window->applied_geometry_scale,
+                                        geometry_scale, &change))
     return;
 
   held_window = g_object_ref (window);
@@ -855,7 +878,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
    * window surfaces to be scaled given the monitor scale, so we need to scale
    * the rectangles in MetaWindow accordingly. */
 
-  scale_factor = (float) geometry_scale / old_geometry_scale;
+  scale_factor = change.factor;
 
   /* Window size. */
   frame_rect = meta_window_config_get_rect (window->config);
@@ -890,7 +913,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
                                         TRUE);
 
   if (!geometry_scale_update_is_current (wl_window, monitor, surface, role,
-                                         old_geometry_scale))
+                                         change.previous))
     return;
 
   if (role)
@@ -900,7 +923,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
 
       meta_wayland_actor_surface_sync_actor_state (actor_surface);
       if (!geometry_scale_update_is_current (wl_window, monitor, surface, role,
-                                             old_geometry_scale))
+                                             change.previous))
         return;
     }
 
@@ -981,7 +1004,7 @@ meta_window_wayland_init (MetaWindowWayland *wl_window)
 {
   MetaWindow *window = META_WINDOW (wl_window);
 
-  wl_window->geometry_scale = 1;
+  gr8_wayland_geometry_scale_init (&wl_window->applied_geometry_scale);
 
   g_signal_connect (window, "notify::appears-focused",
                     G_CALLBACK (appears_focused_changed), NULL);
@@ -1372,7 +1395,8 @@ meta_window_wayland_new (MetaDisplay        *display,
                            "client", meta_wayland_surface_get_client (surface),
                            NULL);
   wl_window = META_WINDOW_WAYLAND (window);
-  set_geometry_scale_for_window (wl_window, wl_window->geometry_scale);
+  set_geometry_scale_for_window (wl_window,
+                                 gr8_wayland_geometry_scale_read (&wl_window->applied_geometry_scale));
   meta_window_wayland_maybe_apply_custom_tag (window);
 
   return window;

@@ -645,6 +645,11 @@ for tiling, maximization and tile matches. The Wayland xdg and GTK
 configuration paths and the X11 `_GTK_EDGE_CONSTRAINTS` property read
 copies at their original protocol publication points.
 
+Rust owns the last applied Wayland window scale and computes each
+transition from that value. The backend still derives the current scale
+from the live monitor. Native rescaling, Wayland actor synchronization
+and ownership rechecks run before publishing the new applied scale.
+
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -814,7 +819,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 9023 | 218879 | 3.96% |
+| Mutter core and backends | 9094 | 218900 | 3.99% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
