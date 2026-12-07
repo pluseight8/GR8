@@ -1219,15 +1219,15 @@ notify_bell (MetaX11Display *x11_display,
   MetaDisplay *display = x11_display->display;
   XkbBellNotifyEvent *xkb_bell_event = (XkbBellNotifyEvent*) xkb_ev;
   MetaWindow *window;
-  MetaFrame *frame;
 
   window = meta_x11_display_lookup_x_window (x11_display,
                                              xkb_bell_event->window);
-  if (!window && display->focus_window)
+  if (!window)
     {
-      frame = meta_window_x11_get_frame (display->focus_window);
-      if (frame)
-        window = display->focus_window;
+      MetaWindow *focused = meta_display_get_focus_window (display);
+
+      if (focused && meta_window_x11_get_frame (focused))
+        window = focused;
     }
   x11_display->last_bell_time = xkb_ev->time;
   if (!meta_bell_notify (display, window) &&
@@ -1829,6 +1829,7 @@ meta_x11_display_handle_xevent (MetaX11Display *x11_display,
   gboolean bypass_compositor G_GNUC_UNUSED = FALSE;
   XIEvent *input_event;
   MetaWaylandCompositor *wayland_compositor;
+  MetaWindow *focused;
 
   COGL_TRACE_BEGIN_SCOPED (MetaX11DisplayHandleXevent,
                            "Meta::X11Display::handle_xevent()");
@@ -1867,15 +1868,15 @@ meta_x11_display_handle_xevent (MetaX11Display *x11_display,
 
   if (x11_display->focused_by_us &&
       event->xany.serial > x11_display->focus_serial &&
-      display->focus_window &&
-      display->focus_window->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
-      !window_has_xwindow (display->focus_window, x11_display->server_focus_window))
+      (focused = meta_display_get_focus_window (display)) &&
+      focused->client_type == META_WINDOW_CLIENT_TYPE_X11 &&
+      !window_has_xwindow (focused, x11_display->server_focus_window))
     {
       meta_topic (META_DEBUG_FOCUS, "Earlier attempt to focus %s failed",
-                  display->focus_window->desc);
+                  focused->desc);
 
       x11_display->is_server_focus = TRUE;
-      meta_display_set_input_focus (display, display->focus_window,
+      meta_display_set_input_focus (display, meta_display_get_focus_window (display),
                                     meta_display_get_current_time_roundtrip (display));
       x11_display->is_server_focus = FALSE;
     }

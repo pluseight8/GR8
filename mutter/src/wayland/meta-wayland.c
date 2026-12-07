@@ -1275,7 +1275,7 @@ meta_wayland_compositor_sync_focus (MetaWaylandCompositor *compositor)
   MetaDisplay *display = meta_context_get_display (context);
 
   meta_wayland_compositor_update_focus (compositor,
-                                        display ? display->focus_window : NULL);
+                                        display ? meta_display_get_focus_window (display) : NULL);
 }
 
 ClutterCursor *

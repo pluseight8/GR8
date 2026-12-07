@@ -75,13 +75,6 @@ struct _MetaDisplay
 
   int clutter_event_filter;
 
-  /* Our best guess as to the "currently" focused window (that is, the
-   * window that we expect will be focused at the point when the X
-   * server processes our next request), and the serial of the request
-   * or event that caused this.
-   */
-  MetaWindow *focus_window;
-
   /* whether we're using mousenav (only relevant for sloppy&mouse focus modes;
    * !mouse_mode means "keynav mode")
    */

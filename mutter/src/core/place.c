@@ -300,14 +300,14 @@ apply_placement_effect (gpointer       user_data,
 
     case PLACEMENT_CHECK_MODAL_APPLICATION:
 #ifdef HAVE_XWAYLAND
-      focus_window = window->display->focus_window;
+      focus_window = meta_display_get_focus_window (window->display);
       return focus_window && meta_window_x11_same_application (window, focus_window);
 #else
       return TRUE;
 #endif
 
     case PLACEMENT_READ_FOCUS_FRAMES:
-      focus_window = window->display->focus_window;
+      focus_window = meta_display_get_focus_window (window->display);
       if (!focus_window)
         return FALSE;
       meta_window_get_frame_rect (window, &data->rect);
@@ -316,7 +316,7 @@ apply_placement_effect (gpointer       user_data,
       return TRUE;
 
     case PLACEMENT_READ_FOCUS_WORK_AREA:
-      focus_window = window->display->focus_window;
+      focus_window = meta_display_get_focus_window (window->display);
       if (!focus_window)
         return FALSE;
       meta_window_get_work_area_current_monitor (focus_window, &data->rect);

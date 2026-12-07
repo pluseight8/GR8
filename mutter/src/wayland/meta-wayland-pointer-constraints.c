@@ -489,6 +489,7 @@ should_constraint_be_enabled (MetaWaylandPointerConstraint *constraint)
   if (meta_wayland_surface_is_xwayland (constraint->surface))
     {
       MetaDisplay *display = meta_window_get_display (window);
+      MetaWindow *focused = meta_display_get_focus_window (display);
 
       /*
        * We need to handle Xwayland surfaces differently in order to allow
@@ -504,8 +505,7 @@ should_constraint_be_enabled (MetaWaylandPointerConstraint *constraint)
        * Xwayland window appears focused.
        */
 
-      if (display->focus_window &&
-          display->focus_window->client_type != META_WINDOW_CLIENT_TYPE_X11)
+      if (focused && focused->client_type != META_WINDOW_CLIENT_TYPE_X11)
         return FALSE;
     }
 

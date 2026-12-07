@@ -73,7 +73,7 @@ meta_window_show_close_dialog (MetaWindow *window)
 
   if (window->display &&
       !meta_compositor_get_current_window_drag (window->display->compositor) &&
-      window == window->display->focus_window)
+      window == meta_display_get_focus_window (window->display))
     meta_close_dialog_focus (window->close_dialog);
 }
 

@@ -517,7 +517,7 @@ struct _MetaWindow
   /* EWHH demands attention flag */
   guint wm_state_demands_attention : 1;
 
-  /* TRUE iff window == window->display->focus_window */
+  /* TRUE iff window == meta_display_get_focus_window (window->display) */
   guint has_focus : 1;
 
   /* TRUE if window appears focused at the moment */

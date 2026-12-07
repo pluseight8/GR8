@@ -371,7 +371,7 @@ test_case_assert_focused (TestCase    *test,
 {
   MetaDisplay *display = meta_context_get_display (test->context);
 
-  if (!display->focus_window)
+  if (!meta_display_get_focus_window (display))
     {
       if (g_strcmp0 (expected_window, "none") != 0)
         {
@@ -383,7 +383,7 @@ test_case_assert_focused (TestCase    *test,
     }
   else
     {
-      const char *focused = display->focus_window->title;
+      const char *focused = meta_display_get_focus_window (display)->title;
 
       if (g_str_has_prefix (focused, "test/"))
         focused += 5;
@@ -2203,16 +2203,16 @@ test_case_do (TestCase    *test,
         BAD_COMMAND ("usage: %s <client-id>/<window-id>|none", argv[0]);
 
       expected_window = argv[1];
-      old_focus = display->focus_window;
+      old_focus = meta_display_get_focus_window (display);
 
       if (g_strcmp0 (expected_window, "none") == 0)
         {
           while (TRUE)
             {
-              if (display->focus_window &&
-                  display->focus_window != old_focus)
+              if (meta_display_get_focus_window (display) &&
+                  meta_display_get_focus_window (display) != old_focus)
                 {
-                  const char *focused = display->focus_window->title;
+                  const char *focused = meta_display_get_focus_window (display)->title;
 
                   if (g_str_has_prefix (focused, "test/"))
                     focused += 5;
@@ -2224,7 +2224,7 @@ test_case_do (TestCase    *test,
                                focused);
                   return FALSE;
                 }
-              else if (!display->focus_window)
+              else if (!meta_display_get_focus_window (display))
                 {
                   break;
                 }
@@ -2236,8 +2236,8 @@ test_case_do (TestCase    *test,
         {
           while (TRUE)
             {
-              if (display->focus_window != old_focus &&
-                  !display->focus_window)
+              if (meta_display_get_focus_window (display) != old_focus &&
+                  !meta_display_get_focus_window (display))
                 {
                   g_set_error (error,
                                META_TEST_CLIENT_ERROR,
@@ -2246,11 +2246,11 @@ test_case_do (TestCase    *test,
                                expected_window);
                   return FALSE;
                 }
-              else if (display->focus_window)
+              else if (meta_display_get_focus_window (display))
                 {
                   const char *focused;
 
-                  focused = display->focus_window->title;
+                  focused = meta_display_get_focus_window (display)->title;
                   if (g_str_has_prefix (focused, "test/"))
                     focused += 5;
 
@@ -2258,7 +2258,7 @@ test_case_do (TestCase    *test,
                     {
                       break;
                     }
-                  else if (old_focus != display->focus_window)
+                  else if (old_focus != meta_display_get_focus_window (display))
                     {
                       g_set_error (error,
                                    META_TEST_CLIENT_ERROR,

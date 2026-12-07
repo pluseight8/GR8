@@ -284,6 +284,7 @@ static void clutter_event_get_coords (const ClutterEvent *event, float *x, float
 static ClutterSprite *clutter_backend_get_sprite (ClutterBackend *backend, ClutterStage *stage,
                                                   const ClutterEvent *event) { return NULL; }
 static guint64 meta_display_get_focus_operation (MetaDisplay *d) { return d->generation; }
+static inline MetaWindow *meta_display_get_focus_window (MetaDisplay *d) { return d->focus_window; }
 gboolean gr8_focus_request_owns_effects (guint64, guint64, gboolean);
 static MetaWindow *get_modal_transient (MetaWindow *window) { return &modal; }
 static gboolean meta_window_transient_can_focus (MetaWindow *window) { return TRUE; }

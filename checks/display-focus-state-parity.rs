@@ -19,7 +19,7 @@ const SEQUENCES: usize = 512;
 const STEPS: usize = 32;
 
 #[repr(C)]
-struct Storage([u64; 2]);
+struct Storage([u64; 3]);
 
 type Callback = unsafe extern "C" fn(*mut c_void);
 
@@ -53,7 +53,7 @@ unsafe extern "C" {
         context: *mut c_void,
         stop: Callback,
     ) -> c_int;
-    fn gr8_display_focus_state_changed(state: *const Storage);
+    fn gr8_display_focus_state_set_window(state: *const Storage, window: *mut c_void);
     fn gr8_display_focus_state_take_notification(state: *const Storage) -> c_int;
 }
 
@@ -63,13 +63,18 @@ unsafe extern "C" fn rust_emit(state: *const Storage, context: *mut c_void, emit
     unsafe { display_focus_state::with_emission(state.cast(), || emit(context)) };
 }
 
+unsafe extern "C" fn rust_changed(state: *const Storage) {
+    // SAFETY: The probe pins initialized storage. Its owner observes no real windows.
+    unsafe { gr8_display_focus_state_set_window(state, ptr::null_mut()) };
+}
+
 const RUST: Port = Port {
     init: gr8_display_focus_state_init,
     finalize: gr8_display_focus_state_finalize,
     generation: gr8_display_focus_state_generation,
     begin: gr8_display_focus_state_begin,
     emit: rust_emit,
-    changed: gr8_display_focus_state_changed,
+    changed: rust_changed,
     take: gr8_display_focus_state_take_notification,
 };
 

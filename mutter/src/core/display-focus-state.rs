@@ -3,23 +3,26 @@
 use core::cell::Cell;
 use core::ffi::{c_int, c_void};
 use core::mem::{align_of, size_of};
+use core::ptr;
 
 /// Inline state owned by the display on the compositor thread.
 pub(crate) struct DisplayFocusState {
     generation: Cell<u64>,
+    window: Cell<*mut c_void>,
     emitting: Cell<bool>,
     pending_notification: Cell<bool>,
 }
 
 const _: () = {
-    assert!(size_of::<DisplayFocusState>() <= size_of::<[u64; 2]>());
-    assert!(align_of::<DisplayFocusState>() <= align_of::<[u64; 2]>());
+    assert!(size_of::<DisplayFocusState>() <= size_of::<[u64; 3]>());
+    assert!(align_of::<DisplayFocusState>() <= align_of::<[u64; 3]>());
 };
 
 impl DisplayFocusState {
     fn new() -> Self {
         Self {
             generation: Cell::new(0),
+            window: Cell::new(ptr::null_mut()),
             emitting: Cell::new(false),
             pending_notification: Cell::new(false),
         }
@@ -27,6 +30,15 @@ impl DisplayFocusState {
 
     pub(crate) fn generation(&self) -> u64 {
         self.generation.get()
+    }
+
+    fn window(&self) -> *mut c_void {
+        self.window.get()
+    }
+
+    fn set_window(&self, window: *mut c_void) {
+        self.window.set(window);
+        self.pending_notification.set(true);
     }
 
     fn advance(&self) -> u64 {
@@ -105,11 +117,25 @@ pub(crate) unsafe fn with_emission<T>(
     result
 }
 
-/// SAFETY: The state is initialized and live on the calling compositor thread.
+/// SAFETY: The state is initialized and live on the compositor thread. The
+/// caller uses the returned identity under Mutter's native transfer-none rules.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_display_focus_state_changed(state: *const DisplayFocusState) {
-    // SAFETY: The mutation is confined to this callback-free operation.
-    unsafe { &*state }.pending_notification.set(true);
+unsafe extern "C" fn gr8_display_focus_state_get_window(
+    state: *const DisplayFocusState,
+) -> *mut c_void {
+    // SAFETY: Copy the observed identity without extending its native lifetime.
+    unsafe { &*state }.window()
+}
+
+/// SAFETY: The state is live on the compositor thread. The native window
+/// manager keeps a non-null window valid while it remains the focused identity.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_display_focus_state_set_window(
+    state: *const DisplayFocusState,
+    window: *mut c_void,
+) {
+    // SAFETY: The state mutation finishes before native focus effects can reenter.
+    unsafe { &*state }.set_window(window);
 }
 
 /// SAFETY: The state is initialized and live on the calling compositor thread.
@@ -124,6 +150,25 @@ unsafe extern "C" fn gr8_display_focus_state_take_notification(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focused_target_and_publication_change_together() {
+        let state = DisplayFocusState::new();
+        let mut window = 0u8;
+        let window = core::ptr::from_mut(&mut window).cast();
+        assert!(state.window().is_null());
+        assert!(!state.pending_notification.get());
+
+        state.set_window(window);
+        assert_eq!(state.window(), window);
+        assert!(state.pending_notification.replace(false));
+        assert_eq!(state.generation(), 0);
+
+        state.set_window(core::ptr::null_mut());
+        assert!(state.window().is_null());
+        assert!(state.pending_notification.replace(false));
+        assert_eq!(state.generation(), 0);
+    }
 
     struct Emission {
         state: *const DisplayFocusState,
@@ -152,7 +197,7 @@ mod tests {
                 0
             );
             assert_eq!(operation, 1);
-            gr8_display_focus_state_changed(state);
+            gr8_display_focus_state_set_window(state, ptr::null_mut());
         }
     }
 
@@ -167,7 +212,7 @@ mod tests {
                 1
             );
             assert_eq!(operation, 2);
-            gr8_display_focus_state_changed(state);
+            gr8_display_focus_state_set_window(state, ptr::null_mut());
         }
     }
 
