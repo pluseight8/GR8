@@ -417,6 +417,31 @@ impl<'a> Client<'a> {
         self.wm_state() == Some(1)
     }
 
+    fn parent_window(&self) -> Window {
+        let (mut root, mut parent, mut count) = (0, 0, 0);
+        let mut children = ptr::null_mut();
+        // SAFETY: Xlib fills initialized outputs for this live test window.
+        // Any child list belongs to Xlib and is freed before returning.
+        unsafe {
+            assert_ne!(
+                XQueryTree(
+                    self.connection.0,
+                    self.id,
+                    &mut root,
+                    &mut parent,
+                    &mut children,
+                    &mut count
+                ),
+                0
+            );
+            if !children.is_null() {
+                XFree(children.cast());
+            }
+        }
+        assert_eq!(root, self.root);
+        parent
+    }
+
     fn wm_state(&self) -> Option<c_ulong> {
         let atom = self.connection.atom(c"WM_STATE");
         let values = self.connection.property32(self.id, atom, atom);
@@ -1467,6 +1492,10 @@ fn check_window_features(connection: &Connection) {
     warmup.wait_for("XWayland ready to publish window features", |_| true);
     let client = Client::open(connection, SizeHints::default(), 300, 240);
     client.wait_for("XWayland feature window mapped", |_| true);
+    until("XWayland feature frame installed", || {
+        client.parent_window() != client.root
+    });
+    let frame = client.parent_window();
     let display = client.connection.0;
     let allowed = connection.atom(c"_NET_WM_ALLOWED_ACTIONS");
     let atom_type = connection.atom(c"ATOM");
@@ -1492,12 +1521,13 @@ fn check_window_features(connection: &Connection) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let actual = connection.property32(client.id, allowed, atom_type);
-            if actual == expected {
+            let frame_actions = connection.property32(frame, allowed, atom_type);
+            if actual == expected && frame_actions == expected {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
-                "{label}: allowed actions {actual:?}, expected {expected:?}"
+                "{label}: allowed actions {actual:?}, frame {frame_actions:?}, expected {expected:?}"
             );
             thread::sleep(Duration::from_millis(50));
         }
@@ -1547,6 +1577,41 @@ fn check_window_features(connection: &Connection) {
 
     client.set_state(true, c"_NET_WM_STATE_SKIP_TASKBAR", None);
     check("skip-taskbar hides minimize", &[3]);
+
+    let icccm_state = connection.atom(c"WM_STATE");
+    let ewmh_state = connection.atom(c"_NET_WM_STATE");
+    let skip_pager = connection.atom(c"_NET_WM_STATE_SKIP_PAGER");
+    let skip_taskbar = connection.atom(c"_NET_WM_STATE_SKIP_TASKBAR");
+    let above = connection.atom(c"_NET_WM_STATE_ABOVE");
+    let focused = connection.atom(c"_NET_WM_STATE_FOCUSED");
+    let hidden = connection.atom(c"_NET_WM_STATE_HIDDEN");
+    let has_properties = |state: c_ulong, atoms: &[c_ulong]| {
+        connection.property32(client.id, icccm_state, icccm_state) == [state, 0]
+            && connection.property32(client.id, ewmh_state, atom_type) == atoms
+            && connection.property32(frame, ewmh_state, atom_type) == atoms
+    };
+    client.activate();
+    client.set_state(
+        true,
+        c"_NET_WM_STATE_SKIP_PAGER",
+        Some(c"_NET_WM_STATE_ABOVE"),
+    );
+    until("normal state, ordered atoms on client and frame", || {
+        has_properties(1, &[skip_pager, skip_taskbar, above, focused])
+    });
+    println!("window property normal: WM_STATE and ordered atoms");
+
+    client.set_state(false, c"_NET_WM_STATE_SKIP_TASKBAR", None);
+    until("minimize available again", || {
+        connection
+            .property32(client.id, allowed, atom_type)
+            .contains(&connection.atom(c"_NET_WM_ACTION_MINIMIZE"))
+    });
+    client.minimize();
+    until("iconic state, ordered atoms on client and frame", || {
+        has_properties(3, &[skip_pager, hidden, above])
+    });
+    println!("window property iconic: WM_STATE and ordered atoms");
 }
 
 fn check_frame_transitions(connection: &Connection) {
@@ -1560,29 +1625,7 @@ fn check_frame_transitions(connection: &Connection) {
     warmup.wait_for("XWayland ready to manage frames", |_| true);
     let client = Client::open(connection, SizeHints::default(), 260, 200);
     let display = client.connection.0;
-    let parent = || {
-        let (mut root, mut parent, mut count) = (0, 0, 0);
-        let mut children = ptr::null_mut();
-        // SAFETY: Xlib writes into valid storage for a live test window.
-        unsafe {
-            assert_ne!(
-                XQueryTree(
-                    display,
-                    client.id,
-                    &mut root,
-                    &mut parent,
-                    &mut children,
-                    &mut count
-                ),
-                0
-            );
-            if !children.is_null() {
-                XFree(children.cast());
-            }
-        }
-        assert_eq!(root, client.root);
-        parent
-    };
+    let parent = || client.parent_window();
     let has_input_focus = || {
         let (mut window, mut revert) = (0, 0);
         // SAFETY: Xlib writes the ID and policy into initialized storage.
