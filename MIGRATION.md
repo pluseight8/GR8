@@ -977,6 +977,14 @@ The public getter borrows the string until its replacement or window
 finalization. The resolver is unchanged between Mutter 51.1 and the
 maintained `gnome-51` tip `a9b9d117e9`.
 
+Rust owns the X11 `_MUTTER_HINTS` string with the window annotations.
+The native property reader passes through the decoded text. Byte-for-byte
+equality determines whether the existing `mutter-hints` notification
+is emitted. The public nullable getter still borrows the current value.
+GR8 releases a remaining hints string during window finalization, fixing
+an omitted release in the pinned original. The reload policy is unchanged
+at the maintained `gnome-51` tip `a9b9d117e9`.
+
 Rust owns the explicit window startup ID and gives it precedence over the
 XWayland group ID. The assignment policy chooses the original explicit ID
 or legacy WM_CLASS path, then applies the startup workspace and timestamp
@@ -1111,7 +1119,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15141 | 219758 | 6.45% |
+| Mutter core and backends | 15147 | 219762 | 6.45% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

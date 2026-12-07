@@ -78,6 +78,7 @@ enum Annotation {
     Tag,
     A11yBusName,
     A11yObjectPath,
+    MutterHints,
 }
 
 #[repr(C)]
@@ -86,6 +87,7 @@ struct WindowAnnotations {
     tag: MetadataString,
     a11y_bus_name: MetadataString,
     a11y_object_path: MetadataString,
+    mutter_hints: MetadataString,
 }
 
 impl WindowAnnotations {
@@ -95,17 +97,18 @@ impl WindowAnnotations {
             Annotation::Tag => &self.tag,
             Annotation::A11yBusName => &self.a11y_bus_name,
             Annotation::A11yObjectPath => &self.a11y_object_path,
+            Annotation::MutterHints => &self.mutter_hints,
         }
     }
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<WindowAnnotations>() == 4 * core::mem::size_of::<*mut c_void>());
+    assert!(core::mem::size_of::<WindowAnnotations>() == 5 * core::mem::size_of::<*mut c_void>());
     assert!(core::mem::align_of::<WindowAnnotations>() == core::mem::align_of::<*mut c_void>());
 };
 
 /// # Safety
-/// The constructor supplies writable pointer-aligned storage for four strings.
+/// The constructor supplies writable pointer-aligned storage for five strings.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_window_annotations_init(state: *mut WindowAnnotations) {
     // SAFETY: GObject initialization owns the uninitialized storage.
@@ -115,6 +118,7 @@ unsafe extern "C" fn gr8_window_annotations_init(state: *mut WindowAnnotations) 
             tag: MetadataString::new(),
             a11y_bus_name: MetadataString::new(),
             a11y_object_path: MetadataString::new(),
+            mutter_hints: MetadataString::new(),
         })
     };
 }
@@ -142,14 +146,15 @@ unsafe extern "C" fn gr8_window_annotations_set_role(
 }
 
 /// # Safety
-/// The native window is live and tag is readable or null.
+/// The native window is live and value is readable or null.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_window_annotations_set_tag(
+unsafe extern "C" fn gr8_window_annotations_set(
     state: *const WindowAnnotations,
-    tag: *const c_char,
+    field: Annotation,
+    value: *const c_char,
 ) -> c_int {
     // SAFETY: The owning window provides initialized storage for the update.
-    c_int::from(unsafe { (*state).field(Annotation::Tag).set(tag) })
+    c_int::from(unsafe { (*state).field(field).set(value) })
 }
 
 /// # Safety
@@ -180,11 +185,12 @@ unsafe extern "C" fn gr8_window_annotations_set_a11y(
 /// Native finalization retains the initialized string storage during retirement.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_window_annotations_retire(state: *const WindowAnnotations) {
-    // SAFETY: Finalization transfers ownership of these four GLib allocations.
+    // SAFETY: Finalization transfers ownership of these five GLib allocations.
     unsafe {
         (*state).role.clear();
         (*state).a11y_bus_name.clear();
         (*state).a11y_object_path.clear();
-        (*state).tag.clear();
+        (*state).field(Annotation::Tag).clear();
+        (*state).field(Annotation::MutterHints).clear();
     }
 }

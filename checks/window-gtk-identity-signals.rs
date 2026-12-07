@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Observe the GTK metadata on real XWayland windows through GObject and the public getters.
+//! Observe XWayland GTK metadata and hints through GObject and the public getters.
 
 use super::{CStr, Object, c_char, c_int, c_void, connect, dlsym, fs, mem, ptr, read_list};
 use std::{cell::Cell, sync::OnceLock};
@@ -15,6 +15,7 @@ api! {
     window_get_gtk_menubar_object_path(Object) -> *const c_char;
     window_get_gtk_application_object_path(Object) -> *const c_char;
     window_get_gtk_window_object_path(Object) -> *const c_char;
+    window_get_mutter_hints(Object) -> *const c_char;
 }
 
 static API: OnceLock<Api> = OnceLock::new();
@@ -29,6 +30,7 @@ const NAMES: [&CStr; 6] = [
 
 thread_local! {
     static OBSERVATIONS: Cell<usize> = const { Cell::new(0) };
+    static HINT_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 // SAFETY: These signatures match the GLib and GObject APIs.
@@ -50,14 +52,23 @@ unsafe fn check_value(window: Object, field: usize, expected: Option<&CStr>) {
         api.window_get_gtk_application_object_path,
         api.window_get_gtk_window_object_path,
     ];
-    let mut copied: *mut c_char = ptr::null_mut();
     // SAFETY: The signal or timer holds the window. Its borrowed string is
     // read and compared before any further dispatch.
+    unsafe { check_text(window, NAMES[field], getters[field](window), expected) };
+}
+
+unsafe fn check_text(
+    window: Object,
+    property: &CStr,
+    borrowed: *const c_char,
+    expected: Option<&CStr>,
+) {
+    let mut copied: *mut c_char = ptr::null_mut();
+    // SAFETY: The caller supplies a live window and its borrowed string.
     unsafe {
-        let borrowed = getters[field](window);
         g_object_get(
             window,
-            NAMES[field].as_ptr(),
+            property.as_ptr(),
             &mut copied,
             ptr::null::<c_char>(),
         );
@@ -69,13 +80,46 @@ unsafe fn check_value(window: Object, field: usize, expected: Option<&CStr>) {
     }
 }
 
+unsafe fn observe_hints(window: Object, barrier: bool) {
+    let seen = OBSERVATIONS.get();
+    assert_eq!(seen, NAMES.len() * 3);
+    let step = HINT_STEPS.get();
+    let stage = step / 2;
+    assert!(stage < fixture::HINTS.len() && barrier == (step % 2 == 1));
+    let api = API.get().expect("observer registered");
+    // SAFETY: Notify borrows the window while reading its getter and property.
+    unsafe {
+        check_text(
+            window,
+            c"mutter-hints",
+            (api.window_get_mutter_hints)(window),
+            fixture::HINTS[stage],
+        );
+    }
+    let event = if barrier { "barrier" } else { "notify" };
+    println!("mutter hints {stage} {event}");
+    HINT_STEPS.set(step + 1);
+    fs::write(fixture::marker(seen + step + 1), []).unwrap();
+}
+
 unsafe extern "C" fn notified(window: Object, property: Object, _: Object) {
     // SAFETY: The notify signal supplies a live GParamSpec with a stable name.
     let name = unsafe { CStr::from_ptr(g_param_spec_get_name(property)) };
+    if name == c"mutter-hints" {
+        // SAFETY: The notify callback supplies a live window.
+        unsafe { observe_hints(window, false) };
+        return;
+    }
     if !name.to_bytes().starts_with(b"gtk-") {
         return;
     }
     let seen = OBSERVATIONS.get();
+    if seen == NAMES.len() * 3 {
+        assert_eq!(name, NAMES[0]);
+        // SAFETY: The notify callback supplies a live window.
+        unsafe { observe_hints(window, true) };
+        return;
+    }
     let stage = seen / NAMES.len() + 1;
     let field = seen % NAMES.len();
     assert!(stage <= 3);
@@ -100,6 +144,13 @@ pub(super) unsafe extern "C" fn observe(display: Object) -> c_int {
             for field in 0..NAMES.len() {
                 check_value(window, field, None);
             }
+            let api = API.get().expect("observer registered");
+            check_text(
+                window,
+                c"mutter-hints",
+                (api.window_get_mutter_hints)(window),
+                None,
+            );
             connect(window, c"notify", notified as *const c_void);
             fs::write(fixture::marker(0), []).unwrap();
             return 0;

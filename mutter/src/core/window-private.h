@@ -280,8 +280,6 @@ struct _MetaWindow
 
   MetaWindowType type;
 
-  char *mutter_hints;
-
   MetaLogicalMonitorId *preferred_logical_monitor;
 
   /* Area to cover when in fullscreen mode.  If _NET_WM_FULLSCREEN_MONITORS has
@@ -979,6 +977,9 @@ void meta_window_set_tag (MetaWindow *window,
 
 void meta_window_set_role (MetaWindow *window,
                            const char *role);
+
+void meta_window_set_mutter_hints (MetaWindow *window,
+                                  const char *hints);
 
 META_EXPORT_TEST
 GPtrArray * meta_window_get_transient_children (MetaWindow *window);

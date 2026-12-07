@@ -964,12 +964,18 @@ class and instance. It observes their values during native notifications
 and checks description updates. Paired first-show fixtures supply X11
 WM_CLASS and Wayland app ID and inspect the public getters.
 
-## Window tags, roles and accessibility metadata
+## Window tags, roles, Mutter hints and accessibility metadata
 
 The archive probe compares 1,024 seeded sequences of nullable metadata,
 including invalid UTF-8 bytes and a nested update during the accessibility
-bus-name notification. The native suite exercises the original Wayland
-toplevel tag fixture on both builds.
+bus-name notification. It compares the pinned X11 hints reload and
+borrowed getter for repeated values and deletion, empty strings, and
+unmodified key/value bytes. The paired XWayland GTK identity fixture
+also checks the public hints getter and GObject property during each
+notification. A GTK property notification acknowledges each repeated
+hints request so the fixture can check that it emitted no hint notification.
+The native suite exercises the original Wayland toplevel tag fixture
+on both builds.
 
 ## GTK window identity
 
