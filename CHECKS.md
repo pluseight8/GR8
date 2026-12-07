@@ -999,6 +999,22 @@ through the running compositor. The legacy X11 startup-notification
 library is disabled in this build. XWayland runs the existing X11
 activation probes with that configuration.
 
+## Sandboxed application ID
+
+The [source probe](checks/window-sandboxed-id-parity.rs) compares 15 cases
+through the pinned resolver and the Rust owner with its native readers.
+The fixture substitutes file contents and checks the requested paths,
+the PID and read order, retirement of an existing value, and nullable
+results. Cases include malformed and incomplete Flatpak files, empty
+IDs, and Snap profile labels containing raw bytes. The paired first-show
+fixtures check the borrowed getter on ordinary Wayland and XWayland
+clients. The source probe supplies Flatpak and Snap inputs in memory.
+
+```sh
+rustc --edition 2024 -D warnings checks/window-sandboxed-id-parity.rs -o build/probe-window-sandboxed-id
+build/probe-window-sandboxed-id
+```
+
 ## Window feature policy
 
 The [source probe](checks/window-feature-policy-parity.rs) compares 16,384

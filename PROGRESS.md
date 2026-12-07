@@ -2,14 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `4bf6144b6f2be51a35973e8ae9d452770cd22281`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47898809230)
-  passed both jobs for delayed X11 default focus. The earlier
-  restore revision's native job hit an X11 frame-timing warning while
-  running `unminimize` on pinned Mutter. The same test passed on GR8
-  in that run and on both builds in the buffer rectangle run.
-  [The restore revision's rerun](https://github.com/pluseight8/GR8/actions/runs/47869652864)
-  also passed.
+- Latest hosted-green revision: `d13c6b71c871bac74a4c9dbe6f86f832295ce8df`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47941350902)
+  passed both jobs for GTK application and D-Bus window identity.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -352,7 +347,12 @@
 - Rust owns delayed X11 default focus. Five native cases passed on
   each build. Twenty Wayland and XWayland focus sessions and four
   ELF/GIR comparisons matched. The workspace passed 145 Rust tests.
-  The isolated Shell Super and swipe checks matched.
+  The isolated Shell Super and swipe checks matched. Both
+  [hosted jobs passed](https://github.com/pluseight8/GR8/actions/runs/47898809230).
+  The earlier restore revision's native job hit an X11 frame-timing warning
+  during `unminimize` on pinned Mutter. The test passed on GR8 in that run,
+  on both builds in the buffer rectangle run, and in the
+  [restore revision's rerun](https://github.com/pluseight8/GR8/actions/runs/47869652864).
 - Rust allocates window stamps, capture IDs and per-display stable
   sequences. The archive probe matched 4,096 operations. Both builds
   passed five native cases and four ELF/GIR comparisons. The workspace
@@ -482,6 +482,9 @@
 - Rust owns the startup sequence list and its polling source. The public
   borrowed list still uses GSList, and native code supplies the sequence
   properties and GObject signals.
+- The sandboxed application ID and resolver order are moved to Rust.
+  The archive probe covers resolver order and paired native first-show
+  fixtures cover the nullable getter.
 - Next action: move remaining window metadata and native lifecycle ownership.
 
 ## Rust inventory for this tree
@@ -489,7 +492,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.37% |
+| Mutter core and backends | 6.41% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

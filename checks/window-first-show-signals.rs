@@ -113,6 +113,13 @@ unsafe extern "C" fn on_created(_: Object, window: Object, _: Object) {
             unsafe extern "C" fn(Object) -> Object
         )(window);
         assert!(!actor.is_null() && !workspace.is_null());
+        let sandbox_id = symbol!(
+            ptr::null_mut(),
+            c"meta_window_get_sandboxed_app_id",
+            unsafe extern "C" fn(Object) -> *const c_char
+        )(window);
+        assert!(sandbox_id.is_null());
+        println!("window sandbox identity absent for ordinary client");
         println!("window creation published with actor and workspace");
         TARGET.set(g_object_ref(window));
         for (name, handler) in [
