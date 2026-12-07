@@ -38,12 +38,20 @@ impl WindowGeometryState {
         self.generations
     }
 
-    fn rebase_commit(&mut self, captured: &mut WindowGeometryGenerations) -> bool {
+    fn rebase_protocol_response(&mut self, captured: &mut WindowGeometryGenerations) -> bool {
         if captured.commit != self.generations.commit {
             return false;
         }
         *captured = self.begin_move_resize(false);
         true
+    }
+
+    fn geometry_is_current(&self, captured: WindowGeometryGenerations) -> bool {
+        self.generations.geometry == captured.geometry && self.generations.layout == captured.layout
+    }
+
+    fn monitor_is_current(&self, layout: u64, monitor: u64) -> bool {
+        self.generations.layout == layout && self.generations.monitor == monitor
     }
 
     fn update_layout(&mut self) -> u64 {
@@ -84,6 +92,29 @@ unsafe extern "C" fn gr8_window_geometry_generations(
 }
 
 /// # Safety
+/// A pinned MetaWindow and its operation supply live, readable inputs on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_geometry_is_current(
+    state: *const WindowGeometryState,
+    captured: *const WindowGeometryGenerations,
+) -> c_int {
+    // SAFETY: The caller holds both values for this callback-free check.
+    c_int::from(unsafe { (&*state).geometry_is_current(*captured) })
+}
+
+/// # Safety
+/// A pinned MetaWindow supplies live state on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_monitor_is_current(
+    state: *const WindowGeometryState,
+    layout: u64,
+    monitor: u64,
+) -> c_int {
+    // SAFETY: The short borrow ends before returning the comparison result.
+    c_int::from(unsafe { &*state }.monitor_is_current(layout, monitor))
+}
+
+/// # Safety
 /// A pinned MetaWindow supplies exclusive access for this callback-free update.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_window_geometry_begin(
@@ -103,7 +134,7 @@ unsafe extern "C" fn gr8_window_geometry_rebase(
     captured: *mut WindowGeometryGenerations,
 ) -> c_int {
     // SAFETY: Neither borrow survives this callback-free call.
-    c_int::from(unsafe { (&mut *state).rebase_commit(&mut *captured) })
+    c_int::from(unsafe { (&mut *state).rebase_protocol_response(&mut *captured) })
 }
 
 /// # Safety
@@ -134,16 +165,23 @@ mod tests {
         assert_eq!(commit.commit, direct_move.commit);
         assert_ne!(commit.geometry, direct_move.geometry);
 
+        assert!(state.geometry_is_current(direct_move));
+        assert!(!state.geometry_is_current(commit));
+        assert!(state.monitor_is_current(commit.layout, commit.monitor));
+
         let layout = state.update_layout();
         let monitor = state.select_monitor();
-        assert!(state.rebase_commit(&mut commit));
+        assert!(!state.geometry_is_current(direct_move));
+        assert!(!state.monitor_is_current(commit.layout, commit.monitor));
+        assert!(state.monitor_is_current(layout, monitor));
+        assert!(state.rebase_protocol_response(&mut commit));
         assert_eq!(commit.layout, layout);
         assert_eq!(commit.monitor, monitor);
         assert_ne!(commit.geometry, direct_move.geometry);
 
         state.begin_move_resize(true);
         let current = state.generations;
-        assert!(!state.rebase_commit(&mut commit));
+        assert!(!state.rebase_protocol_response(&mut commit));
         assert_eq!(state.generations, current);
     }
 
@@ -186,7 +224,7 @@ mod tests {
                         4 => captured = state.generations,
                         _ => {
                             let same_commit = captured.commit == expected[1];
-                            assert_eq!(state.rebase_commit(&mut captured), same_commit);
+                            assert_eq!(state.rebase_protocol_response(&mut captured), same_commit);
                             if same_commit {
                                 expected[0] = expected[0].wrapping_add(1);
                                 assert_eq!(captured, state.generations);

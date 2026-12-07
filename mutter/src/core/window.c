@@ -244,6 +244,11 @@ Gr8WindowGeometryGenerations gr8_window_geometry_begin (Gr8WindowGeometryState *
                                                          gboolean                committing);
 gboolean gr8_window_geometry_rebase (Gr8WindowGeometryState       *state,
                                      Gr8WindowGeometryGenerations *captured);
+gboolean gr8_window_geometry_is_current (const Gr8WindowGeometryState       *state,
+                                         const Gr8WindowGeometryGenerations *captured);
+gboolean gr8_window_monitor_is_current (const Gr8WindowGeometryState *state,
+                                        guint64                       layout,
+                                        guint64                       monitor);
 guint64 gr8_window_geometry_update_layout (Gr8WindowGeometryState *state);
 guint64 gr8_window_geometry_select_monitor (Gr8WindowGeometryState *state);
 #pragma GCC visibility pop
@@ -4372,12 +4377,10 @@ gr8_monitor_transition_is_current (const Gr8MonitorTransition *transition)
   MetaWindow *window = transition->window;
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  Gr8WindowGeometryGenerations current =
-    gr8_window_geometry_generations (&priv->geometry_state);
-
   return !window->unmanaging &&
-         transition->layout_serial == current.layout &&
-         transition->transition_serial == current.monitor;
+         gr8_window_monitor_is_current (&priv->geometry_state,
+                                        transition->layout_serial,
+                                        transition->transition_serial);
 }
 
 static guint
@@ -4525,13 +4528,9 @@ gr8_geometry_is_current (gconstpointer context)
   MetaWindow *window = operation->window;
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  Gr8WindowGeometryGenerations current =
-    gr8_window_geometry_generations (&priv->geometry_state);
-
   return !window->unmanaging &&
-         operation->generations.geometry == current.geometry &&
-         operation->config_serial == gr8_window_config_generation (&priv->config_slot) &&
-         operation->generations.layout == current.layout;
+         gr8_window_geometry_is_current (&priv->geometry_state, &operation->generations) &&
+         operation->config_serial == gr8_window_config_generation (&priv->config_slot);
 }
 
 typedef struct
