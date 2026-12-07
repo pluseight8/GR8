@@ -173,19 +173,19 @@ meta_window_x11_set_frame_xwindow (MetaWindow *window,
                                */
       meta_topic (META_DEBUG_WINDOW_STATE,
                   "Incrementing unmaps_pending on %s for reparent", window->desc);
-      window->unmaps_pending += 1;
+      meta_window_frame_transition (window, META_WINDOW_FRAME_EXPECT_UNMAP);
     }
 
   /* stick frame to the window */
   priv->frame = g_steal_pointer (&frame);
 
-  window->reparents_pending += 1;
+  meta_window_frame_transition (window, META_WINDOW_FRAME_REQUEST_REPARENT);
 
   /* Ensure focus is restored after the unmap/map events triggered
    * by XReparentWindow().
    */
   if (meta_window_has_focus (window))
-    window->restore_focus_on_map = TRUE;
+    meta_window_frame_transition (window, META_WINDOW_FRAME_REMEMBER_FOCUS);
 
   meta_window_reload_property_from_xwindow (window, priv->frame->xwindow,
                                             x11_display->atom__NET_WM_SYNC_REQUEST_COUNTER,
@@ -238,7 +238,7 @@ meta_window_destroy_frame (MetaWindow *window)
                                */
       meta_topic (META_DEBUG_WINDOW_STATE,
                   "Incrementing unmaps_pending on %s for reparent back to root", window->desc);
-      window->unmaps_pending += 1;
+      meta_window_frame_transition (window, META_WINDOW_FRAME_EXPECT_UNMAP);
     }
 
   if (!x11_display->closing)
@@ -269,7 +269,7 @@ meta_window_destroy_frame (MetaWindow *window)
                         * notify event is sent; see bug 399552.
                         */
                        child_x, child_y);
-      window->reparents_pending += 1;
+      meta_window_frame_transition (window, META_WINDOW_FRAME_REQUEST_REPARENT);
     }
 
   if (META_X11_DISPLAY_HAS_SHAPE (x11_display))
@@ -285,7 +285,7 @@ meta_window_destroy_frame (MetaWindow *window)
    * by XReparentWindow().
    */
   if (meta_window_has_focus (window))
-    window->restore_focus_on_map = TRUE;
+    meta_window_frame_transition (window, META_WINDOW_FRAME_REMEMBER_FOCUS);
 
   meta_x11_display_unregister_x_window (x11_display, frame->xwindow);
 

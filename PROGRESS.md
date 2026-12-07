@@ -373,14 +373,19 @@
   and retirement. Both builds passed five native cases and four
   ELF/GIR comparisons. The workspace passed 154 Rust tests and the
   isolated Shell checks matched.
-- Next action: move X11 frame transitions and per-window struts.
+- Rust owns expected unmap and reparent events and the focus
+  restoration latch. The archive probe matched 16,384 operations.
+  The live XWayland clients matched frame event order and withdrawal.
+  Five native cases per build and four ELF/GIR comparisons passed.
+  The workspace passed 156 Rust tests and the isolated Shell checks matched.
+- Next action: move per-window struts and the XSync resize state.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.94% |
+| Mutter core and backends | 4.97% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

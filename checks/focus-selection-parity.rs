@@ -362,6 +362,11 @@ static void record (guint event) {
   output->events[output->count++] = event;
 }
 static gboolean meta_window_has_focus (MetaWindow *window) { return display.focus_window == window; }
+enum { META_WINDOW_FRAME_UNMAP_PENDING };
+static inline int meta_window_frame_transition (MetaWindow *window, int transition) {
+  g_assert (transition == META_WINDOW_FRAME_UNMAP_PENDING);
+  return window->unmaps_pending != 0;
+}
 static gboolean meta_window_is_focusable (MetaWindow *window) { return (window->flags & 1) != 0; }
 static gboolean meta_window_should_be_showing_on_workspace (MetaWindow *window, MetaWorkspace *ws) {
   return (window->flags & 2) != 0;

@@ -936,6 +936,13 @@ The group index probe compares 4,096 archived operations. The
 XWayland client verifies a leader change through WM_HINTS, retirement
 after the last member and reuse of the leader XID.
 
+## XWayland frame transitions
+
+The archive probe compares 16,384 operations. The native client compares
+unmap, reparent and map order through decoration changes, focus on
+detach and real withdrawal. Focus immediately after reattach varied
+on both builds and is recorded separately.
+
 ## Managed window stamps
 
 The identity allocator probe compares 4,096 archived operations,

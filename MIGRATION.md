@@ -920,6 +920,10 @@ callbacks and checks the target before using it after the roundtrip.
 Rust indexes X11 groups by their leader XID. Native groups retain
 their references, member ordering and public list contract.
 
+Rust owns expected X11 unmaps, outstanding reparents and the
+focus-restoration latch. X11 still issues frame operations and applies
+focus, geometry and withdrawal effects in their original order.
+
 The managed XID table also drives X11 display disposal. It captures
 references in GLib bucket iteration order, with a reference per client,
 frame or user-time alias. Window unmanage can emit synchronous callbacks
@@ -948,7 +952,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 11384 | 219127 | 4.94% |
+| Mutter core and backends | 11456 | 219152 | 4.97% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

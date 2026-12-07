@@ -135,6 +135,7 @@ unsafe extern "C" {
     fn XSetWMHints(display: *mut Display, window: Window, hints: *mut WmHints) -> c_int;
     fn XSetWMNormalHints(display: *mut Display, window: Window, hints: *mut SizeHints);
     fn XMapWindow(display: *mut Display, window: Window) -> c_int;
+    fn XUnmapWindow(display: *mut Display, window: Window) -> c_int;
     fn XDefaultScreen(display: *mut Display) -> c_int;
     fn XIconifyWindow(display: *mut Display, window: Window, screen: c_int) -> c_int;
     fn XSendEvent(
@@ -1394,6 +1395,167 @@ fn check_ping_lifecycle(connection: &Connection) {
     println!("ping wire: immediate reply, timeout, recovery, pending close");
 }
 
+fn check_frame_transitions(connection: &Connection) {
+    const STRUCTURE_NOTIFY: c_long = 1 << 17;
+    const MAP_NOTIFY: c_int = 19;
+    const UNMAP_NOTIFY: c_int = 18;
+    const REPARENT_NOTIFY: c_int = 21;
+
+    // Let the window manager claim MapRequest before opening the test window.
+    let warmup = Client::open(connection, SizeHints::default(), 200, 160);
+    warmup.wait_for("XWayland ready to manage frames", |_| true);
+    let client = Client::open(connection, SizeHints::default(), 260, 200);
+    let display = client.connection.0;
+    let parent = || {
+        let (mut root, mut parent, mut count) = (0, 0, 0);
+        let mut children = ptr::null_mut();
+        // SAFETY: Xlib writes into valid storage for a live test window.
+        unsafe {
+            assert_ne!(
+                XQueryTree(
+                    display,
+                    client.id,
+                    &mut root,
+                    &mut parent,
+                    &mut children,
+                    &mut count
+                ),
+                0
+            );
+            if !children.is_null() {
+                XFree(children.cast());
+            }
+        }
+        assert_eq!(root, client.root);
+        parent
+    };
+    let has_input_focus = || {
+        let (mut window, mut revert) = (0, 0);
+        // SAFETY: Xlib writes the ID and policy into initialized storage.
+        unsafe { XGetInputFocus(display, &mut window, &mut revert) };
+        window == client.id
+    };
+    let focused = || has_input_focus() && client.active();
+    until("initial server frame", || {
+        client.is_managed() && parent() != client.root
+    });
+    client.activate();
+    until("focus on initially framed window", focused);
+
+    // SAFETY: Structure notifications on the test window record its own
+    // server-driven changes without interfering with Mutter's subscriptions.
+    unsafe { XSelectInput(display, client.id, STRUCTURE_NOTIFY) };
+    let drain = |events: &mut Vec<c_int>| {
+        // SAFETY: Xlib writes a selected event into the generic XEvent union.
+        unsafe {
+            let mut event = Event { pad: [0; 24] };
+            while XCheckWindowEvent(display, client.id, STRUCTURE_NOTIFY, &mut event) != 0 {
+                let kind = event.configure.kind;
+                if [UNMAP_NOTIFY, REPARENT_NOTIFY, MAP_NOTIFY].contains(&kind) {
+                    events.push(kind);
+                }
+            }
+        }
+    };
+
+    let motif = connection.atom(c"_MOTIF_WM_HINTS");
+    let extents = connection.atom(c"_GTK_FRAME_EXTENTS");
+    for (label, server_frame) in [
+        ("detach", false),
+        ("attach", true),
+        ("detach again", false),
+        ("attach again", true),
+    ] {
+        if !focused() {
+            client.activate();
+            until("focus before reparenting", focused);
+        }
+        let hints: [c_ulong; 5] = [2, 0, c_ulong::from(server_frame), 0, 0];
+        let borders: [c_ulong; 4] = [4, 4, 10, 4];
+        // SAFETY: Format 32 uses unsigned long storage on the client. The
+        // properties belong to this window and Xlib copies their contents.
+        unsafe {
+            if server_frame {
+                XDeleteProperty(display, client.id, extents);
+            } else {
+                XChangeProperty(
+                    display,
+                    client.id,
+                    extents,
+                    6,
+                    32,
+                    0,
+                    borders.as_ptr().cast(),
+                    4,
+                );
+            }
+            XChangeProperty(
+                display,
+                client.id,
+                motif,
+                motif,
+                32,
+                0,
+                hints.as_ptr().cast(),
+                5,
+            );
+            XSync(display, 0);
+        }
+
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            drain(&mut events);
+            let expected = [UNMAP_NOTIFY, REPARENT_NOTIFY, MAP_NOTIFY];
+            let mut next = 0;
+            for event in &events {
+                if expected.get(next) == Some(event) {
+                    next += 1;
+                }
+            }
+            let framed = parent() != client.root;
+            let managed = client.is_managed();
+            if next == expected.len() && managed && framed == server_frame {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "frame {label}: events {events:?}, framed={framed}, managed={managed}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        // The X server reports the MapNotify before the same request has been
+        // read by the window manager. Detaching preserves focus. On attach,
+        // visibility may already have handed focus to another window while
+        // waiting for the frame. Record that timing-dependent outcome.
+        if server_frame {
+            thread::sleep(Duration::from_millis(150));
+        } else {
+            until("focus after frame detach", focused);
+        }
+        drain(&mut events);
+        assert_eq!(events, [UNMAP_NOTIFY, REPARENT_NOTIFY, MAP_NOTIFY]);
+        println!(
+            "frame {label}: unmap reparent map, active={}, input focus={}",
+            client.active(),
+            has_input_focus()
+        );
+    }
+
+    // SAFETY: Only the ordinary live test client's X11 window is withdrawn.
+    unsafe {
+        XUnmapWindow(display, client.id);
+        XSync(display, 0);
+    }
+    until("unmanaged after client withdrawal", || {
+        client.wm_state() == Some(0)
+            && parent() == client.root
+            && !client.active()
+            && !has_input_focus()
+    });
+    println!("frame client withdrawal: unmanaged and unfocused");
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -1434,6 +1596,11 @@ fn main() {
 
     if std::env::var("GR8_XWAYLAND_STATE_TEST").as_deref() == Ok("suspend") {
         check_suspend_state(&connection);
+        return;
+    }
+
+    if std::env::var("GR8_XWAYLAND_STATE_TEST").as_deref() == Ok("frame-transitions") {
+        check_frame_transitions(&connection);
         return;
     }
 
