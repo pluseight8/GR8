@@ -1015,6 +1015,15 @@ rustc --edition 2024 -D warnings checks/window-sandboxed-id-parity.rs -o build/p
 build/probe-window-sandboxed-id
 ```
 
+## Window startup ID and assignment
+
+The [source probe](checks/window-startup-parity.rs) compares 4,096 cases
+against Mutter 51.1. It checks explicit and inherited startup IDs, WM_CLASS
+fallback, the ordered sequence lookup, completion and property assignment,
+and the live workspace and timestamp values after callbacks. Paired native
+first-show fixtures check the public getter for an ordinary Wayland client
+and an XWayland client inheriting the ID of an unmapped group leader.
+
 ## Window feature policy
 
 The [source probe](checks/window-feature-policy-parity.rs) compares 16,384

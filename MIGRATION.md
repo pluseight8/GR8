@@ -977,6 +977,14 @@ The public getter borrows the string until its replacement or window
 finalization. The resolver is unchanged between Mutter 51.1 and the
 maintained `gnome-51` tip `a9b9d117e9`.
 
+Rust owns the explicit window startup ID and gives it precedence over the
+XWayland group ID. The assignment policy chooses the original explicit ID
+or legacy WM_CLASS path, then applies the startup workspace and timestamp
+only when they are still missing. Native lookup and completion retain their
+GObject contracts. The adapter pins the window, display, selected sequence
+and a scoped copy of the ID across callbacks. The three inherited entry
+points match the maintained `gnome-51` tip `a9b9d117e9`.
+
 ## Display state map
 
 | State | Current ownership and boundary |
@@ -992,6 +1000,7 @@ maintained `gnome-51` tip `a9b9d117e9`.
 | Deferred work areas and fullscreen coverage | [RepaintLaters](mutter/src/core/display-repaint-laters.rs) coalesces each phase and clears the running registration before the original effects. Close detaches both registrations in work-area then fullscreen order. The native `MetaLaters` dispatcher keeps the original phases. The work-area diagnostic now runs after registration so a logging callback observes the pending phase. |
 | Window identities | Rust allocates the process-wide stamp and capture ID and the per-display stable sequence. [WindowStamps](mutter/src/core/display-window-stamps.rs) maps each immutable stamp to a borrowed managed window and removes it between `unmanaging` and `unmanaged`. Window enumeration and XID lookup keep their native interfaces. |
 | Wayland window registry | [WaylandWindows](mutter/src/core/display-wayland-windows.rs) owns the managed Wayland membership set. Enumeration uses a temporary identity snapshot, applies existing visibility filters, sorts by pointer, removes aliases and applies the optional stable MRU sort. The X11 index retains its original ownership and participates in the same enumeration. |
+| Startup notification registry | [StartupSequences](mutter/src/core/startup-sequences.rs) owns the borrowed GSList, its object references and polling source. The GObject and protocol adapters still supply sequence fields, signals and the native timer. |
 
 The display runs the GObject effects. The Rust emission scope stores only
 the prior flag across the callback.
@@ -1102,7 +1111,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15043 | 219690 | 6.41% |
+| Mutter core and backends | 15141 | 219758 | 6.45% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

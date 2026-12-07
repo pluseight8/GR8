@@ -132,7 +132,7 @@ const HEADER: &str = r#"
 #define META_WINDOW_CLIENT_TYPE_X11 1
 #define META_IS_WINDOW(window) ((window) != NULL)
 #define G_OBJECT(window) (window)
-typedef struct { gpointer storage[3]; } Gr8WindowIdentityMetadata;
+typedef struct { gpointer storage[4]; } Gr8WindowIdentityMetadata;
 typedef struct { Gr8WindowIdentityMetadata identity_metadata; } MetaWindowPrivate;
 typedef struct {
   MetaWindowPrivate priv;

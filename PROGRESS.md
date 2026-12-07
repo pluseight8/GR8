@@ -485,14 +485,18 @@
 - The sandboxed application ID and resolver order are moved to Rust.
   The archive probe covers resolver order and paired native first-show
   fixtures cover the nullable getter.
-- Next action: move remaining window metadata and native lifecycle ownership.
+- Rust owns explicit startup IDs and the startup property assignment order.
+  The archive probe and paired first-show fixtures cover inherited IDs and
+  live startup values after completion.
+- Next action: move the remaining X11 window metadata and startup sequence
+  object fields into Rust.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.41% |
+| Mutter core and backends | 6.45% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

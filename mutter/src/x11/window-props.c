@@ -1022,12 +1022,8 @@ reload_net_startup_id (MetaWindow    *window,
   guint32 timestamp = window->net_wm_user_time;
   MetaWorkspace *workspace = NULL;
 
-  g_free (window->startup_id);
-
-  if (value->type != META_PROP_VALUE_INVALID)
-    window->startup_id = g_strdup (value->v.str);
-  else
-    window->startup_id = NULL;
+  meta_window_set_startup_id (window,
+                              value->type != META_PROP_VALUE_INVALID ? value->v.str : NULL);
 
   /* Update timestamp and workspace on a running window */
   if (!window->constructing)
@@ -1052,7 +1048,7 @@ reload_net_startup_id (MetaWindow    *window,
 
   meta_topic (META_DEBUG_X11,
               "New _NET_STARTUP_ID \"%s\" for %s",
-              window->startup_id ? window->startup_id : "unset",
+              meta_window_get_stored_startup_id (window) ?: "unset",
               window->desc);
 }
 
@@ -1367,7 +1363,7 @@ reload_wm_protocols (MetaWindow    *window,
 
   meta_topic (META_DEBUG_X11,
               "New _NET_STARTUP_ID \"%s\" for %s",
-              window->startup_id ? window->startup_id : "unset",
+              meta_window_get_stored_startup_id (window) ?: "unset",
               window->desc);
 }
 

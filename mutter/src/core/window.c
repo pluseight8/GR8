@@ -256,7 +256,7 @@ typedef struct
 
 typedef struct
 {
-  gpointer storage[3];
+  gpointer storage[4];
 } Gr8WindowIdentityMetadata;
 
 typedef enum
@@ -264,6 +264,7 @@ typedef enum
   GR8_WINDOW_TITLE = 0,
   GR8_WINDOW_CLASS = 1,
   GR8_WINDOW_INSTANCE = 2,
+  GR8_WINDOW_STARTUP_ID = 3,
 } Gr8WindowIdentityField;
 
 #pragma GCC visibility push(hidden)
@@ -276,6 +277,11 @@ gboolean gr8_window_identity_metadata_set_title (const Gr8WindowIdentityMetadata
 gboolean gr8_window_identity_metadata_set_wm_class (const Gr8WindowIdentityMetadata *state,
                                                      const char                     *wm_class,
                                                      const char                     *wm_instance);
+void gr8_window_identity_metadata_set_startup_id (const Gr8WindowIdentityMetadata *state,
+                                                   const char                     *id);
+const char *gr8_window_identity_metadata_resolve_startup_id (const Gr8WindowIdentityMetadata *state,
+                                                            MetaWindow                     *window,
+                                                            const char *(* group_id) (MetaWindow *));
 void gr8_window_geometry_init (Gr8WindowGeometryState *state);
 void gr8_window_geometry_finalize (Gr8WindowGeometryState *state);
 Gr8WindowGeometryGenerations gr8_window_geometry_generations (const Gr8WindowGeometryState *state);
@@ -1056,7 +1062,6 @@ meta_window_finalize (GObject *object)
     g_warn_if_fail (transient_children->len == 0);
   gr8_window_transient_finalize (&priv->transient);
 
-  g_free (window->startup_id);
   gr8_window_identity_metadata_finalize (&priv->identity_metadata);
   g_free (window->desc);
   gr8_window_sandboxed_id_clear (&priv->sandboxed_id);
@@ -1956,7 +1961,6 @@ meta_window_constructed (GObject *object)
   window->wm_state_demands_attention = FALSE;
 
   window->is_remote = FALSE;
-  window->startup_id = NULL;
 
   window->client_pid = 0;
 
@@ -5906,6 +5910,33 @@ meta_window_get_client_area_rect (MetaWindow   *window,
                               GR8_BUFFER_TO_CLIENT_AREA, FALSE, rect);
 }
 
+const char *
+meta_window_get_stored_startup_id (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_identity_metadata_get (&priv->identity_metadata, GR8_WINDOW_STARTUP_ID);
+}
+
+void
+meta_window_set_startup_id (MetaWindow  *window,
+                            const char  *id)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_identity_metadata_set_startup_id (&priv->identity_metadata, id);
+}
+
+#ifdef HAVE_XWAYLAND
+static const char *
+window_get_group_startup_id (MetaWindow *window)
+{
+  MetaGroup *group = meta_window_x11_get_group (window);
+
+  return group ? meta_group_get_startup_id (group) : NULL;
+}
+#endif
+
 /**
  * meta_window_get_startup_id:
  * @window: a #MetaWindow
@@ -5917,19 +5948,16 @@ meta_window_get_client_area_rect (MetaWindow   *window,
 const char*
 meta_window_get_startup_id (MetaWindow *window)
 {
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  const char *(*group_id) (MetaWindow *) = NULL;
+
 #ifdef HAVE_XWAYLAND
-  if (window->startup_id == NULL && window->client_type == META_WINDOW_CLIENT_TYPE_X11)
-    {
-      MetaGroup *group;
-
-      group = meta_window_x11_get_group (window);
-
-      if (group != NULL)
-        return meta_group_get_startup_id (group);
-    }
+  if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
+    group_id = window_get_group_startup_id;
 #endif
 
-  return window->startup_id;
+  return gr8_window_identity_metadata_resolve_startup_id (&priv->identity_metadata,
+                                                          window, group_id);
 }
 
 G_STATIC_ASSERT (sizeof (GSList) == 2 * sizeof (gpointer));

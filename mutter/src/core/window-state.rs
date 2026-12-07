@@ -11,6 +11,9 @@ mod window_feature_policy;
 #[path = "window-identity-metadata.rs"]
 mod window_identity_metadata;
 
+#[path = "window-startup.rs"]
+mod window_startup;
+
 #[path = "window-gtk-identity.rs"]
 mod window_gtk_identity;
 #[path = "window-sandboxed-id.rs"]
