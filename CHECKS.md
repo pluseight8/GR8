@@ -957,6 +957,13 @@ The archive probe compares registration, removal and callback order for
 superseding operation or a workspace switch stops the remaining callbacks.
 The native suite runs the existing external constraint fixture.
 
+## Window tags, roles and accessibility metadata
+
+The archive probe compares 1,024 seeded sequences of nullable metadata,
+including invalid UTF-8 bytes and a nested update during the accessibility
+bus-name notification. The native suite exercises the original Wayland
+toplevel tag fixture on both builds.
+
 ## Window feature policy
 
 The [source probe](checks/window-feature-policy-parity.rs) compares 16,384

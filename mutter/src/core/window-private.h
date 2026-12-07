@@ -286,9 +286,7 @@ struct _MetaWindow
    */
   char *res_class;
   char *res_name;
-  char *role;
 
-  char *tag;
 
   char *startup_id;
   char *mutter_hints;
@@ -299,8 +297,6 @@ struct _MetaWindow
   char *gtk_window_object_path;
   char *gtk_app_menu_object_path;
   char *gtk_menubar_object_path;
-  char *a11y_dbus_name;
-  char *a11y_object_path;
 
   MetaLogicalMonitorId *preferred_logical_monitor;
 
@@ -978,6 +974,9 @@ MetaGravity meta_window_get_gravity (MetaWindow *window);
 
 void meta_window_set_tag (MetaWindow *window,
                           const char *tag);
+
+void meta_window_set_role (MetaWindow *window,
+                           const char *role);
 
 META_EXPORT_TEST
 GPtrArray * meta_window_get_transient_children (MetaWindow *window);

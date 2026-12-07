@@ -418,9 +418,8 @@ reload_wm_window_role (MetaWindow    *window,
                        MetaPropValue *value,
                        gboolean       initial)
 {
-  g_clear_pointer (&window->role, g_free);
-  if (value->type != META_PROP_VALUE_INVALID)
-    window->role = g_strdup (value->v.str);
+  meta_window_set_role (window, value->type != META_PROP_VALUE_INVALID ?
+                        value->v.str : NULL);
 }
 
 static void
