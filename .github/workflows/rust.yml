@@ -617,7 +617,7 @@ jobs:
             env -u GR8_FOCUS_TRACE GR8_XWAYLAND_STATE_TEST=window-features "$client" > "$log-wire.log" 2>&1
             kill -0 "$compositor"
             test "$(grep -c '^window features ' "$log-wire.log")" -eq 4
-            test "$(grep -c '^window property ' "$log-wire.log")" -eq 2
+            test "$(grep -c '^window property ' "$log-wire.log")" -eq 3
           elif [[ "$2" == x11-suspend ]]; then
             GR8_XWAYLAND_STATE_TEST=suspend "$client" > "$log-wire.log" 2>&1
             kill -0 "$compositor"

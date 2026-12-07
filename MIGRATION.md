@@ -888,6 +888,15 @@ selection and sequences the optional monitor property and GTK edge
 update. The `gnome-51` tip `a9b9d117e9` retains the pinned 51.1
 publication functions. Runtime verification is pending in GitHub Actions.
 
+Rust dispatches incoming `_NET_WM_STATE` requests. It keeps Mutter's
+atom precedence and reads each matched operation's current values after
+the preceding effects. The ABOVE toggle still checks demands-attention.
+Both maximize axes still use horizontal maximization for toggle, and
+skip toggles use the published feature flags. The existing native window
+effects use their current owners. GR8 ends a request if the window or its
+X11 display retires during a native effect. The pinned source and the
+maintained `gnome-51` tip `a9b9d117e9` have the same request branch.
+
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, suspension, first-show maximization, compositor presentation, geometry generations, live edge constraints, the unconstrained, buffer, icon, saved restore and last X11 request rectangles, and the Wayland subclass configure queue. Rust owns normalized size hints. Placement state, focus and workspace flags remain native. The subclasses still own the native surface or X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
@@ -1027,7 +1036,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 13797 | 219268 | 5.92% |
+| Mutter core and backends | 13907 | 219345 | 5.96% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

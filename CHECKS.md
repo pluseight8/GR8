@@ -964,6 +964,13 @@ The existing paired `window-features` XWayland scenario checks action
 publication on both the client and frame, and the complete ordered state
 properties during focused and minimized transitions.
 
+The same probe compares 13,520 incoming state requests with the archived
+client-message branch. It covers reversed and duplicate atoms, ignored
+atoms, unknown actions, and live changes made by fullscreen and feature
+effects. The Rust retirement case checks removal during raise. The
+paired XWayland client sends STICKY before ABOVE and validates the
+existing ABOVE toggle once STICKY has been published.
+
 ```sh
 rustc --edition 2024 -D warnings checks/x11-window-property-parity.rs -o build/probe-x11-window-property
 build/probe-x11-window-property

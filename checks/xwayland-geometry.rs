@@ -1601,6 +1601,24 @@ fn check_window_features(connection: &Connection) {
     });
     println!("window property normal: WM_STATE and ordered atoms");
 
+    let sticky = connection.atom(c"_NET_WM_STATE_STICKY");
+    // Send STICKY first on the wire. Its later publication witnesses that
+    // the already-above, non-attention-demanding window processed ABOVE.
+    connection.send(
+        client.root,
+        client.id,
+        c"_NET_WM_STATE",
+        [2, sticky as c_long, above as c_long, 1, 0],
+    );
+    until("ABOVE toggle uses attention state before STICKY", || {
+        has_properties(1, &[skip_pager, skip_taskbar, above, sticky, focused])
+    });
+    println!("window property above toggle: above retained before sticky");
+    client.set_state(false, c"_NET_WM_STATE_STICKY", None);
+    until("request fixture clears sticky", || {
+        has_properties(1, &[skip_pager, skip_taskbar, above, focused])
+    });
+
     client.set_state(false, c"_NET_WM_STATE_SKIP_TASKBAR", None);
     until("minimize available again", || {
         connection
