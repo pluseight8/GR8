@@ -6,6 +6,8 @@
 
 #[path = "work-area-cache.rs"]
 mod cache;
+#[path = "../x11/delayed-focus.rs"]
+mod delayed_focus;
 #[path = "display-wayland-windows.rs"]
 mod display_wayland_windows;
 #[path = "display-window-stamps.rs"]
@@ -13,10 +15,10 @@ mod display_window_stamps;
 #[allow(dead_code)]
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
-#[path = "workspace-members.rs"]
-mod workspace_members;
 #[path = "../x11/sync-alarms.rs"]
 mod sync_alarms;
+#[path = "workspace-members.rs"]
+mod workspace_members;
 use cache::{Cache, Edge, Strut, Warning};
 use geometry::Rectangle as Rect;
 use std::{
