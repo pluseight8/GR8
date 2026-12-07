@@ -411,7 +411,7 @@ has_shadow (MetaWindowActorX11 *actor_x11)
    * If a window specifies that it has custom frame extents, that likely
    * means that it is drawing a shadow itself. Don't draw our own.
    */
-  if (priv->has_custom_frame_extents)
+  if (meta_window_has_x11_custom_frame_extents (window))
     return FALSE;
 
   /*

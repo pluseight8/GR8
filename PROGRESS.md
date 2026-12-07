@@ -201,6 +201,12 @@
   Five isolated Shell integer-scale cases matched the previously
   verified GR8 traces. The isolated Shell Super and workspace swipe
   checks matched Mutter 51.1.
+- Rust owns custom window frame extents and the X11 property-presence
+  state. The original C comparison covers 12,288 ordered steps. The
+  workspace passed 129 Rust tests. Both builds passed nine selected
+  native cases and four ELF/GIR comparisons. Five live XWayland property
+  observations and the five isolated Shell scale traces matched.
+  The isolated Shell Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -210,15 +216,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the shared frame extents, then continue with window
-  and display queue ownership.
+- Next action: move the per-window scheduling marker, followed by
+  the two display queues and the pending Wayland acknowledgment.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.99% |
+| Mutter core and backends | 4.04% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

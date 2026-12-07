@@ -504,8 +504,8 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
         }
 
       frame_rect = meta_window_config_get_rect (window->config);
-      gr8_convert_frame_geometry (&frame_rect, &window->custom_frame_extents,
-                                  GR8_FRAME_TO_BUFFER, FALSE, &buffer_rect);
+      meta_window_convert_custom_frame_geometry (window, &frame_rect,
+                                                  GR8_FRAME_TO_BUFFER, &buffer_rect);
       meta_window_update_buffer_rect (window, buffer_rect, META_WINDOW_BUFFER_SIZE);
 
       /* This is a commit of an attach. We should move the window to match the
@@ -659,8 +659,8 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
     }
 
   buffer_origin = (MtkRectangle) { .x = new_x, .y = new_y };
-  gr8_convert_frame_geometry (&buffer_origin, &window->custom_frame_extents,
-                              GR8_FRAME_TO_BUFFER, FALSE, &buffer_origin);
+  meta_window_convert_custom_frame_geometry (window, &buffer_origin,
+                                              GR8_FRAME_TO_BUFFER, &buffer_origin);
 
   if (meta_window_update_buffer_rect (window, buffer_origin,
                                       META_WINDOW_BUFFER_ORIGIN))
@@ -854,6 +854,7 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
   int geometry_scale;
   float scale_factor;
   MtkRectangle frame_rect, unconstrained_rect, buffer_rect;
+  MetaFrameBorder extents;
 
   if (window->unmanaging || !window->monitor)
     return;
@@ -892,20 +893,13 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
 
   /* Window geometry offset (XXX: Need a better place, see
    * meta_window_wayland_finish_move_resize). */
-  window->custom_frame_extents.left =
-    (int)(scale_factor * window->custom_frame_extents.left);
-  window->custom_frame_extents.top =
-    (int)(scale_factor * window->custom_frame_extents.top);
-  window->custom_frame_extents.right =
-    (int)(scale_factor * window->custom_frame_extents.right);
-  window->custom_frame_extents.bottom =
-    (int)(scale_factor * window->custom_frame_extents.bottom);
+  extents = meta_window_scale_wayland_custom_frame_extents (window, scale_factor);
 
   /* Buffer rect. */
   meta_window_get_buffer_rect (window, &buffer_rect);
   scale_rect_size (&buffer_rect, scale_factor);
-  buffer_rect.x = frame_rect.x - window->custom_frame_extents.left;
-  buffer_rect.y = frame_rect.y - window->custom_frame_extents.top;
+  buffer_rect.x = frame_rect.x - extents.left;
+  buffer_rect.y = frame_rect.y - extents.top;
   meta_window_update_buffer_rect (window, buffer_rect, META_WINDOW_BUFFER_RECT);
 
   meta_compositor_sync_window_geometry (window->display->compositor,
@@ -1621,6 +1615,27 @@ calculate_position (MetaWaylandWindowConfiguration *configuration,
  *
  * Complete a resize operation from a wayland client.
  */
+static void
+update_wayland_frame_extents (MetaWindow         *window,
+                              MetaWaylandSurface *surface,
+                              MtkRectangle        new_geom,
+                              int                 geometry_scale)
+{
+  MetaFrameBorder extents = { 0 };
+
+  if (meta_wayland_surface_get_buffer (surface))
+    {
+      extents.left = new_geom.x;
+      extents.top = new_geom.y;
+      extents.right = meta_wayland_surface_get_width (surface) * geometry_scale -
+                      new_geom.x - new_geom.width;
+      extents.bottom = meta_wayland_surface_get_height (surface) * geometry_scale -
+                       new_geom.y - new_geom.height;
+    }
+
+  meta_window_set_wayland_custom_frame_extents (window, extents);
+}
+
 void
 meta_window_wayland_finish_move_resize (MetaWindow              *window,
                                         MtkRectangle             new_geom,
@@ -1661,22 +1676,7 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
   dx = pending->dx * geometry_scale;
   dy = pending->dy * geometry_scale;
 
-  /* XXX: Find a better place to store the window geometry offsets. */
-  if (meta_wayland_surface_get_buffer (surface))
-    {
-      window->custom_frame_extents.left = new_geom.x;
-      window->custom_frame_extents.top = new_geom.y;
-      window->custom_frame_extents.right =
-        meta_wayland_surface_get_width (surface) * geometry_scale -
-        new_geom.x - new_geom.width;
-      window->custom_frame_extents.bottom =
-        meta_wayland_surface_get_height (surface) * geometry_scale -
-        new_geom.y - new_geom.height;
-    }
-  else
-    {
-      window->custom_frame_extents = (MetaFrameBorder) { 0 };
-    }
+  update_wayland_frame_extents (window, surface, new_geom, geometry_scale);
 
   flags = META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE;
 
@@ -1892,6 +1892,7 @@ meta_window_wayland_set_min_size (MetaWindow *window,
                                   int         width,
                                   int         height)
 {
+  MetaFrameBorder extents;
   gint64 new_width, new_height;
   float scale;
 
@@ -1910,10 +1911,9 @@ meta_window_wayland_set_min_size (MetaWindow *window,
   scale = (float) meta_window_wayland_get_geometry_scale (window);
   scale_size (&width, &height, scale);
 
-  new_width = width + (window->custom_frame_extents.left +
-                       window->custom_frame_extents.right);
-  new_height = height + (window->custom_frame_extents.top +
-                         window->custom_frame_extents.bottom);
+  extents = meta_window_get_custom_frame_extents (window);
+  new_width = width + (extents.left + extents.right);
+  new_height = height + (extents.top + extents.bottom);
 
   window->size_hints.min_width = (int) MIN (new_width, G_MAXINT);
   window->size_hints.min_height = (int) MIN (new_height, G_MAXINT);
@@ -1926,6 +1926,7 @@ meta_window_wayland_set_max_size (MetaWindow *window,
                                   int         height)
 
 {
+  MetaFrameBorder extents;
   gint64 new_width, new_height;
   float scale;
 
@@ -1944,10 +1945,9 @@ meta_window_wayland_set_max_size (MetaWindow *window,
   scale = (float) meta_window_wayland_get_geometry_scale (window);
   scale_size (&width, &height, scale);
 
-  new_width = width + (window->custom_frame_extents.left +
-                       window->custom_frame_extents.right);
-  new_height = height + (window->custom_frame_extents.top +
-                         window->custom_frame_extents.bottom);
+  extents = meta_window_get_custom_frame_extents (window);
+  new_width = width + (extents.left + extents.right);
+  new_height = height + (extents.top + extents.bottom);
 
   window->size_hints.max_width = (int) ((new_width > 0 && new_width < G_MAXINT) ?
                                         new_width : G_MAXINT);
@@ -1961,6 +1961,7 @@ meta_window_wayland_get_min_size (MetaWindow *window,
                                   int        *width,
                                   int        *height)
 {
+  MetaFrameBorder extents;
   gint64 current_width, current_height;
   float scale;
 
@@ -1973,12 +1974,9 @@ meta_window_wayland_get_min_size (MetaWindow *window,
       return;
     }
 
-  current_width = window->size_hints.min_width -
-                  (window->custom_frame_extents.left +
-                   window->custom_frame_extents.right);
-  current_height = window->size_hints.min_height -
-                   (window->custom_frame_extents.top +
-                    window->custom_frame_extents.bottom);
+  extents = meta_window_get_custom_frame_extents (window);
+  current_width = window->size_hints.min_width - (extents.left + extents.right);
+  current_height = window->size_hints.min_height - (extents.top + extents.bottom);
 
   *width = MAX (current_width, 0);
   *height = MAX (current_height, 0);
@@ -1992,6 +1990,7 @@ meta_window_wayland_get_max_size (MetaWindow *window,
                                   int        *width,
                                   int        *height)
 {
+  MetaFrameBorder extents;
   gint64 current_width = 0;
   gint64 current_height = 0;
   float scale;
@@ -2005,15 +2004,12 @@ meta_window_wayland_get_max_size (MetaWindow *window,
       return;
     }
 
+  extents = meta_window_get_custom_frame_extents (window);
   if (window->size_hints.max_width < G_MAXINT)
-    current_width = window->size_hints.max_width -
-                    (window->custom_frame_extents.left +
-                     window->custom_frame_extents.right);
+    current_width = window->size_hints.max_width - (extents.left + extents.right);
 
   if (window->size_hints.max_height < G_MAXINT)
-    current_height = window->size_hints.max_height -
-                     (window->custom_frame_extents.top +
-                      window->custom_frame_extents.bottom);
+    current_height = window->size_hints.max_height - (extents.top + extents.bottom);
 
   *width = CLAMP (current_width, 0, G_MAXINT);
   *height = CLAMP (current_height, 0, G_MAXINT);

@@ -314,6 +314,11 @@ typedef struct
   guint storage[4];
 } Gr8WindowEdgeConstraints;
 
+typedef struct
+{
+  int16_t storage[5];
+} Gr8WindowFrameExtents;
+
 G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
 G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
 G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
@@ -395,6 +400,19 @@ void gr8_window_edge_constraints_update (Gr8WindowEdgeConstraints *state,
                                           guint                     tile_mode,
                                           guint                     maximize,
                                           gboolean                  has_match);
+void gr8_window_frame_extents_init (Gr8WindowFrameExtents *state);
+MetaFrameBorder gr8_window_frame_extents_read (const Gr8WindowFrameExtents *state);
+gboolean gr8_window_frame_extents_has_x11 (const Gr8WindowFrameExtents *state);
+gboolean gr8_window_frame_extents_update_x11 (Gr8WindowFrameExtents  *state,
+                                              const MetaFrameBorder *extents);
+void gr8_window_frame_extents_set_wayland (Gr8WindowFrameExtents *state,
+                                          MetaFrameBorder        extents);
+MetaFrameBorder gr8_window_frame_extents_scale_wayland (Gr8WindowFrameExtents *state,
+                                                        float                  factor);
+void gr8_window_frame_extents_convert (const Gr8WindowFrameExtents *state,
+                                       const MtkRectangle          *source,
+                                       int                          operation,
+                                       MtkRectangle                *output);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -423,6 +441,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowIconGeometry icon_geometry;
   Gr8WindowRequestedGeometry requested_geometry;
   Gr8WindowEdgeConstraints edge_constraints;
+  Gr8WindowFrameExtents frame_extents;
 } MetaWindowPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (MetaWindow, meta_window, G_TYPE_OBJECT,
@@ -1107,6 +1126,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_auto_maximize_init (&priv->pending_auto_maximize);
   gr8_window_suspend_init (&priv->suspend);
   gr8_window_edge_constraints_init (&priv->edge_constraints);
+  gr8_window_frame_extents_init (&priv->frame_extents);
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
@@ -5316,6 +5336,60 @@ G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaFrameBorder, right) == 2);
 G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaFrameBorder, top) == 4);
 G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaFrameBorder, bottom) == 6);
 
+MetaFrameBorder
+meta_window_get_custom_frame_extents (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_frame_extents_read (&priv->frame_extents);
+}
+
+gboolean
+meta_window_has_x11_custom_frame_extents (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_frame_extents_has_x11 (&priv->frame_extents);
+}
+
+gboolean
+meta_window_update_x11_custom_frame_extents (MetaWindow            *window,
+                                             const MetaFrameBorder *extents)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_frame_extents_update_x11 (&priv->frame_extents, extents);
+}
+
+void
+meta_window_set_wayland_custom_frame_extents (MetaWindow      *window,
+                                              MetaFrameBorder  extents)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_frame_extents_set_wayland (&priv->frame_extents, extents);
+}
+
+MetaFrameBorder
+meta_window_scale_wayland_custom_frame_extents (MetaWindow *window,
+                                                float       factor)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_frame_extents_scale_wayland (&priv->frame_extents, factor);
+}
+
+void
+meta_window_convert_custom_frame_geometry (MetaWindow                 *window,
+                                            const MtkRectangle         *source,
+                                            Gr8FrameGeometryConversion  operation,
+                                            MtkRectangle               *output)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_frame_extents_convert (&priv->frame_extents, source, operation, output);
+}
+
 static void
 convert_frame_client_geometry (MetaWindow                  *window,
                                const MtkRectangle           *source,
@@ -5340,8 +5414,7 @@ convert_frame_client_geometry (MetaWindow                  *window,
     }
 #endif
 
-  gr8_convert_frame_geometry (output, &window->custom_frame_extents,
-                              operation, FALSE, output);
+  meta_window_convert_custom_frame_geometry (window, output, operation, output);
 }
 
 /**

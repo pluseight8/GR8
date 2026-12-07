@@ -764,6 +764,15 @@ resize and monitor changes. The Shell integer-scale fixture compares
 geometry when increasing or decreasing scale, removing an output and
 receiving a newer client commit during a scale change.
 
+## Custom window frame extents
+
+The frame-extents probe compares 2,048 sequences of six X11 property,
+Wayland surface and rescaling operations against archived Mutter.
+The live XWayland comparison reads initial and changed
+`_GTK_FRAME_EXTENTS`, explicit zeroes and property removal while the
+window remains managed. Native tests also exercise Wayland fractional
+scale, frame conversion and mixed-scale resize.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions

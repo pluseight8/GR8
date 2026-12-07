@@ -650,6 +650,13 @@ transition from that value. The backend still derives the current scale
 from the live monitor. Native rescaling, Wayland actor synchronization
 and ownership rechecks run before publishing the new applied scale.
 
+Rust owns client-supplied frame extents. Wayland keeps the surface
+borders in stage coordinates. X11 retains the difference between an
+absent `_GTK_FRAME_EXTENTS` property and a property with zero borders.
+Native server-side frame precedence, actor effects and X11 property
+decoding remain at their existing boundaries. Frame conversions read
+the current border from the Rust owner.
+
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -819,7 +826,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 9094 | 218900 | 3.99% |
+| Mutter core and backends | 9223 | 218945 | 4.04% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

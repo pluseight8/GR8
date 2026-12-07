@@ -328,45 +328,27 @@ meta_window_set_custom_frame_extents (MetaWindow      *window,
                                       MetaFrameBorder *extents,
                                       gboolean         is_initial)
 {
-  MetaWindowX11 *window_x11 = META_WINDOW_X11 (window);
-  MetaWindowX11Private *priv =
-    meta_window_x11_get_private (window_x11);
-  if (extents)
+  if (!meta_window_update_x11_custom_frame_extents (window, extents))
+    return;
+
+  /* If we're setting the frame extents on map, then this is telling
+   * us to adjust our understanding of the frame rect to match what
+   * GTK+ thinks it is. Future changes to the frame extents should
+   * trigger a resize and send a ConfigureRequest to the application.
+   */
+  if (extents && is_initial)
     {
-      if (priv->has_custom_frame_extents &&
-          memcmp (&window->custom_frame_extents, extents, sizeof (MetaFrameBorder)) == 0)
-        return;
+      MtkRectangle frame_rect, unconstrained_rect;
 
-      priv->has_custom_frame_extents = TRUE;
-      window->custom_frame_extents = *extents;
+      frame_rect = meta_window_config_get_rect (window->config);
+      meta_window_client_rect_to_frame_rect (window, &frame_rect, &frame_rect);
+      meta_window_config_update_rect (window->config, frame_rect);
 
-      /* If we're setting the frame extents on map, then this is telling
-       * us to adjust our understanding of the frame rect to match what
-       * GTK+ thinks it is. Future changes to the frame extents should
-       * trigger a resize and send a ConfigureRequest to the application.
-       */
-      if (is_initial)
-        {
-          MtkRectangle frame_rect, unconstrained_rect;
-
-          frame_rect = meta_window_config_get_rect (window->config);
-          meta_window_client_rect_to_frame_rect (window, &frame_rect, &frame_rect);
-          meta_window_config_update_rect (window->config, frame_rect);
-
-          unconstrained_rect = meta_window_get_unconstrained_rect (window);
-          meta_window_client_rect_to_frame_rect (window,
-                                                 &unconstrained_rect,
-                                                 &unconstrained_rect);
-          meta_window_update_unconstrained_rect (window, unconstrained_rect);
-        }
-    }
-  else
-    {
-      if (!priv->has_custom_frame_extents)
-        return;
-
-      priv->has_custom_frame_extents = FALSE;
-      memset (&window->custom_frame_extents, 0, sizeof (window->custom_frame_extents));
+      unconstrained_rect = meta_window_get_unconstrained_rect (window);
+      meta_window_client_rect_to_frame_rect (window,
+                                             &unconstrained_rect,
+                                             &unconstrained_rect);
+      meta_window_update_unconstrained_rect (window, unconstrained_rect);
     }
 
   meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
