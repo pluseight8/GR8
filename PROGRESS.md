@@ -2,12 +2,11 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `8e5c286d8c30c851d9de063e68768f76ddda1425`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47864240612)
-  passed both jobs for the pointer-rest increment with the repaired clock
-  and workspace focus fixtures.
-- Active stage: Window Geometry Ownership. The next slice covers saved
-  maximize and fullscreen restore geometry.
+- Latest hosted-green revision: `fb407ce509070ae10c6772b0118a7474cc3198de`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47866136246)
+  passed both jobs for the window geometry generation increment.
+- Active stage: Window Geometry Ownership. The next slice covers the
+  canonical buffer rectangle.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -58,6 +57,12 @@
   native builds passed 19 scenarios including viewport and XWayland. The
   isolated Shell Super and workspace swipe checks matched the reference.
   A valid rectangle is published only by the current move/resize completion.
+- The saved maximize and fullscreen restore rectangles now belong to Rust.
+  The local differential probe matched 8,192 capture and scale cases.
+  The workspace passed 101 Rust tests, including finite out-of-range
+  scaling and preservation of the fullscreen rectangle. Both builds passed
+  15 native scenarios, including drag, resize and restore across outputs.
+  The isolated Shell Super and workspace swipe checks matched the reference.
 - Pointer-window observation now uses the same Rust owner type as deferred
   grab focus in a separate slot. The native fixture checks replacement and
   removal of an old observer target on Wayland and XWayland. Six selected
@@ -72,16 +77,18 @@
   Cache and reference geometry probes ran under sanitizers, while the full
   display server used its normal build. Miri was unavailable. The upstream
   work-area reentry abort is tracked separately from ordinary parity checks.
-- Next action: move saved maximize and fullscreen restoration geometry
-  together. Compare axis-specific saves, scale changes and restoration
-  after dragging a window across outputs.
+  Explicit monitor relocation through reentrant callbacks still needs its
+  own regression coverage.
+- Next action: move the canonical buffer rectangle into Rust behind its
+  existing public getter. Check whole and partial updates at the Wayland
+  commit, XWayland frame, viewport and pointer-constraint boundaries.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.21% |
+| Mutter core and backends | 3.27% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

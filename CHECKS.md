@@ -638,6 +638,19 @@ X11 gravity conversions. Native cases cover viewport, Wayland fractional
 scale and popup placement, XWayland resizing, initial window mapping and
 restoration across output changes.
 
+## Saved maximize and fullscreen geometry
+
+The saved-owner comparison extracts the Wayland and X11 capture routines
+and the pinned size-scaling function. It compares 8,192 deterministic
+requests with partial axes, acknowledged fields, drag state and scaling.
+It also verifies that maximizing or rescaling does not modify the fullscreen
+slot. A separate Rust test checks saturating a finite out-of-range dimension.
+
+The `restore-cross-monitor` fixture maximizes a window, drags it to the
+other output while it remains maximized and restores its original size
+and the new position. It runs with real Wayland and XWayland clients on
+both Mutter builds.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered

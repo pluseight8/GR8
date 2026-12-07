@@ -259,6 +259,16 @@ typedef struct
   int storage[5];
 } Gr8WindowUnconstrained;
 
+typedef struct
+{
+  int storage[8];
+} Gr8WindowRestoreGeometry;
+
+G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
+G_STATIC_ASSERT (META_MAXIMIZE_VERTICAL == 2);
+G_STATIC_ASSERT (META_WINDOW_RESTORE_POSITION == 1);
+G_STATIC_ASSERT (META_WINDOW_RESTORE_SIZE == 2);
+
 #pragma GCC visibility push(hidden)
 void gr8_window_unconstrained_init (Gr8WindowUnconstrained *state);
 void gr8_window_unconstrained_finalize (Gr8WindowUnconstrained *state);
@@ -271,6 +281,19 @@ void gr8_window_unconstrained_publish (const Gr8WindowUnconstrained *state,
 MtkRectangle gr8_window_unconstrained_relocate (const Gr8WindowUnconstrained *state,
                                                 const MtkRectangle          *old_area,
                                                 const MtkRectangle          *new_area);
+void gr8_window_restore_geometry_init (Gr8WindowRestoreGeometry *state);
+void gr8_window_restore_geometry_finalize (Gr8WindowRestoreGeometry *state);
+MtkRectangle gr8_window_restore_geometry_read (const Gr8WindowRestoreGeometry *state,
+                                                gboolean                        fullscreen);
+void gr8_window_restore_geometry_store (const Gr8WindowRestoreGeometry *state,
+                                         gboolean                        fullscreen,
+                                         MtkRectangle                    rect);
+void gr8_window_restore_geometry_update_maximize (const Gr8WindowRestoreGeometry *state,
+                                                   MtkRectangle                    rect,
+                                                   guint                           axes,
+                                                   guint                           fields);
+void gr8_window_restore_geometry_scale_maximize (const Gr8WindowRestoreGeometry *state,
+                                                  float                           scale);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -300,6 +323,7 @@ typedef struct _MetaWindowPrivate
 
   /* Requested geometry before constraints, in stage coordinates. */
   Gr8WindowUnconstrained unconstrained;
+  Gr8WindowRestoreGeometry restore_geometry;
 } MetaWindowPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (MetaWindow, meta_window, G_TYPE_OBJECT,
@@ -504,6 +528,7 @@ meta_window_finalize (GObject *object)
   gr8_finalize_window_config_slot (&priv->config_slot);
   gr8_window_geometry_finalize (&priv->geometry_state);
   gr8_window_unconstrained_finalize (&priv->unconstrained);
+  gr8_window_restore_geometry_finalize (&priv->restore_geometry);
 
   if (priv->transient_children)
     {
@@ -970,6 +995,7 @@ meta_window_init (MetaWindow *window)
   gr8_init_window_config_slot (&priv->config_slot);
   gr8_window_geometry_init (&priv->geometry_state);
   gr8_window_unconstrained_init (&priv->unconstrained);
+  gr8_window_restore_geometry_init (&priv->restore_geometry);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -3089,6 +3115,52 @@ double gr8_tile_fraction (guint    mode,
                           double   match_fraction,
                           gboolean was_tiled);
 
+static MtkRectangle
+read_restore_geometry (MetaWindow *window,
+                       gboolean    fullscreen)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_restore_geometry_read (&priv->restore_geometry, fullscreen);
+}
+
+static void
+store_restore_geometry (MetaWindow   *window,
+                        gboolean      fullscreen,
+                        MtkRectangle  rect)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_restore_geometry_store (&priv->restore_geometry, fullscreen, rect);
+}
+
+MtkRectangle
+meta_window_get_maximize_restore_rect (MetaWindow *window)
+{
+  return read_restore_geometry (window, FALSE);
+}
+
+void
+meta_window_update_maximize_restore_rect (MetaWindow              *window,
+                                           MtkRectangle             rect,
+                                           MetaMaximizeFlags        axes,
+                                           MetaWindowRestoreFields  fields)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_restore_geometry_update_maximize (&priv->restore_geometry,
+                                               rect, axes, fields);
+}
+
+void
+meta_window_scale_maximize_restore_size (MetaWindow *window,
+                                         float       scale)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_restore_geometry_scale_maximize (&priv->restore_geometry, scale);
+}
+
 static void
 meta_window_save_rect (MetaWindow *window)
 {
@@ -3107,7 +3179,8 @@ notify_maximize_axes (MetaWindow *window)
 static void
 set_maximize_state (MetaWindow         *window,
                     MetaMaximizeFlags   directions,
-                    const MtkRectangle *saved_rect)
+                    const MtkRectangle *saved_rect,
+                    gboolean            preserve_saved_rect)
 {
   /* At least one of the two directions ought to be set */
   gboolean maximize_horizontally, maximize_vertically;
@@ -3132,9 +3205,9 @@ set_maximize_state (MetaWindow         *window,
   was_maximized_vertically =
     meta_window_config_is_maximized_vertically (window->config);
 
-  if (saved_rect != NULL)
-    window->saved_rect = *saved_rect;
-  else
+  if (saved_rect)
+    store_restore_geometry (window, FALSE, *saved_rect);
+  else if (!preserve_saved_rect)
     meta_window_save_rect (window);
 
   if (maximize_horizontally && maximize_vertically)
@@ -3162,7 +3235,7 @@ prepare_maximize_window (MetaWindow       *window,
                          MetaWindowConfig *config)
 {
   MetaMaximizeFlags directions = meta_window_config_get_maximize_flags (config);
-  MtkRectangle *saved_rect = NULL;
+  gboolean preserve_saved_rect = FALSE;
   gboolean maximize_horizontally, maximize_vertically;
   gboolean was_maximized_horizontally, was_maximized_vertically;
 
@@ -3187,7 +3260,8 @@ prepare_maximize_window (MetaWindow       *window,
     {
       if (meta_window_config_get_tile_mode (window->config) != META_TILE_NONE)
         {
-          saved_rect = &window->saved_rect;
+          /* Keep the live restore geometry across configuration notifications. */
+          preserve_saved_rect = TRUE;
 
           meta_window_config_set_maximized_directions (window->config,
                                                        was_maximized_horizontally,
@@ -3195,7 +3269,7 @@ prepare_maximize_window (MetaWindow       *window,
           meta_window_config_set_tile_mode (window->config, META_TILE_NONE);
         }
 
-      set_maximize_state (window, directions, saved_rect);
+      set_maximize_state (window, directions, NULL, preserve_saved_rect);
     }
 }
 
@@ -3536,7 +3610,7 @@ prepare_tile_window (MetaWindow       *window,
   else
     directions = META_MAXIMIZE_VERTICAL;
 
-  set_maximize_state (window, directions, saved_rect);
+  set_maximize_state (window, directions, saved_rect, FALSE);
 
   return TRUE;
 }
@@ -3653,7 +3727,8 @@ unmaximize_window_before_freeing (MetaWindow        *window)
 
   if (window->withdrawn)                /* See bug #137185 */
     {
-      meta_window_config_update_rect (window->config, window->saved_rect);
+      meta_window_config_update_rect (window->config,
+                                      meta_window_get_maximize_restore_rect (window));
       set_net_wm_state (window);
     }
 }
@@ -3742,7 +3817,7 @@ unmaximize_window (Gr8ConfigDispatch *dispatch)
 
       Gr8RestoreGeometry restore = {
         .frame = old_frame_rect,
-        .saved = window->saved_rect,
+        .saved = meta_window_get_maximize_restore_rect (window),
         .work_area = work_area,
         .min_width = window->size_hints.min_width,
         .min_height = window->size_hints.min_height,
@@ -3773,7 +3848,7 @@ unmaximize_window (Gr8ConfigDispatch *dispatch)
           /* When the fullscreen window gets restored, use the target_rect
            * instead of the rect after maximization */
           if (has_target_size)
-            window->saved_rect_fullscreen = target_rect;
+            store_restore_geometry (window, TRUE, target_rect);
         }
 
       meta_compositor_size_change_window (window->display->compositor, window,
@@ -3860,7 +3935,8 @@ set_fullscreen_state (MetaWindow  *window)
   meta_topic (META_DEBUG_WINDOW_OPS,
               "Fullscreening %s", window->desc);
 
-  window->saved_rect_fullscreen = meta_window_config_get_rect (window->config);
+  store_restore_geometry (window, TRUE,
+                          meta_window_config_get_rect (window->config));
   meta_window_config_set_is_fullscreen (window->config, TRUE);
 }
 
@@ -3926,7 +4002,7 @@ unfullscreen_window (Gr8ConfigDispatch *dispatch)
       meta_window_config_set_is_fullscreen (window->config, FALSE);
 
       Gr8RestoreGeometry restore = {
-        .saved = window->saved_rect_fullscreen,
+        .saved = read_restore_geometry (window, TRUE),
         .placed = window->placed,
         .restore_fullscreen = TRUE,
       };

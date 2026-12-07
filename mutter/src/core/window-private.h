@@ -333,12 +333,6 @@ struct _MetaWindow
   /* The current configuration of the window. */
   MetaWindowConfig *config;
 
-  /* The geometry to restore when we unmaximize. */
-  MtkRectangle saved_rect;
-
-  /* The geometry to restore when we unfullscreen. */
-  MtkRectangle saved_rect_fullscreen;
-
   /* The rectangle of the "server-side" geometry of the buffer,
    * in root coordinates.
    *
@@ -636,6 +630,20 @@ struct _MetaWindowClass
 MtkRectangle meta_window_get_unconstrained_rect (MetaWindow *window);
 void meta_window_update_unconstrained_rect (MetaWindow   *window,
                                              MtkRectangle  rect);
+
+typedef enum
+{
+  META_WINDOW_RESTORE_POSITION = 1 << 0,
+  META_WINDOW_RESTORE_SIZE = 1 << 1,
+} MetaWindowRestoreFields;
+
+MtkRectangle meta_window_get_maximize_restore_rect (MetaWindow *window);
+void meta_window_update_maximize_restore_rect (MetaWindow              *window,
+                                               MtkRectangle             rect,
+                                               MetaMaximizeFlags        axes,
+                                               MetaWindowRestoreFields  fields);
+void meta_window_scale_maximize_restore_size (MetaWindow *window,
+                                              float       scale);
 
 void        meta_window_unmanage           (MetaWindow  *window,
                                             guint32      timestamp);

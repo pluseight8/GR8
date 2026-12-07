@@ -1398,6 +1398,7 @@ stacking_tests = [
   'auto-maximize-dialog',
   'drag-restore-maximized',
   'drag-maximized-to-monitor',
+  'restore-cross-monitor',
   'drag-workarea-invalidation',
   'xwayland-resize-work-area',
   'drag-then-unmaximize',

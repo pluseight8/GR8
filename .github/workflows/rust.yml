@@ -71,6 +71,7 @@ jobs:
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/placement-parity.rs checks/pointer-rest-parity.rs checks/window-dispatch-parity.rs \
             checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
+            checks/window-restore-ownership-parity.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
             checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs
@@ -125,6 +126,7 @@ jobs:
             stacking/deferred-focus-grab.metatest \
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
             stacking/pointer-window-observer.metatest \
+            stacking/restore-cross-monitor.metatest \
             stacking/sloppy-focus-pointer-rest.metatest stacking/sloppy-focus-auto-raise.metatest \
             stacking/unminimize.metatest \
             stacking/workspace-modal-family.metatest stacking/workspace-drag.metatest \
@@ -183,7 +185,8 @@ jobs:
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement pointer-rest \
-            window-state window-dispatch window-geometry workspace-layout workspace-lifecycle; do
+            window-state window-dispatch window-geometry window-restore-ownership \
+            workspace-layout workspace-lifecycle; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
           done
@@ -249,7 +252,7 @@ jobs:
               workspace-unmanaging-window workspace-only-on-primary-focus \
               monitors-changed-position interactive-move keyboard-resize partially-maximized tiling \
               strut-changes strut-monitor-changes unfullscreen-strut-change drag-workarea-invalidation \
-              xwayland-resize-work-area \
+              xwayland-resize-work-area restore-cross-monitor \
               client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding \
               wayland-xdg-shell wayland-x11-interop xwayland || status=1

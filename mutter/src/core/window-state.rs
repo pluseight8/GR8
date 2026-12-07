@@ -5,6 +5,9 @@
 use crate::geometry::Rectangle;
 use core::ffi::{c_int, c_uint};
 
+#[path = "window-restore-geometry.rs"]
+mod window_restore_geometry;
+
 const HORIZONTAL: c_uint = 1;
 const VERTICAL: c_uint = 2;
 const BOTH: c_uint = HORIZONTAL | VERTICAL;
