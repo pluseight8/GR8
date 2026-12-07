@@ -113,8 +113,8 @@ The archived Mutter 51.1 `map-after-headless` fixture sometimes failed
 at `assert_size w/1 200 200` on both builds. After the output returned,
 the compositor sent a 0 × 0 configure. The GTK client acknowledged it
 and could commit a 100 × 147 default window before applying the resize
-request. The shared test fixture now sets the GTK default size to
-200 × 200 before mapping. The XWayland leg waits for a client/server
+request. The shared test fixture now sets the GTK window's intended
+200 × 200 size before native realization. The XWayland leg waits for a client/server
 event barrier after focusing its decorated window. All original
 geometry and stack assertions still run once against each build.
 

@@ -385,7 +385,11 @@
   across four virtual monitor scales. Both builds passed five native
   cases and four ELF/GIR comparisons. The workspace passed 158 Rust tests
   and the isolated Shell checks matched.
-- Next action: publish the headless fixture repair and move XSync resize state.
+- The headless map fixture now sets the GTK window's initial size before
+  realization. All original assertions passed. The first buffer and
+  window geometry were 200 × 200 in 12 traced runs per build. Three
+  more runs per build passed on the integrated tree.
+- Next action: move the XSync resize state and popup reposition receipts.
 
 ## Rust inventory for this tree
 
