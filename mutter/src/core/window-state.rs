@@ -5,6 +5,9 @@
 use crate::geometry::Rectangle;
 use core::ffi::{c_int, c_uint};
 
+#[path = "window-auto-maximize.rs"]
+mod window_auto_maximize;
+
 #[path = "window-mapped-inhibition.rs"]
 mod window_mapped_inhibition;
 

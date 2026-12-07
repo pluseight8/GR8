@@ -274,6 +274,11 @@ typedef struct
   guint storage;
 } Gr8MappedInhibition;
 
+typedef struct
+{
+  gsize storage[2];
+} Gr8AutoMaximize;
+
 enum
 {
   GR8_MAPPED_RELEASE_INVALID = -1,
@@ -322,6 +327,16 @@ void gr8_window_mapped_inhibition_init (Gr8MappedInhibition *state);
 gboolean gr8_window_mapped_inhibition_acquire (const Gr8MappedInhibition *state);
 int gr8_window_mapped_inhibition_release (const Gr8MappedInhibition *state);
 gboolean gr8_window_mapped_inhibition_blocked (const Gr8MappedInhibition *state);
+void gr8_window_auto_maximize_init (Gr8AutoMaximize *state);
+void gr8_window_auto_maximize_reset (const Gr8AutoMaximize *state);
+gboolean gr8_window_auto_maximize_postpones_showing (const Gr8AutoMaximize *state,
+                                                     int                    reparents);
+gboolean gr8_window_auto_maximize_waits_for_reparent (const Gr8AutoMaximize *state);
+gboolean gr8_window_auto_maximize_begin_idle (const Gr8AutoMaximize *state);
+void gr8_window_auto_maximize_request (const Gr8AutoMaximize *state,
+                                       int                    reparents,
+                                       GSourceFunc            callback,
+                                       gpointer               window);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -334,11 +349,7 @@ typedef struct _MetaWindowPrivate
 
   GPtrArray *transient_children;
 
-  struct {
-    gboolean is_queued;
-    guint idle_handle_id;
-  } auto_maximize;
-
+  Gr8AutoMaximize pending_auto_maximize;
   Gr8MappedInhibition mapped_inhibition;
 
   GHashTable *external_constraints;
@@ -546,6 +557,7 @@ meta_window_finalize (GObject *object)
   MetaWindow *window = META_WINDOW (object);
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
+  gr8_window_auto_maximize_reset (&priv->pending_auto_maximize);
   g_clear_object (&window->transient_for);
   g_clear_object (&window->cgroup_path);
   g_clear_pointer (&window->preferred_logical_monitor,
@@ -1028,6 +1040,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_restore_geometry_init (&priv->restore_geometry);
   gr8_window_buffer_geometry_init (&priv->buffer_geometry);
   gr8_window_mapped_inhibition_init (&priv->mapped_inhibition);
+  gr8_window_auto_maximize_init (&priv->pending_auto_maximize);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -2021,14 +2034,8 @@ should_show_be_postponed (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  if (priv->auto_maximize.idle_handle_id)
-    return TRUE;
-
-  if (priv->auto_maximize.is_queued &&
-      window->reparents_pending > 0)
-    return TRUE;
-
-  return FALSE;
+  return gr8_window_auto_maximize_postpones_showing (&priv->pending_auto_maximize,
+                                                    window->reparents_pending);
 }
 
 static gboolean
@@ -3346,19 +3353,23 @@ reset_pending_auto_maximize (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  priv->auto_maximize.is_queued = FALSE;
-  g_clear_handle_id (&priv->auto_maximize.idle_handle_id, mtk_source_remove);
+  gr8_window_auto_maximize_reset (&priv->pending_auto_maximize);
 }
 
-static void
-idle_auto_maximize_cb (MetaWindow *window)
+static gboolean
+idle_auto_maximize_cb (gpointer data)
 {
+  MetaWindow *window = META_WINDOW (data);
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  g_autoptr (MetaWindow) held_window = NULL;
 
-  priv->auto_maximize.idle_handle_id = 0;
+  if (!gr8_window_auto_maximize_begin_idle (&priv->pending_auto_maximize))
+    return G_SOURCE_REMOVE;
 
-  meta_window_maximize (window);
-  meta_window_queue (window, META_QUEUE_CALC_SHOWING);
+  held_window = g_object_ref (window);
+  meta_window_maximize (held_window);
+  meta_window_queue (held_window, META_QUEUE_CALC_SHOWING);
+  return G_SOURCE_REMOVE;
 }
 
 void
@@ -3368,20 +3379,9 @@ meta_window_queue_auto_maximize (MetaWindow *window)
 
   g_return_if_fail (window->showing_for_first_time);
 
-  if (priv->auto_maximize.is_queued ||
-      priv->auto_maximize.idle_handle_id)
-    return;
-
-  if (window->reparents_pending > 0)
-    {
-      priv->auto_maximize.is_queued = TRUE;
-      return;
-    }
-
-  priv->auto_maximize.idle_handle_id =
-    mtk_idle_add_once ((GSourceOnceFunc) idle_auto_maximize_cb, window);
-  mtk_source_set_name_by_id (priv->auto_maximize.idle_handle_id,
-                             "[mutter] idle_auto_maximize_cb");
+  gr8_window_auto_maximize_request (&priv->pending_auto_maximize,
+                                    window->reparents_pending,
+                                    idle_auto_maximize_cb, window);
 }
 
 /**
@@ -5220,7 +5220,7 @@ meta_window_idle_move_resize (MetaWindow *window)
   if (!meta_window_is_showable (window))
     return;
 
-  if (priv->auto_maximize.is_queued)
+  if (gr8_window_auto_maximize_waits_for_reparent (&priv->pending_auto_maximize))
     {
       meta_window_maximize (window);
       return;
