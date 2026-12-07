@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `f255ba54138f0374e8de271578a521686af6bf68`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47891704951)
-  passed both jobs for compositor window presentation. The earlier
+- Latest hosted-green revision: `761c9fc273752b830de9fd05f318b79a48a595f9`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47892679927)
+  passed both jobs for first-show focus routing. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -301,7 +301,9 @@
   hit the same assertion in the pinned reference immediately after the
   same client command. A similar pinned fixture also failed locally
   at parent destruction. A fresh paired 19-case run passed with the
-  assertions intact.
+  assertions intact. The two affected fixtures now run the existing
+  compositor wait before their post-destroy sanity check. Both fixtures
+  passed 12 times on each build with all assertions retained.
   The [Wayland size-hint cleanup rerun](https://github.com/pluseight8/GR8/actions/runs/47881762604/attempts/2)
   passed its Rust, ABI and native size-hint assertions. Its wire comparator
   found two extra GR8 configuration pairs after the final client commit.
@@ -317,8 +319,8 @@
   own regression coverage.
   The native CI builds disable the optional legacy startup-notification
   integration. The launch-time owner has archived and live focus coverage.
-- Next action: verify the XWayland close-fixture synchronization and
-  move the Wayland suspension observation and X11 display protocol owners.
+- Next action: move the Wayland suspension observation and XDG surface
+  geometry, then continue with the X11 display protocol owners.
 
 ## Rust inventory for this tree
 

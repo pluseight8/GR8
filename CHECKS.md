@@ -866,6 +866,10 @@ scope. Another reentrant backend operation checks cycle prevention.
 The Wayland and XWayland retirement observers both verify linked state
 during `unmanaging` and `unmanaged`, and unlinking after those
 signals. The existing stacking and focus assertions remain enabled.
+The two XWayland parent-close fixtures combine the native destroy and
+the runner's existing event boundary before the sanity check runs.
+This keeps the check on both the forward and reverse relationships
+after the compositor processes the close and queued X11 events.
 
 ## Deferred display repaint
 

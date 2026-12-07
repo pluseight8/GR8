@@ -1886,17 +1886,23 @@ test_case_do (TestCase    *test,
            strcmp (argv[0], "unset_modal") == 0 ||
            strcmp (argv[0], "freeze") == 0 ||
            strcmp (argv[0], "thaw") == 0 ||
-           strcmp (argv[0], "destroy") == 0)
+           strcmp (argv[0], "destroy") == 0 ||
+           strcmp (argv[0], "destroy_and_wait") == 0)
     {
       if (argc != 2)
         BAD_COMMAND ("usage: %s <client-id>/<window-id>", argv[0]);
 
       MetaTestClient *client;
       const char *window_id;
+      gboolean wait_for_destroy = strcmp (argv[0], "destroy_and_wait") == 0;
+      const char *client_command = wait_for_destroy ? "destroy" : argv[0];
       if (!test_case_parse_window_id (test, argv[1], &client, &window_id, error))
         return FALSE;
 
-      if (!meta_test_client_do (client, error, argv[0], window_id, NULL))
+      if (!meta_test_client_do (client, error, client_command, window_id, NULL))
+        return FALSE;
+
+      if (wait_for_destroy && !test_case_wait (test, error))
         return FALSE;
     }
   else if (strcmp (argv[0], "fullscreen") == 0)

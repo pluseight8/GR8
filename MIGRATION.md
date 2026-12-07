@@ -803,6 +803,8 @@ reads the active parent for workspace scope after focus effects.
 Unmanage retains the relationship during the `unmanaging` and
 `unmanaged` signals and retires it afterward. The existing public
 parent getter and borrowed child-array contract remain available.
+The paired XWayland [close fixtures](CHECKS.md#transient-window-relationships)
+wait for native events before checking the post-close relationship.
 
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |

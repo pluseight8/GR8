@@ -145,6 +145,8 @@ jobs:
           git archive "$MUTTER_REFERENCE" | tar -x -C build/reference
           # Run the same GTK and virtual-output fixtures against both compositors.
           for fixture in test-client.c test-runner.c stacking/map-after-headless.metatest meson.build \
+            stacking/closed-transient-no-input-parents.metatest \
+            stacking/closed-transient-no-input-parents-queued-default-focus-destroyed.metatest \
             stacking/close-pending-headless.metatest \
             stacking/deferred-focus-grab.metatest \
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
