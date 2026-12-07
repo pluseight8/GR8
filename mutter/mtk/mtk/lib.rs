@@ -94,6 +94,10 @@ mod configure_snapshots;
 mod deferred_state_change;
 
 #[cfg(test)]
+#[path = "../../src/wayland/suspend-observation.rs"]
+mod suspend_observation;
+
+#[cfg(test)]
 #[path = "../../src/wayland/pending-configurations.rs"]
 mod pending_configurations;
 

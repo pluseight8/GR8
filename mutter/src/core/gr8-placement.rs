@@ -53,3 +53,5 @@ mod pending_configure_ack;
 mod configure_snapshots;
 #[path = "../wayland/deferred-state-change.rs"]
 mod deferred_state_change;
+#[path = "../wayland/suspend-observation.rs"]
+mod suspend_observation;
