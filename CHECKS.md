@@ -1005,6 +1005,14 @@ through the running compositor. The legacy X11 startup-notification
 library is disabled in this build. XWayland runs the existing X11
 activation probes with that configuration.
 
+The [property probe](checks/startup-sequence-state-parity.rs) loads the
+original and GR8 libraries and compares the real GObject properties,
+borrowed and duplicated strings, and completion ordering. It checks
+construct defaults, signed workspace and unsigned timestamp boundaries,
+nullable and raw strings, and one completion across a recursive handler
+and a derived class. The derived type exercises the GObject virtual
+method with the optional native startup-notification library disabled.
+
 ## Sandboxed application ID
 
 The [source probe](checks/window-sandboxed-id-parity.rs) compares 15 cases

@@ -13,21 +13,21 @@ unsafe extern "C" {
 }
 
 #[repr(transparent)]
-pub(super) struct MetadataString(Cell<*mut c_char>);
+pub(crate) struct MetadataString(Cell<*mut c_char>);
 
 impl MetadataString {
-    pub(super) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(Cell::new(ptr::null_mut()))
     }
 
-    pub(super) fn get(&self) -> *const c_char {
+    pub(crate) fn get(&self) -> *const c_char {
         self.0.get().cast_const()
     }
 
     /// # Safety
     /// The caller provides a readable, NUL-terminated string or null. The
     /// input may point into the previous value.
-    pub(super) unsafe fn replace(&self, value: *const c_char) {
+    pub(crate) unsafe fn replace(&self, value: *const c_char) {
         // SAFETY: Copy the input while the previous allocation is still live.
         let owned = unsafe { g_strdup(value) };
         // SAFETY: GLib transferred its new allocation to this owner.
@@ -65,7 +65,7 @@ impl MetadataString {
 
     /// # Safety
     /// Called by the owner at retirement on the compositor thread.
-    pub(super) unsafe fn clear(&self) {
+    pub(crate) unsafe fn clear(&self) {
         // SAFETY: Null removes the previous allocation from the owner.
         unsafe { self.replace_owned(ptr::null_mut()) };
     }

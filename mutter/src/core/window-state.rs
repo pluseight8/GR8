@@ -41,7 +41,7 @@ mod window_external_constraints;
 mod window_mapped_inhibition;
 
 #[path = "window-metadata.rs"]
-mod window_metadata;
+pub(super) mod window_metadata;
 
 #[path = "window-presentation.rs"]
 mod window_presentation;
