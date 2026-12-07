@@ -63,3 +63,5 @@ mod popup_reposition;
 mod xdg_popup_lifecycle;
 #[path = "../wayland/popup-grab.rs"]
 mod popup_grab;
+#[path = "../compositor/drag-tile-preview.rs"]
+mod drag_tile_preview;

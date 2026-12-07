@@ -1389,6 +1389,7 @@ stacking_tests = [
   'map-fullscreen',
   'fullscreen-on-monitor',
   'tiling',
+  'drag-tile-preview',
   'interactive-move',
   'map-on-monitor',
   'popups',

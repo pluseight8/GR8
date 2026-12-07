@@ -114,6 +114,10 @@ mod xdg_popup_lifecycle;
 mod popup_grab;
 
 #[cfg(test)]
+#[path = "../../src/compositor/drag-tile-preview.rs"]
+mod drag_tile_preview;
+
+#[cfg(test)]
 #[path = "../../src/wayland/pending-configurations.rs"]
 mod pending_configurations;
 

@@ -49,6 +49,46 @@ enum {
 
 static guint signals[LAST_SIGNAL] = { 0, };
 
+/* Rust drag tile preview boundary. */
+typedef struct
+{
+  guint storage[2];
+} Gr8DragTilePreview;
+
+typedef struct
+{
+  MetaWindow *(*get_window) (MetaWindowDrag *drag);
+  gboolean (*is_tiled) (MetaWindow *window);
+  gboolean (*is_maximized) (MetaWindow *window);
+  void (*show) (MetaWindow *window, const Gr8DragTilePreview *state);
+  void (*hide) (MetaWindow *window);
+  guint (*add_timeout) (guint interval, GSourceFunc callback, gpointer data);
+  void (*name_source) (guint source, const char *name);
+  gboolean (*remove_source) (guint source);
+  GSourceFunc timeout;
+} Gr8DragTilePreviewHooks;
+
+G_STATIC_ASSERT (META_TILE_NONE == 0);
+G_STATIC_ASSERT (META_TILE_LEFT == 1);
+G_STATIC_ASSERT (META_TILE_RIGHT == 2);
+G_STATIC_ASSERT (META_TILE_MAXIMIZED == 3);
+
+#pragma GCC visibility push(hidden)
+void gr8_drag_tile_preview_init (Gr8DragTilePreview *state);
+MetaTileMode gr8_drag_tile_preview_get (const Gr8DragTilePreview *state);
+void gr8_drag_tile_preview_set (Gr8DragTilePreview *state, MetaTileMode mode);
+void gr8_drag_tile_preview_refresh (Gr8DragTilePreview            *state,
+                                    MetaWindowDrag                *drag,
+                                    const Gr8DragTilePreviewHooks *hooks);
+void gr8_drag_tile_preview_update (Gr8DragTilePreview            *state,
+                                   MetaWindowDrag                *drag,
+                                   gboolean                       delay,
+                                   const Gr8DragTilePreviewHooks *hooks);
+void gr8_drag_tile_preview_hide (Gr8DragTilePreview            *state,
+                                 MetaWindowDrag                *drag,
+                                 const Gr8DragTilePreviewHooks *hooks);
+#pragma GCC visibility pop
+
 struct _MetaWindowDrag {
   GObject parent_class;
 
@@ -82,99 +122,71 @@ struct _MetaWindowDrag {
   gulong unmanaged_id;
   gulong size_changed_id;
 
-  guint tile_preview_timeout_id;
-  MetaTileMode preview_tile_mode;
+  Gr8DragTilePreview tile_preview;
   gboolean pos_hint_set;
 };
 
 G_DEFINE_FINAL_TYPE (MetaWindowDrag, meta_window_drag, G_TYPE_OBJECT)
 
-static gboolean
-update_tile_preview_timeout (MetaWindowDrag *window_drag)
+static void
+show_tile_preview (MetaWindow               *window,
+                   const Gr8DragTilePreview *state)
 {
-  MetaWindow *window = meta_window_drag_get_window (window_drag);
   MetaDisplay *display = window->display;
-  gboolean needs_preview = FALSE;
+  MtkRectangle tile_rect;
+  int monitor;
 
-  window_drag->tile_preview_timeout_id = 0;
-
-  if (window)
-    {
-      switch (window_drag->preview_tile_mode)
-        {
-        case META_TILE_LEFT:
-        case META_TILE_RIGHT:
-          if (!meta_window_is_tiled_side_by_side (window))
-            needs_preview = TRUE;
-          break;
-
-        case META_TILE_MAXIMIZED:
-          if (!meta_window_is_maximized (window))
-            needs_preview = TRUE;
-          break;
-
-        default:
-          needs_preview = FALSE;
-          break;
-        }
-    }
-
-  if (needs_preview)
-    {
-      MtkRectangle tile_rect;
-      int monitor;
-
-      monitor = meta_window_get_current_tile_monitor_number (window);
-      meta_window_get_tile_area (window, window_drag->preview_tile_mode,
-                                 &tile_rect);
-      meta_compositor_show_tile_preview (display->compositor,
-                                         window, &tile_rect, monitor);
-    }
-  else
-    {
-      meta_compositor_hide_tile_preview (display->compositor);
-    }
-
-  return FALSE;
+  monitor = meta_window_get_current_tile_monitor_number (window);
+  /* The monitor lookup can warn before the tile area reads the mode. */
+  meta_window_get_tile_area (window, gr8_drag_tile_preview_get (state),
+                             &tile_rect);
+  meta_compositor_show_tile_preview (display->compositor, window,
+                                     &tile_rect, monitor);
 }
 
-#define TILE_PREVIEW_TIMEOUT_MS 200
+static void
+hide_window_tile_preview (MetaWindow *window)
+{
+  meta_compositor_hide_tile_preview (window->display->compositor);
+}
+
+static const Gr8DragTilePreviewHooks tile_preview_hooks;
+
+static gboolean
+update_tile_preview_timeout (gpointer data)
+{
+  MetaWindowDrag *window_drag = data;
+
+  gr8_drag_tile_preview_refresh (&window_drag->tile_preview,
+                                 window_drag, &tile_preview_hooks);
+  return G_SOURCE_REMOVE;
+}
+
+static const Gr8DragTilePreviewHooks tile_preview_hooks = {
+  .get_window = meta_window_drag_get_window,
+  .is_tiled = meta_window_is_tiled_side_by_side,
+  .is_maximized = meta_window_is_maximized,
+  .show = show_tile_preview,
+  .hide = hide_window_tile_preview,
+  .add_timeout = mtk_timeout_add,
+  .name_source = mtk_source_set_name_by_id,
+  .remove_source = mtk_source_remove,
+  .timeout = update_tile_preview_timeout,
+};
 
 static void
 update_tile_preview (MetaWindowDrag *window_drag,
                      gboolean        delay)
 {
-  if (delay)
-    {
-      if (window_drag->tile_preview_timeout_id > 0)
-        return;
-
-      window_drag->tile_preview_timeout_id =
-        mtk_timeout_add (TILE_PREVIEW_TIMEOUT_MS,
-                         (GSourceFunc) update_tile_preview_timeout,
-                         window_drag);
-      mtk_source_set_name_by_id (window_drag->tile_preview_timeout_id,
-                                 "[mutter] meta_display_update_tile_preview_timeout");
-    }
-  else
-    {
-      g_clear_handle_id (&window_drag->tile_preview_timeout_id, mtk_source_remove);
-
-      update_tile_preview_timeout ((gpointer) window_drag);
-    }
+  gr8_drag_tile_preview_update (&window_drag->tile_preview, window_drag,
+                                delay, &tile_preview_hooks);
 }
 
 static void
 hide_tile_preview (MetaWindowDrag *window_drag)
 {
-  MetaWindow *window;
-
-  g_clear_handle_id (&window_drag->tile_preview_timeout_id, mtk_source_remove);
-
-  window_drag->preview_tile_mode = META_TILE_NONE;
-  window = meta_window_drag_get_window (window_drag);
-  if (window)
-    meta_compositor_hide_tile_preview (window->display->compositor);
+  gr8_drag_tile_preview_hide (&window_drag->tile_preview,
+                              window_drag, &tile_preview_hooks);
 }
 
 static void
@@ -279,6 +291,7 @@ meta_window_drag_class_init (MetaWindowDragClass *klass)
 static void
 meta_window_drag_init (MetaWindowDrag *window_drag)
 {
+  gr8_drag_tile_preview_init (&window_drag->tile_preview);
   window_drag->target_monitor_number = -1;
 }
 
@@ -576,7 +589,7 @@ process_mouse_move_resize_grab (MetaWindowDrag  *window_drag,
       int tile_monitor_number;
 
       /* Hide the tiling preview if necessary */
-      if (window_drag->preview_tile_mode != META_TILE_NONE)
+      if (gr8_drag_tile_preview_get (&window_drag->tile_preview) != META_TILE_NONE)
         hide_tile_preview (window_drag);
 
       /* Restore the original tile mode */
@@ -1223,6 +1236,7 @@ update_move_maybe_tile (MetaWindowDrag *window_drag,
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
   MetaLogicalMonitor *logical_monitor;
+  MetaTileMode preview_tile_mode;
   MtkRectangle work_area;
 
   /* For side-by-side tiling we are interested in the inside vertical
@@ -1252,18 +1266,19 @@ update_move_maybe_tile (MetaWindowDrag *window_drag,
    */
   if (meta_window_can_tile_side_by_side (window, logical_monitor->number) &&
       x >= logical_monitor->rect.x && x < (work_area.x + shake_threshold))
-    window_drag->preview_tile_mode = META_TILE_LEFT;
+    preview_tile_mode = META_TILE_LEFT;
   else if (meta_window_can_tile_side_by_side (window, logical_monitor->number) &&
            x >= work_area.x + work_area.width - shake_threshold &&
            x < (logical_monitor->rect.x + logical_monitor->rect.width))
-    window_drag->preview_tile_mode = META_TILE_RIGHT;
+    preview_tile_mode = META_TILE_RIGHT;
   else if (meta_window_can_maximize (window) &&
            y >= logical_monitor->rect.y && y <= work_area.y)
-    window_drag->preview_tile_mode = META_TILE_MAXIMIZED;
+    preview_tile_mode = META_TILE_MAXIMIZED;
   else
-    window_drag->preview_tile_mode = META_TILE_NONE;
+    preview_tile_mode = META_TILE_NONE;
 
-  if (window_drag->preview_tile_mode != META_TILE_NONE)
+  gr8_drag_tile_preview_set (&window_drag->tile_preview, preview_tile_mode);
+  if (preview_tile_mode != META_TILE_NONE)
     {
       meta_window_config_set_tile_monitor_number (window->config,
                                                   logical_monitor->number);
@@ -1385,7 +1400,7 @@ update_move (MetaWindowDrag          *window_drag,
     {
       /* We don't want to tile while snapping. Also, clear any previous tile
          request. */
-      window_drag->preview_tile_mode = META_TILE_NONE;
+      gr8_drag_tile_preview_set (&window_drag->tile_preview, META_TILE_NONE);
       meta_window_config_set_tile_monitor_number (window->config, -1);
     }
   else if (meta_prefs_get_edge_tiling () &&
@@ -1835,7 +1850,7 @@ end_grab_op (MetaWindowDrag     *window_drag,
 
       if (meta_grab_op_is_moving (window_drag->grab_op))
         {
-          if (window_drag->preview_tile_mode != META_TILE_NONE)
+          if (gr8_drag_tile_preview_get (&window_drag->tile_preview) != META_TILE_NONE)
             {
               g_autoptr (MetaWindowConfig) config = NULL;
               MetaWindowConfig *initial_window_config =
@@ -1843,7 +1858,7 @@ end_grab_op (MetaWindowDrag     *window_drag,
 
               config = meta_window_config_new_from (window->config);
               meta_window_config_set_tile_mode (config,
-                                                window_drag->preview_tile_mode);
+                                                gr8_drag_tile_preview_get (&window_drag->tile_preview));
               if (meta_window_config_is_floating (initial_window_config))
                 {
                   meta_window_config_set_saved_rect (config,
@@ -1867,7 +1882,7 @@ end_grab_op (MetaWindowDrag     *window_drag,
           maybe_maximize_tiled_window (window);
         }
     }
-  window_drag->preview_tile_mode = META_TILE_NONE;
+  gr8_drag_tile_preview_set (&window_drag->tile_preview, META_TILE_NONE);
   meta_window_drag_end (window_drag);
 }
 
