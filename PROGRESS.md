@@ -165,6 +165,14 @@
   their serials. Six native cases passed on each build with four
   ELF/GIR matches. The isolated Shell Super and workspace swipe checks
   matched the reference.
+- Rust owns window suspension state, inhibitors and the timeout.
+  The exact-source probe matched 16,384 ordered observations. A directed
+  case checks that a transition scheduled during notification keeps its
+  new source. The workspace passed 123 Rust tests. The Wayland comparison
+  matched 140 protocol events including 32 acknowledgments, and the
+  XWayland observer matched eight states through close. Both builds
+  passed six native cases and four ELF/GIR comparisons.
+  The isolated Shell Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -174,15 +182,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move window suspension and its timeout, then continue with
-  the display's Wayland window index and live edge constraints.
+- Next action: move the display's Wayland window index and live edge
+  constraints, then continue with window queue ownership.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.84% |
+| Mutter core and backends | 3.92% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

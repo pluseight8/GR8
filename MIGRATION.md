@@ -707,6 +707,13 @@ maximize effect, and requests visibility afterward. Unmanage and finalize
 cancel the exact GLib source even if the current thread-default context
 has changed.
 
+Rust owns Active, Hidden and Suspended, the nested suspension inhibitor
+count and the timeout in one window owner. Entering Hidden attaches the
+timeout before notification. Returning to Active claims the former
+source, emits the notification, then cancels that source. This preserves
+the native notification order and lets a synchronous handler schedule
+a new Hidden timeout. Unmanage and finalization retire the live source.
+
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, geometry generations and the unconstrained, buffer, icon, saved restore and last X11 request rectangles. Placement state, size hints, edge constraints, visibility publication, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
@@ -795,7 +802,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 8742 | 218833 | 3.84% |
+| Mutter core and backends | 8920 | 218835 | 3.92% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -1229,6 +1229,34 @@ fn check_requested_geometry(connection: &Connection) {
     client.observe("request-hints position-only", |bounds| bounds == moved);
 }
 
+fn check_suspend_state(connection: &Connection) {
+    let client = Client::open(connection, SizeHints::default(), 200, 160);
+    let wait = |step| {
+        let marker = format!("/run/test/gr8-suspend-{step}");
+        until(&marker, || Path::new(&marker).exists());
+    };
+    wait(0);
+    client.minimize();
+    wait(1);
+    client.deiconify();
+    client.activate();
+    wait(2);
+    thread::sleep(Duration::from_secs(4));
+    client.minimize();
+    wait(3);
+    wait(4);
+    client.deiconify();
+    client.activate();
+    wait(5);
+    client.minimize();
+    wait(6);
+    drop(client);
+    // SAFETY: Flush the destruction request on the still-live connection.
+    unsafe { XSync(connection.0, 0) };
+    wait(7);
+    thread::sleep(Duration::from_secs(4));
+}
+
 fn main() {
     // The test runner supplies ephemeral authentication and private sockets.
     // Check before opening the display so a normal desktop never receives probes.
@@ -1256,6 +1284,11 @@ fn main() {
     let display = unsafe { XOpenDisplay(ptr::null()) };
     assert!(!display.is_null(), "cannot open private XWayland display");
     let connection = Connection(display);
+
+    if std::env::var("GR8_XWAYLAND_STATE_TEST").as_deref() == Ok("suspend") {
+        check_suspend_state(&connection);
+        return;
+    }
 
     if let Ok(mode) = std::env::var("GR8_FOCUS_TRACE") {
         if mode == "icon-geometry" {

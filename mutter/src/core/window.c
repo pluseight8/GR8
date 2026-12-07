@@ -218,7 +218,6 @@ static MetaWindow * meta_window_find_tile_match (MetaWindow   *window,
                                                  MetaTileMode  mode);
 static void update_edge_constraints (MetaWindow *window);
 
-static void set_hidden_suspended_state (MetaWindow *window);
 
 static void initable_iface_init (GInitableIface *initable_iface);
 
@@ -284,6 +283,11 @@ typedef struct
   gsize storage[2];
 } Gr8AutoMaximize;
 
+typedef struct
+{
+  gsize storage[3];
+} Gr8WindowSuspend;
+
 enum
 {
   GR8_MAPPED_RELEASE_INVALID = -1,
@@ -295,6 +299,15 @@ typedef struct
   int storage[4];
 } Gr8WindowRequestedGeometry;
 
+enum
+{
+  GR8_SUSPEND_INHIBITOR_INVALID = -1,
+  GR8_SUSPEND_INHIBITOR_UPDATE = 1,
+};
+
+G_STATIC_ASSERT (META_WINDOW_SUSPEND_STATE_ACTIVE == 1);
+G_STATIC_ASSERT (META_WINDOW_SUSPEND_STATE_HIDDEN == 2);
+G_STATIC_ASSERT (META_WINDOW_SUSPEND_STATE_SUSPENDED == 3);
 G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
 G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
 G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
@@ -358,15 +371,25 @@ void gr8_window_auto_maximize_request (const Gr8AutoMaximize *state,
                                        int                    reparents,
                                        GSourceFunc            callback,
                                        gpointer               window);
+void gr8_window_suspend_init (Gr8WindowSuspend *state);
+void gr8_window_suspend_cancel (const Gr8WindowSuspend *state);
+int gr8_window_suspend_state (const Gr8WindowSuspend *state);
+int gr8_window_suspend_change_inhibitor (const Gr8WindowSuspend *state,
+                                         gboolean                acquire);
+gboolean gr8_window_suspend_begin_timeout (const Gr8WindowSuspend *state);
+void gr8_window_suspend_update (const Gr8WindowSuspend *state,
+                                 guint                   timeout_seconds,
+                                 GSourceFunc             dispatch,
+                                 gboolean             (* showable) (MetaWindow *),
+                                 void                 (* notify) (MetaWindow *),
+                                 MetaWindow             *window);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
 {
   MetaQueueType queued_types;
 
-  MetaWindowSuspendState suspend_state;
-  int suspend_state_inhibitors;
-  guint suspend_timoeut_id;
+  Gr8WindowSuspend suspend;
 
   GPtrArray *transient_children;
 
@@ -581,6 +604,7 @@ meta_window_finalize (GObject *object)
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
   gr8_window_auto_maximize_reset (&priv->pending_auto_maximize);
+  gr8_window_suspend_cancel (&priv->suspend);
   g_clear_object (&window->transient_for);
   g_clear_object (&window->cgroup_path);
   g_clear_pointer (&window->preferred_logical_monitor,
@@ -719,7 +743,7 @@ meta_window_get_property (GObject         *object,
       g_value_set_int (value, window->pending_compositor_effect);
       break;
     case PROP_SUSPEND_STATE:
-      g_value_set_enum (value, priv->suspend_state);
+      g_value_set_enum (value, gr8_window_suspend_state (&priv->suspend));
       break;
     case PROP_MAPPED:
       g_value_set_boolean (value, window->mapped);
@@ -1068,7 +1092,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_mapped_inhibition_init (&priv->mapped_inhibition);
   gr8_window_requested_geometry_init (&priv->requested_geometry);
   gr8_window_auto_maximize_init (&priv->pending_auto_maximize);
-  priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
+  gr8_window_suspend_init (&priv->suspend);
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
@@ -1755,7 +1779,7 @@ meta_window_unmanage (MetaWindow  *window,
   window->unmanaging = TRUE;
 
   reset_pending_auto_maximize (window);
-  g_clear_handle_id (&priv->suspend_timoeut_id, mtk_source_remove);
+  gr8_window_suspend_cancel (&priv->suspend);
   g_clear_handle_id (&window->close_dialog_timeout_id, mtk_source_remove);
 
   g_signal_emit (window, window_signals[UNMANAGING], 0);
@@ -2520,54 +2544,40 @@ meta_window_force_placement (MetaWindow    *window,
 }
 
 static void
+notify_suspend_state (MetaWindow *window)
+{
+  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_SUSPEND_STATE]);
+}
+
+static gboolean
 enter_suspend_state_cb (gpointer user_data)
 {
   MetaWindow *window = META_WINDOW (user_data);
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  g_autoptr (MetaWindow) held_window = NULL;
 
-  priv->suspend_timoeut_id = 0;
+  if (!gr8_window_suspend_begin_timeout (&priv->suspend))
+    return G_SOURCE_REMOVE;
 
-  g_return_if_fail (priv->suspend_state == META_WINDOW_SUSPEND_STATE_HIDDEN);
-
-  priv->suspend_state = META_WINDOW_SUSPEND_STATE_SUSPENDED;
-  g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_SUSPEND_STATE]);
-}
-
-static void
-set_hidden_suspended_state (MetaWindow *window)
-{
-  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
-
-  priv->suspend_state = META_WINDOW_SUSPEND_STATE_HIDDEN;
-  g_return_if_fail (!priv->suspend_timoeut_id);
-  priv->suspend_timoeut_id =
-    mtk_timeout_add_seconds_once (SUSPEND_HIDDEN_TIMEOUT_S,
-                                  enter_suspend_state_cb,
-                                  window);
-  mtk_source_set_name_by_id (priv->suspend_timoeut_id,
-                             "[mutter] enter_suspend_state_cb");
+  held_window = g_object_ref (window);
+  notify_suspend_state (held_window);
+  return G_SOURCE_REMOVE;
 }
 
 static void
 update_suspend_state (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  g_autoptr (MetaWindow) held_window = NULL;
 
   if (window->unmanaging)
     return;
 
-  if (priv->suspend_state_inhibitors > 0)
-    {
-      priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
-      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_SUSPEND_STATE]);
-      g_clear_handle_id (&priv->suspend_timoeut_id, mtk_source_remove);
-    }
-  else if (priv->suspend_state == META_WINDOW_SUSPEND_STATE_ACTIVE &&
-           meta_window_is_showable (window))
-    {
-      set_hidden_suspended_state (window);
-      g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_SUSPEND_STATE]);
-    }
+  held_window = g_object_ref (window);
+  gr8_window_suspend_update (&priv->suspend,
+                             SUSPEND_HIDDEN_TIMEOUT_S, enter_suspend_state_cb,
+                             meta_window_is_showable, notify_suspend_state,
+                             held_window);
 }
 
 void
@@ -2575,8 +2585,8 @@ meta_window_inhibit_suspend_state (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  priv->suspend_state_inhibitors++;
-  if (priv->suspend_state_inhibitors == 1)
+  if (gr8_window_suspend_change_inhibitor (&priv->suspend, TRUE) ==
+      GR8_SUSPEND_INHIBITOR_UPDATE)
     update_suspend_state (window);
 }
 
@@ -2584,11 +2594,11 @@ void
 meta_window_uninhibit_suspend_state (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+  int change = gr8_window_suspend_change_inhibitor (&priv->suspend, FALSE);
 
-  g_return_if_fail (priv->suspend_state_inhibitors > 0);
+  g_return_if_fail (change != GR8_SUSPEND_INHIBITOR_INVALID);
 
-  priv->suspend_state_inhibitors--;
-  if (priv->suspend_state_inhibitors == 0)
+  if (change == GR8_SUSPEND_INHIBITOR_UPDATE)
     update_suspend_state (window);
 }
 
@@ -2597,16 +2607,7 @@ meta_window_is_suspended (MetaWindow *window)
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-  switch (priv->suspend_state)
-    {
-    case META_WINDOW_SUSPEND_STATE_ACTIVE:
-    case META_WINDOW_SUSPEND_STATE_HIDDEN:
-      return FALSE;
-    case META_WINDOW_SUSPEND_STATE_SUSPENDED:
-      return TRUE;
-    }
-
-  g_assert_not_reached ();
+  return gr8_window_suspend_state (&priv->suspend) == META_WINDOW_SUSPEND_STATE_SUSPENDED;
 }
 
 static void

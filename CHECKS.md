@@ -714,6 +714,15 @@ separate GR8 case checks exact-source cancellation after a context change.
 The native `auto-maximize` and `auto-maximize-dialog` fixtures include
 Wayland and XWayland with client-side and server-side decorations.
 
+## Window suspension
+
+The suspension probe compares 512 sequences of 32 operations with the
+archived Mutter code using actual GLib timeout sources. The directed
+case checks that a nested transition to Hidden retains its new timeout.
+The native Wayland suite compares normalized configure, ack and commit
+events and tests timeout expiry. The XWayland observer compares GObject
+suspend states through minimize, restore and close with a pending timeout.
+
 ## X11 requested geometry
 
 The source probe compares 2,048 generated sequences of requested rectangles

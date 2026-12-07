@@ -82,6 +82,7 @@ jobs:
             checks/window-mapped-inhibition-parity.rs \
             checks/window-requested-geometry-parity.rs \
             checks/window-restore-ownership-parity.rs \
+            checks/window-suspend-state-parity.rs checks/window-suspend-signals.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
             checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs \
@@ -198,7 +199,7 @@ jobs:
             focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement pointer-rest sticky-focus \
             window-state window-dispatch window-geometry window-auto-maximize window-icon-geometry window-mapped-inhibition \
-            window-requested-geometry window-restore-ownership \
+            window-requested-geometry window-restore-ownership window-suspend-state \
             workspace-layout workspace-lifecycle xdg-toplevel-size-hints; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
@@ -330,6 +331,21 @@ jobs:
               build/original/meson-logs/xdg-size-wire-"$scenario".txt \
               build/mutter/meson-logs/xdg-size-wire-"$scenario".txt
           done
+      - name: Compare Wayland window suspension traces
+        if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
+        env:
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
+          install -d -m1777 /tmp/.X11-unix
+          for tree in original mutter; do
+            WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              --logbase suspension-wire wayland-xdg-toplevel-suspended suspend-state-timeout
+          done
+          build/probe-window-suspend-state \
+            build/original/meson-logs/suspension-wire.txt build/mutter/meson-logs/suspension-wire.txt
       - name: Compare native work areas on four monitor scales
         env:
           GSETTINGS_BACKEND: memory
@@ -393,6 +409,8 @@ jobs:
           __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
         run: |
           rustc --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs -o build/focus-signals.so
+          rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/window-suspend-signals.rs -o build/window-suspend-signals.so
           rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
           rustc --edition 2024 -D warnings checks/workspace-switch-parity.rs -o build/probe-workspace-switch
           rustc --edition 2024 -D warnings checks/workspace-membership-parity.rs -o build/probe-workspace-membership
@@ -409,10 +427,13 @@ jobs:
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
-                tile-partner window-stamps icon-geometry requested-geometry; do
-                if [[ "$mode" == *-geometry && "$backend" == wayland ]]; then continue; fi
+                tile-partner window-stamps icon-geometry requested-geometry x11-suspend; do
+                case "$mode:$backend" in
+                  *-geometry:wayland|x11-suspend:wayland) continue ;;
+                esac
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
                 rm -f /run/test/gr8-icon-ready-*
+                rm -f /run/test/gr8-suspend-*
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
                 timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
           set -euo pipefail
@@ -425,11 +446,13 @@ jobs:
           if [[ "$1" == original && "$2" == workspace-remove ]]; then reproduce_removal=true; fi
           options=(--wayland --headless --virtual-monitor 800x600)
           if [[ "$3" == wayland ]]; then options+=(--no-x11); fi
+          observer="$workspace/build/focus-signals.so"
+          if [[ "$2" == x11-suspend ]]; then observer="$workspace/build/window-suspend-signals.so"; fi
           (
             cd "$native_build"
             if "$reproduce_removal"; then export G_DEBUG=fatal-criticals; fi
             if [[ "$2" == requested-geometry ]]; then unset GR8_FOCUS_TRACE; fi
-            exec env LD_PRELOAD="$workspace/build/focus-signals.so" ./src/mutter \
+            exec env LD_PRELOAD="$observer" ./src/mutter \
               --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" "${options[@]}"
           ) > "$log-observer.log" 2>&1 &
           compositor=$!
@@ -444,7 +467,7 @@ jobs:
             sleep .1
           done
           test -S /run/test/wayland-0
-          if [[ "$2" == *-geometry ]]; then
+          if [[ "$2" == *-geometry || "$2" == x11-suspend ]]; then
             gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
           fi
           if [[ "$3" == wayland ]]; then
@@ -466,6 +489,11 @@ jobs:
           elif [[ "$2" == requested-geometry ]]; then
             env -u GR8_FOCUS_TRACE GR8_XWAYLAND_STATE_TEST=requested "$client" > "$log-wire.log" 2>&1
             test "$(grep -c '^geometry request-hints ' "$log-wire.log")" -eq 3
+          elif [[ "$2" == x11-suspend ]]; then
+            GR8_XWAYLAND_STATE_TEST=suspend "$client" > "$log-wire.log" 2>&1
+            kill -0 "$compositor"
+            grep '^suspend-state ' "$log-observer.log" > "$log-suspend.log"
+            test "$(wc -l < "$log-suspend.log")" -eq 8
           else
             "$client" > "$log-wire.log" 2>&1
           fi
@@ -490,6 +518,7 @@ jobs:
           build/probe-workspace-membership || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-icon-geometry-icon.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-requested-geometry-wire.log || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-x11-suspend-suspend.log || status=1
           exit "$status"
       - name: Validate constraint freshness across workspace changes
         env:
@@ -717,3 +746,4 @@ jobs:
             build/workspace-lifecycle/*/*.log
             build/workspace-work-area/*.log
             build/*/meson-logs/xdg-size-wire-*.txt
+            build/*/meson-logs/suspension-wire.txt
