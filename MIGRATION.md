@@ -950,6 +950,14 @@ Leave the backend objects for separate ports once the common owners are
 stable. Pin C objects required for an individual effect, release the Rust
 borrow before callbacks, and revalidate the same generation after reentry.
 
+Rust owns the six GTK application and D-Bus identity strings. The public
+nullable getters borrow the current strings. XWayland replaces and
+notifies on each property reload, including repeated values and deletion.
+Wayland publishes the batch through the original frozen GObject
+notification queue and notifies only for changed values. Finalization
+releases the six strings in the inherited order. The maintained
+`gnome-51` tip `a9b9d117e9` keeps these setters and reloads from 51.1.
+
 ## Display state map
 
 | State | Current ownership and boundary |
@@ -1075,7 +1083,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 14569 | 219654 | 6.22% |
+| Mutter core and backends | 14674 | 219705 | 6.26% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
