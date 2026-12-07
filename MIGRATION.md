@@ -113,12 +113,11 @@ original workspace, manager and constraint sources as pinned 51.1.
 Rust replaces the sequencing in `meta_window_focus` and
 `meta_display_set_input_focus`, including unset and the former
 `meta_display_update_focus_window` implementation. It also selects the
-modal chain and updates the Rust-owned MRU index. C adapts
-the GObject, Clutter, cgroup and protocol operations. `MetaDisplay` still
-owns the focused window and timestamps. Its operation generation, active
-signal scope and pending-notification bit track synchronous reentry,
-without holding another focused window or sharing counters with either
-protocol.
+modal chain and updates the Rust-owned MRU index. C adapts the GObject,
+Clutter, cgroup and protocol operations. The private Rust state in
+`MetaDisplay` owns the focused window identity and timestamps. Its
+operation generation, active signal scope and pending-notification bit
+track synchronous reentry independently of either protocol.
 
 The [focus comparison](CHECKS.md#focus-in-the-native-comparative-ci)
 reproduces three inherited failures on pinned 51.1 and covers nested
@@ -693,7 +692,7 @@ use the same owner without changing either protocol's visibility path.
 | Native owner | Storage and lifetime | Candidate Rust boundary |
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. Rust owns mapping inhibition, geometry generations and the unconstrained, buffer, icon, saved restore and last X11 request rectangles. Placement state, size hints, edge constraints, visibility publication, focus and workspace flags remain native. Protocol subclasses own the surface and configure queue or the X11 and frame state. | Move the remaining geometry providers in independent slices. Keep native virtual methods and C-facing accessors during the protocol ports. Keep workspace identity and focus changes transactional across objects. |
-| [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Rust owns the bounded focus transaction, observed focus and pointer identities, tracked input sources and both display timestamps. | Move native display registration and teardown in later slices, preserving the managed window identities and backend handoffs. |
+| [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Rust owns the bounded focus transaction, observed focus and pointer identities, tracked input sources, display timestamps and repaint registrations. | Move native display registration and teardown in later slices, preserving the managed window identities and backend handoffs. |
 | [MetaWorkspace](mutter/src/core/workspace-private.h) | Rust owns the membership and MRU indexes, immutable work-area snapshots and builtin struts. The workspace borrows its manager and display. | Carry the managed-window lifetime contract through the registration and unmanage ports. |
 | [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | Rust owns the ordered collection, its active identity, layout and independent activation, lifecycle and work-area generations. The GObject holds the scoped activation adapter and retires the detached workspace links. | Keep activation and object retirement coherent as the window lifecycle and compositor handoff move to Rust. |
 
@@ -706,7 +705,7 @@ borrow before callbacks, and revalidate the same generation after reentry.
 
 ## Display focus state map
 
-| State in native storage | Current ownership and boundary |
+| State | Current ownership and boundary |
 | --- | --- |
 | Focus generation, emission scope and pending publication | [DisplayFocusState](mutter/src/core/display-focus-state.rs) owns all three values in aligned inline storage initialized and finalized by the display. The former C fields were removed. The dispatcher reads the live Rust generation after each native effect. |
 | `focus_window` and backend focus | [DisplayFocusState](mutter/src/core/display-focus-state.rs) owns the observed window identity and updates it with the pending notification. C readers use the existing transfer-none `meta_display_get_focus_window` accessor. Native dispatch still holds temporary references to old and new targets. Backend handoff uses the Wayland seat or X11 focus and can synchronously reenter. |
@@ -716,6 +715,7 @@ borrow before callbacks, and revalidate the same generation after reentry.
 | Sticky mouse focus | [StickyMouseFocus](mutter/src/core/sticky-mouse-focus.rs) owns the separate target observer, position sample, accumulated distance and idle source. It holds a reference to the actual `GSource`, detaches only the source that completed, and retires the idle before the display emits its closing signal. |
 | Pending autoraise source and target | [AutoraiseState](mutter/src/core/display-autoraise.rs) owns the source ID and observed window together. The former C fields were removed. The display binds the native Mtk timer and window unmanage cancels it. Only the matching source and target can consume a registration before any stack or pointer effects. |
 | Deferred grab focus | A separate [ObservedWindow](mutter/src/core/observed-window.rs) owns the deferred target and its unmanaging handler. GObject delivers the signal and performs the focus effect. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. |
+| Deferred work areas and fullscreen coverage | [RepaintLaters](mutter/src/core/display-repaint-laters.rs) coalesces each phase and clears the running registration before the original effects. Close detaches both registrations in work-area then fullscreen order. The native `MetaLaters` dispatcher keeps the original phases. The work-area diagnostic now runs after registration so a logging callback observes the pending phase. |
 
 The display runs the GObject effects. The Rust emission scope stores only
 the prior flag across the callback.
@@ -776,7 +776,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 8242 | 218803 | 3.63% |
+| Mutter core and backends | 8351 | 218824 | 3.68% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

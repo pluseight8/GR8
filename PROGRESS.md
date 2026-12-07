@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `d06854f6c2ae029f32beb43e2830ee4f608cab67`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47872301101)
-  passed both jobs for the keyboard focus owner. The earlier
+- Latest hosted-green revision: `dc3f4101a386ff71741044f771fae7d672b1a6ce`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47874189673)
+  passed both jobs for workspace membership and MRU. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -128,6 +128,13 @@
   matches the pinned compositor. The workspace passed 113 Rust tests.
   Five native scenarios passed on each build with four ELF/GIR matches.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- Rust owns the two deferred display repaint registrations. Their probe
+  matched 49,152 ordered requests and dispatches and checked teardown.
+  The native work-area observer verified one notification for a batch
+  followed by a separate frame scheduled from the callback. The workspace
+  passed 115 Rust tests. Both builds passed 14 native cases and four
+  ELF/GIR comparisons. The isolated Shell Super and workspace swipe
+  checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -137,16 +144,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: migrate the display registrations for deferred work-area
-  and fullscreen checks, then move first-show maximize state and its
-  idle registration.
+- Next action: move first-show maximize state and its idle registration,
+  then continue with lifecycle suspension and the display stamp index.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.63% |
+| Mutter core and backends | 3.68% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

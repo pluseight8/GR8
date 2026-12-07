@@ -5,10 +5,11 @@
 use std::{
     cell::Cell,
     env,
-    ffi::{CStr, OsStr, c_char, c_int, c_uint, c_void},
+    ffi::{CStr, OsStr, c_char, c_int, c_uint, c_ulong, c_void},
     mem,
     path::Path,
-    ptr,
+    ptr, thread,
+    time::{Duration, Instant},
 };
 
 type Object = *mut c_void;
@@ -62,6 +63,21 @@ unsafe extern "C" {
         message: *const c_char,
         data: Object,
     );
+    fn g_main_context_iteration(context: Object, may_block: c_int) -> c_int;
+}
+
+// SAFETY: The signal connection uses the native GObject callback and ID ABI.
+#[link(name = "gobject-2.0")]
+unsafe extern "C" {
+    fn g_signal_connect_data(
+        object: Object,
+        signal: *const c_char,
+        handler: unsafe extern "C" fn(Object, Object),
+        data: Object,
+        destroy: Option<unsafe extern "C" fn(Object, Object)>,
+        flags: c_uint,
+    ) -> c_ulong;
+    fn g_signal_handler_disconnect(object: Object, id: c_ulong);
 }
 
 macro_rules! api {
@@ -194,6 +210,77 @@ fn check_reentry(api: &Api, workspace: Object, expected: Areas) {
     println!("work-area reentry succeeded {outer:?}");
 }
 
+struct WorkAreaRepaints {
+    api: Api,
+    workspace: Object,
+    reserved: Rect,
+    restored: Rect,
+    emitted: Cell<u32>,
+}
+
+unsafe extern "C" fn on_work_area_changed(_display: Object, data: Object) {
+    // SAFETY: The owner, state, and workspace remain live until disconnection.
+    let repaint = unsafe { &*data.cast::<WorkAreaRepaints>() };
+    let emitted = repaint.emitted.get() + 1;
+    repaint.emitted.set(emitted);
+
+    let area = read_areas(&repaint.api, repaint.workspace).0;
+    match emitted {
+        1 => {
+            assert_eq!(area, repaint.reserved);
+            set_struts(&repaint.api, repaint.workspace, &[]);
+        }
+        2 => assert_eq!(area, repaint.restored),
+        _ => panic!("work-area signal was duplicated after the queue drained"),
+    }
+}
+
+fn check_repaint_coalescing(api: &Api, display: Object, workspace: Object, screen: Rect) {
+    let repaint = WorkAreaRepaints {
+        api: *api,
+        workspace,
+        reserved: Rect(0, 27, screen.2, screen.3 - 27),
+        restored: screen,
+        emitted: Cell::new(0),
+    };
+    // SAFETY: The signal delivers synchronously on the compositor main thread.
+    // The local state will outlive the connection and every iteration below.
+    let connection = unsafe {
+        g_signal_connect_data(
+            display,
+            c"workareas-changed".as_ptr(),
+            on_work_area_changed,
+            (&raw const repaint).cast_mut().cast(),
+            None,
+            0,
+        )
+    };
+    for height in [17, 22, 27] {
+        set_struts(
+            api,
+            workspace,
+            &[strut(Side::Top, Rect(0, 0, screen.2, height))],
+        );
+        assert_eq!(
+            read_areas(api, workspace).0,
+            Rect(0, height, screen.2, screen.3 - height)
+        );
+    }
+    assert_eq!(repaint.emitted.get(), 0);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while repaint.emitted.get() < 2 && Instant::now() < deadline {
+        // SAFETY: Iterate the default context on the compositor's owning thread.
+        if unsafe { g_main_context_iteration(ptr::null_mut(), 0) } == 0 {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+    // SAFETY: This connection belongs to the same live display.
+    unsafe { g_signal_handler_disconnect(display, connection) };
+    assert_eq!(repaint.emitted.get(), 2);
+    println!("display repaints coalesced three updates and published a reentrant update");
+}
+
 fn run(context: Object) {
     let api = &Api::load();
     let full = [
@@ -280,6 +367,9 @@ fn run(context: Object) {
         ),
     );
     check(api, active, "restored", &[], (screen, full));
+    // SAFETY: The started context owns this display throughout the native check.
+    let display = unsafe { (api.context_get_display)(context) };
+    check_repaint_coalescing(api, display, active, screen);
 }
 
 fn enabled() -> bool {

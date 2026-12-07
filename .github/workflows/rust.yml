@@ -66,7 +66,7 @@ jobs:
           rustfmt +stable --edition 2024 --check \
             checks/{constraint,constraint-geometry,monitor-selection,rectangle,transform,window-state}-parity.rs \
             checks/click-focus-parity.rs \
-            checks/display-focus-state-parity.rs \
+            checks/display-focus-state-parity.rs checks/display-repaint-laters-parity.rs \
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/modal-focus-parity.rs \
@@ -190,7 +190,8 @@ jobs:
           GSETTINGS_BACKEND: memory
         run: |
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
-          for probe in click-focus constraint constraint-geometry focus-activation focus-appearance focus-selection \
+          for probe in click-focus constraint constraint-geometry display-repaint-laters \
+            focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement pointer-rest sticky-focus \
             window-state window-dispatch window-geometry window-icon-geometry window-mapped-inhibition \
             window-requested-geometry window-restore-ownership \
@@ -345,6 +346,7 @@ jobs:
                 test "$result" -eq 0
                 grep '^work-area ' "$log" > "build/workspace-work-area/$tree.trace"
                 test "$(wc -l < "build/workspace-work-area/$tree.trace")" -eq 12
+                grep -Fxq 'display repaints coalesced three updates and published a reentrant update' "$log"
               elif [[ "$tree" == original ]]; then
                 test "$result" -eq 134
                 grep -Fq 'meta_workspace_ensure_work_areas_validated: assertion failed: (workspace->all_struts == NULL)' "$log"

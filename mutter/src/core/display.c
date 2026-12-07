@@ -268,6 +268,31 @@ void gr8_sticky_mouse_focus_finish_idle (const Gr8StickyMouseFocus *state);
 void gr8_sticky_mouse_focus_shutdown (const Gr8StickyMouseFocus *state);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  guint storage[2];
+} Gr8DisplayRepaintLaters;
+
+typedef enum
+{
+  GR8_REPAINT_WORK_AREA,
+  GR8_REPAINT_FULLSCREEN,
+} Gr8DisplayRepaintPhase;
+
+#pragma GCC visibility push(hidden)
+void gr8_display_repaint_laters_init (Gr8DisplayRepaintLaters *state);
+void gr8_display_repaint_laters_finalize (Gr8DisplayRepaintLaters *state);
+gboolean gr8_display_repaint_laters_queue (const Gr8DisplayRepaintLaters *state,
+                                            Gr8DisplayRepaintPhase         phase,
+                                            MetaDisplay                   *display,
+                                            guint                        (* schedule) (MetaDisplay *));
+void gr8_display_repaint_laters_consume (const Gr8DisplayRepaintLaters *state,
+                                         Gr8DisplayRepaintPhase        phase);
+void gr8_display_repaint_laters_cancel (const Gr8DisplayRepaintLaters *state,
+                                        MetaLaters                    *laters,
+                                        void                         (* remove) (MetaLaters *, guint));
+#pragma GCC visibility pop
+
 typedef struct _MetaDisplayPrivate
 {
   MetaContext *context;
@@ -282,6 +307,7 @@ typedef struct _MetaDisplayPrivate
   Gr8PointerRest pointer_rest;
 
   Gr8DisplayAutoraise autoraise;
+  Gr8DisplayRepaintLaters repaint_laters;
 
   Gr8ObservedWindow pointer_window;
   Gr8ObservedWindow focus_on_grab_dismissed;
@@ -427,6 +453,7 @@ meta_display_finalize (GObject *object)
   meta_display_remove_autoraise_callback (display);
   gr8_display_autoraise_finalize (&priv->autoraise);
   gr8_sticky_mouse_focus_finalize (&priv->mouse_focus);
+  gr8_display_repaint_laters_finalize (&priv->repaint_laters);
   gr8_observed_window_finalize (&priv->pointer_window);
   gr8_observed_window_finalize (&priv->focus_on_grab_dismissed);
   gr8_display_focus_state_finalize (&priv->focus_state);
@@ -753,6 +780,7 @@ meta_display_init (MetaDisplay *display)
   gr8_display_focus_state_init (&priv->focus_state);
   gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
   gr8_display_autoraise_init (&priv->autoraise);
+  gr8_display_repaint_laters_init (&priv->repaint_laters);
   gr8_pointer_rest_init (&priv->pointer_rest, &pointer_rest_services);
   gr8_observed_window_init (&priv->pointer_window);
   gr8_observed_window_init (&priv->focus_on_grab_dismissed);
@@ -968,9 +996,6 @@ meta_display_new (MetaContext  *context,
 #ifdef HAVE_XWAYLAND
   display->x11_display = NULL;
 #endif
-
-  display->check_fullscreen_later = 0;
-  display->work_area_later = 0;
 
   display->mouse_mode = TRUE; /* Only relevant for mouse or sloppy focus */
 
@@ -1205,10 +1230,7 @@ meta_display_close (MetaDisplay *display,
 
   compositor = meta_display_get_compositor (display);
   laters = meta_compositor_get_laters (compositor);
-  if (display->work_area_later != 0)
-    meta_laters_remove (laters, display->work_area_later);
-  if (display->check_fullscreen_later != 0)
-    meta_laters_remove (laters, display->check_fullscreen_later);
+  gr8_display_repaint_laters_cancel (&priv->repaint_laters, laters, meta_laters_remove);
 
   /* Stop caring about events */
   meta_display_free_events (display);
@@ -3147,32 +3169,35 @@ meta_display_apply_startup_properties (MetaDisplay *display,
 static gboolean
 set_work_area_later_func (MetaDisplay *display)
 {
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
   meta_topic (META_DEBUG_WORKAREA,
               "Running work area hint computation function");
 
-  display->work_area_later = 0;
+  gr8_display_repaint_laters_consume (&priv->repaint_laters, GR8_REPAINT_WORK_AREA);
 
   g_signal_emit (display, display_signals[WORKAREAS_CHANGED], 0);
 
   return FALSE;
 }
 
+static guint
+schedule_work_area (MetaDisplay *display)
+{
+  MetaLaters *laters = meta_compositor_get_laters (display->compositor);
+
+  return meta_laters_add (laters, META_LATER_BEFORE_REDRAW,
+                          (GSourceFunc) set_work_area_later_func, display, NULL);
+}
+
 void
 meta_display_queue_workarea_recalc (MetaDisplay *display)
 {
-  /* Recompute work area later before redrawing */
-  if (display->work_area_later == 0)
-    {
-      MetaLaters *laters = meta_compositor_get_laters (display->compositor);
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-      meta_topic (META_DEBUG_WORKAREA,
-                  "Adding work area hint computation function");
-      display->work_area_later =
-        meta_laters_add (laters, META_LATER_BEFORE_REDRAW,
-                         (GSourceFunc) set_work_area_later_func,
-                         display,
-                         NULL);
-    }
+  if (gr8_display_repaint_laters_queue (&priv->repaint_laters, GR8_REPAINT_WORK_AREA,
+                                       display, schedule_work_area))
+    meta_topic (META_DEBUG_WORKAREA, "Queued work area hint computation function");
 }
 
 static void
@@ -3234,6 +3259,7 @@ static gboolean
 check_fullscreen_func (gpointer data)
 {
   MetaDisplay *display = data;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
   MetaBackend *backend = backend_from_display (display);
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
@@ -3245,7 +3271,7 @@ check_fullscreen_func (gpointer data)
   MetaWindowActor *top_window_group_actor = NULL;
   MetaWindow *top_window_group_window = NULL;
 
-  display->check_fullscreen_later = 0;
+  gr8_display_repaint_laters_consume (&priv->repaint_laters, GR8_REPAINT_FULLSCREEN);
 
   logical_monitors =
     meta_monitor_manager_get_logical_monitors (monitor_manager);
@@ -3305,19 +3331,22 @@ check_fullscreen_func (gpointer data)
   return FALSE;
 }
 
+static guint
+schedule_check_fullscreen (MetaDisplay *display)
+{
+  MetaLaters *laters = meta_compositor_get_laters (display->compositor);
+
+  return meta_laters_add (laters, META_LATER_CHECK_FULLSCREEN,
+                          check_fullscreen_func, display, NULL);
+}
+
 void
 meta_display_queue_check_fullscreen (MetaDisplay *display)
 {
-  MetaLaters *laters;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
-  if (display->check_fullscreen_later)
-    return;
-
-  laters = meta_compositor_get_laters (display->compositor);
-  display->check_fullscreen_later = meta_laters_add (laters,
-                                                     META_LATER_CHECK_FULLSCREEN,
-                                                     check_fullscreen_func,
-                                                     display, NULL);
+  gr8_display_repaint_laters_queue (&priv->repaint_laters, GR8_REPAINT_FULLSCREEN,
+                                    display, schedule_check_fullscreen);
 }
 
 int

@@ -714,6 +714,16 @@ then sends a position-only ConfigureRequest and checks that the preceding
 size remains in effect. The [live fixture](XWAYLAND-CHECKS.md) compares
 geometry in all three stages.
 
+## Deferred display repaint
+
+The display repaint probe compares 1,024 seeded sequences of 48 actions
+against the original work-area, fullscreen and close code. It checks
+coalescing, separate registration phases, consumption before effects,
+and work-area then fullscreen cancellation. The native work-area observer
+queues three strut changes before a frame and schedules another change
+from its first notification. Both builds publish one notification for
+the initial batch and one for the subsequent update.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered
