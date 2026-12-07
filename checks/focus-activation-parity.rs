@@ -365,13 +365,14 @@ fn build_adapter() -> CString {
     let port_header = fs::read_to_string("mutter/src/core/display-private.h").unwrap();
     let port_display = fs::read_to_string("mutter/src/core/display.c").unwrap();
     let port_window = fs::read_to_string("mutter/src/core/window.c").unwrap();
-    let clocks = from_marker(
+    let declarations = from_marker(
         &port_display,
         "typedef struct\n{\n  guint32 private_storage[2];\n} Gr8DisplayTimestamps;",
-    )
-    .split_once("\ntypedef struct _MetaDisplayPrivate")
-    .expect("end of clock declarations")
-    .0;
+    );
+    let user_clock = "void gr8_display_timestamps_note_user";
+    let (clocks, tail) = declarations.split_once(user_clock).expect(user_clock);
+    let (parameters, _) = tail.split_once(';').expect("end of user clock declaration");
+    let clocks = format!("{clocks}{user_clock}{parameters};");
     let comparer = |source: &str, marker: &str| {
         from_marker(source, marker)
             .split_once("\nMetaDisplay * meta_display_new")
