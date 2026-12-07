@@ -70,6 +70,35 @@ struct _MetaWaylandSurfaceRoleClass
   MetaLogicalMonitor * (*get_preferred_scale_monitor) (MetaWaylandSurfaceRole *surface_role);
 };
 
+/* Rust pending xdg_toplevel size hints boundary. */
+typedef struct
+{
+  int width;
+  int height;
+} Gr8XdgClientSize;
+
+typedef struct
+{
+  int storage[6];
+} Gr8PendingSizeHints;
+
+typedef struct
+{
+  Gr8XdgClientSize minimum;
+  Gr8XdgClientSize maximum;
+  unsigned int present;
+} Gr8PendingSizeHintsSnapshot;
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_size_hints_reset (Gr8PendingSizeHints *state);
+void gr8_pending_size_hints_set (Gr8PendingSizeHints *state,
+                                 unsigned int         bound,
+                                 Gr8XdgClientSize     size);
+void gr8_pending_size_hints_merge (const Gr8PendingSizeHints *from,
+                                   Gr8PendingSizeHints       *to);
+Gr8PendingSizeHintsSnapshot gr8_pending_size_hints_snapshot (const Gr8PendingSizeHints *state);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -106,12 +135,7 @@ struct _MetaWaylandSurfaceState
   uint32_t acked_configure_serial;
 
   /* pending min/max size in window geometry coordinates */
-  gboolean has_new_min_size;
-  int new_min_width;
-  int new_min_height;
-  gboolean has_new_max_size;
-  int new_max_width;
-  int new_max_height;
+  Gr8PendingSizeHints pending_size_hints;
 
   gboolean has_new_buffer_transform;
   MtkMonitorTransform buffer_transform;

@@ -631,8 +631,11 @@ and the Rust rectangle.
 
 Rust owns the last accepted Wayland `xdg_toplevel` minimum and maximum
 in client coordinates, and validates new limits against the effective
-counterpart when only one changes. Pending requests and the normalized
-`MetaWindow` hints retain separate lifetimes. Native commit processing
+counterpart when only one changes. Pending requests also belong to Rust.
+Surface-state reset clears both pending pairs, and merging overlays only
+the minimum or maximum supplied by the incoming state. An explicit zero
+pair remains distinct from an absent request. The normalized `MetaWindow`
+hints retain their separate lifetime. Native commit processing
 still updates geometry before applying minimum, maximum and feature
 recalculation in that order. The Rust apply path re-reads the live maximum
 after the native minimum effect.
@@ -792,7 +795,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 8677 | 218840 | 3.81% |
+| Mutter core and backends | 8742 | 218833 | 3.84% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

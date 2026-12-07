@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `3c34a3cbb0396beed496dd6932cd7053ac611461`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47876072920)
-  passed both jobs for nested mapping inhibition. The earlier
+- Latest hosted-green revision: `57ed68ef86a31d00d010b0ce7bdc708ea02b3177`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47877728176)
+  passed both jobs for the deferred display repaint owner. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -156,6 +156,15 @@
   four ELF/GIR comparisons. Five integer-scale Shell geometry traces,
   including output removal, matched the previously verified GR8 traces.
   The isolated Shell Super and workspace swipe checks matched Mutter 51.1.
+- Rust now owns both pending Wayland size pairs, including reset and
+  partial merge across surface-state transactions. The exact-source
+  probe also covers these operations and distinguishes absent hints
+  from explicit zeroes. The workspace passed 122 Rust tests.
+  The native comparison matched 21 and 11 protocol events in the two
+  size-limit scenarios, with configure and acknowledgment linked by
+  their serials. Six native cases passed on each build with four
+  ELF/GIR matches. The isolated Shell Super and workspace swipe checks
+  matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -165,15 +174,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move pending Wayland size hints, then continue with window
-  suspension and the display's Wayland window index.
+- Next action: move window suspension and its timeout, then continue with
+  the display's Wayland window index and live edge constraints.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.81% |
+| Mutter core and backends | 3.84% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

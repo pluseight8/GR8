@@ -729,7 +729,14 @@ The accepted-hints probe compares 2,048 sequences of eight commits with
 Mutter 51.1. It checks explicit zero, partial requests, resource
 availability for errors, geometry reapplication and the order of native
 minimum, maximum and feature effects. The native `wayland-xdg-shell` suite
-includes applying limits and rejecting invalid limits during initial map.
+includes applying limits and mapping an initial buffer that exceeds the
+accepted maximum.
+
+The pending-hints probe also exercises setter, reset and surface-state
+merge through the same generated commit operations. A separate native
+comparison normalizes client object IDs and configure serials while
+retaining serial identity between dispatch and acknowledgment. It
+compares requests, configure, ack and commit in both size-limit scenarios.
 
 ## Deferred display repaint
 

@@ -40,7 +40,8 @@ jobs:
                 src/core/workspace-private.h src/core/workspace.c \
                 src/tests/test-client.c src/tests/test-runner.c \
                 src/wayland/meta-wayland-pointer-constraints.c \
-                src/wayland/meta-wayland-surface.c src/wayland/meta-wayland-xdg-shell.c \
+                src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
+                src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c \
                 src/wayland/meta-xwayland-dnd.c \
                 src/x11/events.c src/x11/meta-x11-display.c \
@@ -311,6 +312,24 @@ jobs:
           fi
           grep -Fq 'meta_monitor_manager_get_logical_monitor_from_number: assertion' \
             build/original/meson-logs/workspace-hotplug-original.txt
+      - name: Compare Wayland size request and commit traces
+        if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
+        env:
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
+          install -d -m1777 /tmp/.X11-unix
+          for scenario in apply-limits invalid-limits; do
+            for tree in original mutter; do
+              WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+                --logbase "xdg-size-wire-$scenario" --test-args="-p /wayland/toplevel/$scenario" wayland-xdg-shell
+            done
+            build/probe-xdg-toplevel-size-hints \
+              build/original/meson-logs/xdg-size-wire-"$scenario".txt \
+              build/mutter/meson-logs/xdg-size-wire-"$scenario".txt
+          done
       - name: Compare native work areas on four monitor scales
         env:
           GSETTINGS_BACKEND: memory
@@ -697,3 +716,4 @@ jobs:
             build/constraint-freshness/*.log
             build/workspace-lifecycle/*/*.log
             build/workspace-work-area/*.log
+            build/*/meson-logs/xdg-size-wire-*.txt

@@ -10,16 +10,23 @@ const MAXIMUM: c_uint = 2;
 const INVALID: c_uint = 4;
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ClientSize {
     width: c_int,
     height: c_int,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct ToplevelSizeHints {
     minimum: Option<ClientSize>,
     maximum: Option<ClientSize>,
+}
+
+#[repr(C)]
+struct PendingSizeHintsSnapshot {
+    minimum: ClientSize,
+    maximum: ClientSize,
+    present: c_uint,
 }
 
 const _: () = {
@@ -28,6 +35,24 @@ const _: () = {
 };
 
 impl ToplevelSizeHints {
+    fn set(&mut self, bound: c_uint, size: ClientSize) {
+        match bound {
+            MINIMUM => self.minimum = Some(size),
+            MAXIMUM => self.maximum = Some(size),
+            _ => {}
+        }
+    }
+
+    fn merge(&mut self, incoming: Self) {
+        self.minimum = incoming.minimum.or(self.minimum);
+        self.maximum = incoming.maximum.or(self.maximum);
+    }
+
+    fn present(&self) -> c_uint {
+        (c_uint::from(self.minimum.is_some()) * MINIMUM)
+            | (c_uint::from(self.maximum.is_some()) * MAXIMUM)
+    }
+
     fn accept(&mut self, changed: c_uint, minimum: ClientSize, maximum: ClientSize) -> c_uint {
         // Zero means unlimited on that axis.
         if (maximum.width != 0 && minimum.width > maximum.width)
@@ -49,9 +74,57 @@ impl ToplevelSizeHints {
         if !has_new_geometry {
             return accepted;
         }
-        accepted
-            | (c_uint::from(self.minimum.is_some()) * MINIMUM)
-            | (c_uint::from(self.maximum.is_some()) * MAXIMUM)
+        accepted | self.present()
+    }
+}
+
+/// # Safety
+/// The surface state owns aligned storage for this callback-free reset or
+/// initial write. The size pairs are plain values and have no destructor.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_size_hints_reset(state: *mut ToplevelSizeHints) {
+    // SAFETY: Initialization and reset own the inline storage exclusively.
+    unsafe { state.write(ToplevelSizeHints::default()) };
+}
+
+/// # Safety
+/// The surface state owns live storage on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_size_hints_set(
+    state: *mut ToplevelSizeHints,
+    bound: c_uint,
+    size: ClientSize,
+) {
+    // SAFETY: The synchronous request update calls no foreign code.
+    unsafe { (*state).set(bound, size) };
+}
+
+/// # Safety
+/// Both surface states own live storage on the compositor thread. The two
+/// pointers may identify the same owner.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_size_hints_merge(
+    from: *const ToplevelSizeHints,
+    to: *mut ToplevelSizeHints,
+) {
+    // SAFETY: Copy the source before taking exclusive access to the target.
+    let incoming = unsafe { *from };
+    // SAFETY: The merge updates only live storage and calls no foreign code.
+    unsafe { (*to).merge(incoming) };
+}
+
+/// # Safety
+/// The caller supplies live pending state on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_size_hints_snapshot(
+    state: *const ToplevelSizeHints,
+) -> PendingSizeHintsSnapshot {
+    // SAFETY: Copy the pending pairs during a synchronous call.
+    let hints = unsafe { *state };
+    PendingSizeHintsSnapshot {
+        minimum: hints.minimum.unwrap_or_default(),
+        maximum: hints.maximum.unwrap_or_default(),
+        present: hints.present(),
     }
 }
 
@@ -152,6 +225,29 @@ mod tests {
         assert_eq!(hints.updates(0, true), MAXIMUM);
         assert_eq!(hints.maximum, Some(unlimited));
         assert_eq!(hints.updates(MINIMUM, true), MINIMUM | MAXIMUM);
+    }
+
+    #[test]
+    fn pending_merge_preserves_distinct_bounds_and_explicit_zero() {
+        let mut queued = ToplevelSizeHints::default();
+        let mut incoming = ToplevelSizeHints::default();
+        queued.set(MINIMUM, size(50, 30));
+        incoming.set(MAXIMUM, size(500, 300));
+        queued.merge(incoming);
+        assert_eq!(queued.minimum, Some(size(50, 30)));
+        assert_eq!(queued.maximum, Some(size(500, 300)));
+        assert_eq!(incoming.present(), MAXIMUM);
+
+        incoming.set(MINIMUM, size(0, 0));
+        queued.merge(incoming);
+        assert_eq!(queued.minimum, Some(size(0, 0)));
+        assert_eq!(queued.present(), MINIMUM | MAXIMUM);
+
+        // SAFETY: This test exclusively owns the inline state being reset.
+        unsafe { gr8_pending_size_hints_reset(&mut incoming) };
+        queued.merge(incoming);
+        assert_eq!(queued.minimum, Some(size(0, 0)));
+        assert_eq!(incoming.present(), 0);
     }
 
     #[test]
