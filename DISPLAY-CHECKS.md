@@ -288,6 +288,11 @@ events with serials numbered by configure order. Compare unrelated parent
 activation configures separately. Their presence and position vary across
 GR8 runs, including before the popup lifetime port.
 
+The shared `popup-focus` fixture also compares nested grabs. Closing
+the top popup restores keyboard focus to its parent. Clicking outside
+dismisses the stack from the top and restores toplevel focus. CI runs
+the extended fixture against both pinned Mutter and GR8.
+
 ## Shell animation warnings
 
 During the mixed-output state scenario both staged Mutter builds produced

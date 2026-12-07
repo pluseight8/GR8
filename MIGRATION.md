@@ -709,8 +709,11 @@ surface configure wire order.
 
 Rust owns the XDG popup's pending grab, active grab handle and
 client-dismissal marker. Setup consumes the pending seat and serial
-together. The native grab stack owns the handle and still delivers
-protocol errors, parent unmap and keyboard focus effects.
+together. Rust also owns the popup grab stack and its client reference,
+including outside-click dismissal and keyboard focus selection. Native
+Wayland and Clutter services still deliver protocol errors, surface unmap
+and focus effects. The dismissed role can observe its linked node until
+the native callback returns.
 
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
@@ -986,7 +989,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 12616 | 219332 | 5.44% |
+| Mutter core and backends | 12889 | 219306 | 5.55% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

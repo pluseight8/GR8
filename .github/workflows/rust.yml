@@ -41,6 +41,7 @@ jobs:
                 src/core/workspace-private.h src/core/workspace.c \
                 src/tests/native-kms-cursor-hotplug.c src/tests/test-client.c src/tests/test-runner.c \
                 src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
+                src/wayland/meta-wayland-popup.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
@@ -162,6 +163,7 @@ jobs:
             stacking/deferred-focus-grab.metatest \
             stacking/focus-follows-mouse.metatest stacking/focus-restore.metatest \
             stacking/pointer-window-observer.metatest \
+            stacking/popup-focus.metatest \
             stacking/restore-cross-monitor.metatest \
             stacking/sloppy-focus-pointer-rest.metatest stacking/sloppy-focus-auto-raise.metatest \
             stacking/unminimize.metatest \

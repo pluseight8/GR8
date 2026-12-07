@@ -166,6 +166,10 @@ mod popup_reposition;
 mod xdg_popup_lifecycle;
 
 #[cfg(test)]
+#[path = "../../src/wayland/popup-grab.rs"]
+mod popup_grab;
+
+#[cfg(test)]
 #[path = "../../src/wayland/pending-configurations.rs"]
 mod pending_configurations;
 

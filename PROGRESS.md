@@ -429,14 +429,19 @@
   compositor's dialog methods. The native window now supplies those
   methods through a static service table. The full differential probe
   step, paired liveness and ABI checks passed.
-- Next action: move the Wayland popup grab stack.
+- Rust owns the Wayland popup grab stack and client reference. Nested
+  grabs matched 42 popup and keyboard events. The integrated configure
+  check matched 69 events. Five native cases and two additional wire
+  cases per build, the full differential step, four ELF/GIR comparisons
+  and 168 Rust tests passed. The isolated Shell inputs matched.
+- Next action: move shared size hints and window feature policy.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.44% |
+| Mutter core and backends | 5.55% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
