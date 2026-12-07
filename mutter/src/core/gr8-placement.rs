@@ -43,3 +43,5 @@ mod workspace_membership;
 mod workspace_switch;
 #[path = "../wayland/xdg-toplevel-size-hints.rs"]
 mod xdg_toplevel_size_hints;
+#[path = "../wayland/window-geometry-scale.rs"]
+mod window_geometry_scale;
