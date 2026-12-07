@@ -82,12 +82,6 @@ struct _MetaDisplay
    */
   MetaWindow *focus_window;
 
-  /* last timestamp passed to XSetInputFocus */
-  guint32 last_focus_time;
-
-  /* last user interaction time in any app */
-  guint32 last_user_time;
-
   /* whether we're using mousenav (only relevant for sloppy&mouse focus modes;
    * !mouse_mode means "keynav mode")
    */
@@ -248,6 +242,10 @@ gboolean gr8_focus_request_owns_effects (guint64  before,
 
 void meta_display_sanity_check_timestamps (MetaDisplay *display,
                                            guint32      timestamp);
+
+__attribute__ ((visibility ("hidden")))
+void meta_display_note_user_time (MetaDisplay *display,
+                                  guint32      timestamp);
 
 void meta_display_remove_pending_pings_for_window (MetaDisplay *display,
                                                    MetaWindow  *window);

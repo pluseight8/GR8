@@ -3998,7 +3998,7 @@ meta_window_activate_full (MetaWindow     *window,
               window->desc, timestamp, source_indication);
 
   switch (gr8_activation_timestamp_policy (timestamp,
-                                           window->display->last_user_time))
+                                           meta_display_get_last_user_time (window->display)))
     {
     case GR8_ACTIVATION_TIMESTAMP_ALLOW_SWITCH:
       allow_workspace_switch = TRUE;
@@ -4011,7 +4011,7 @@ meta_window_activate_full (MetaWindow     *window,
       meta_topic (META_DEBUG_FOCUS,
                   "last_user_time (%u) is more recent; ignoring "
                   " _NET_ACTIVE_WINDOW message.",
-                  window->display->last_user_time);
+                  meta_display_get_last_user_time (window->display));
       meta_window_set_demands_attention (window);
       return;
     default:
@@ -7173,8 +7173,7 @@ meta_window_set_user_time (MetaWindow *window,
                   window->desc, timestamp);
       window->net_wm_user_time_set = TRUE;
       window->net_wm_user_time = timestamp;
-      if (XSERVER_TIME_IS_BEFORE (window->display->last_user_time, timestamp))
-        window->display->last_user_time = timestamp;
+      meta_display_note_user_time (window->display, timestamp);
 
       g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_USER_TIME]);
     }

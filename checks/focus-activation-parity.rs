@@ -36,13 +36,23 @@ struct Activation {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Clocks {
+    last_focus: u32,
+    last_user: u32,
+    timestamp: u32,
+    window_times: [u32; 2],
+    flags: c_uint,
+}
+
+#[repr(C)]
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Trace {
     length: c_uint,
     events: [[c_uint; 3]; 16],
 }
 
-const FIXTURE: &str = r#"
+const FIXTURE_TYPES: &str = r#"
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -57,25 +67,37 @@ typedef int gboolean;
 #define META_CLIENT_TYPE_PAGER 2
 #define g_assert_not_reached() __builtin_unreachable ()
 typedef guint MetaClientType;
+"#;
 
+const FIXTURE: &str = r#"
 typedef struct { guint id; } MetaWorkspace;
 typedef struct { MetaWorkspace *active_workspace; } MetaWorkspaceManager;
 typedef struct {
   guint32 last_focus_time, last_user_time;
   MetaWorkspaceManager *workspace_manager;
+  Gr8DisplayTimestamps timestamps;
 } MetaDisplay;
+typedef MetaDisplay MetaDisplayPrivate;
 typedef struct {
   MetaDisplay *display;
   MetaWorkspace *workspace;
   void *transient_for;
   const char *desc;
   gboolean unmanaging, on_all_workspaces;
+  gboolean net_wm_user_time_set, override_redirect;
+  guint32 net_wm_user_time;
+  guint index;
 } MetaWindow;
 
+typedef struct _GSList { void *data; struct _GSList *next; } GSList;
 typedef struct {
   guint32 timestamp, last_user_time;
   guint source, flags, requested_workspace, window_workspace;
 } Activation;
+typedef struct {
+  guint32 last_focus, last_user, timestamp, window_times[2];
+  guint flags;
+} Clocks;
 typedef struct { guint length, events[16][3]; } Trace;
 static Trace *trace;
 static guint flags;
@@ -94,6 +116,7 @@ enum {
   WARNING = 1, ACTIVATION_REQUEST, STALE_REQUEST, FOCUSING,
   ROUNDTRIP, USER_TIME, LEAVE_DESKTOP, ATTENTION, MOVE, UNMINIMIZE,
   RAISE, FOCUS, ACTIVATE_WORKSPACE, STICKY_MOUSE_FOCUS, CHECK_ALIVE,
+  CLOCK_LOG, CLOCK_NOTIFY, CLOCK_DISPLAY, CLOCK_WINDOW,
 };
 
 static void emit (guint event, guint first, guint second) {
@@ -104,17 +127,69 @@ static void emit (guint event, guint first, guint second) {
   trace->events[i][2] = second;
 }
 
+static MetaDisplay *clock_display;
+static gboolean clock_original;
+static GSList *clock_windows;
+static void (*clock_nested_user_time) (MetaWindow *, guint32);
+static guint32 clock_nested_timestamp;
+
+static MetaDisplayPrivate *meta_display_get_instance_private (MetaDisplay *display) {
+  return display;
+}
+
+static void init_display (MetaDisplay *display, guint32 last_focus, guint32 last_user) {
+  display->last_focus_time = last_focus;
+  display->last_user_time = last_user;
+  gr8_display_timestamps_init (&display->timestamps, last_user);
+  gr8_display_timestamps_set_focus (&display->timestamps, last_focus);
+}
+
+static guint32 clock_focus (void) {
+  return clock_original ? clock_display->last_focus_time
+    : gr8_display_timestamps_last_focus (&clock_display->timestamps);
+}
+
+static guint32 clock_user (void) {
+  return clock_original ? clock_display->last_user_time
+    : gr8_display_timestamps_last_user (&clock_display->timestamps);
+}
+
+static void record_topic (const char *format) {
+  if (clock_display) {
+    emit (CLOCK_LOG, clock_focus (), clock_user ());
+    if (clock_nested_user_time && format[0] == 'l' && format[5] == 'f') {
+      void (*nested) (MetaWindow *, guint32) = clock_nested_user_time;
+      clock_nested_user_time = NULL;
+      nested (clock_windows->next->data, clock_nested_timestamp);
+    }
+  } else {
+    emit (format[0] == '_' ? ACTIVATION_REQUEST :
+          format[0] == 'l' ? STALE_REQUEST : FOCUSING, 0, 0);
+  }
+}
+
+#define META_LIST_DEFAULT 0
+#define G_OBJECT(window) (window)
+#define g_return_if_fail(condition) do { if (!(condition)) return; } while (0)
+#define g_object_notify_by_pspec(window, pspec) emit (CLOCK_NOTIFY, (window)->index, clock_user ())
 #define g_warning(...) emit (WARNING, 0, 0)
-#define meta_topic(topic, format, ...) \
-  emit ((format)[0] == '_' ? ACTIVATION_REQUEST : \
-        (format)[0] == 'l' ? STALE_REQUEST : FOCUSING, 0, 0)
+#define meta_topic(topic, format, ...) record_topic (format)
+
+static GSList *meta_display_list_windows (MetaDisplay *display, int mode) {
+  assert (display == clock_display && mode == META_LIST_DEFAULT);
+  return clock_windows;
+}
+
+static void g_slist_free (GSList *list) {
+  assert (list == clock_windows);
+}
 
 static guint32 meta_display_get_current_time_roundtrip (MetaDisplay *display) {
   (void) display;
   emit (ROUNDTRIP, 123, 0);
   return 123;
 }
-static void meta_window_set_user_time (MetaWindow *window, guint32 timestamp) {
+static void activation_user_time (MetaWindow *window, guint32 timestamp) {
   emit (USER_TIME, timestamp, 0);
   if (flags & SWITCH_ACTIVE_ON_USER_TIME)
     window->display->workspace_manager->active_workspace = &workspaces[2];
@@ -181,7 +256,8 @@ gboolean port_before (guint64 first, guint64 second) {
 
 void focus_timestamp (gboolean original, guint32 timestamp,
                       guint32 last_focus, guint32 last_user, Trace *result) {
-  MetaDisplay display = {last_focus, last_user, NULL};
+  MetaDisplay display = {0};
+  init_display (&display, last_focus, last_user);
   trace = result;
   gboolean rejected = original ? reference_timestamp_too_old (&display, &timestamp)
                                : port_timestamp_too_old (&display, &timestamp);
@@ -190,7 +266,8 @@ void focus_timestamp (gboolean original, guint32 timestamp,
 
 void activate (gboolean original, const Activation *input, Trace *result) {
   MetaWorkspaceManager workspace_manager = {&workspaces[1]};
-  MetaDisplay display = {0, input->last_user_time, &workspace_manager};
+  MetaDisplay display = {.workspace_manager = &workspace_manager};
+  init_display (&display, 0, input->last_user_time);
   MetaWindow window = {
     .display = &display,
     .workspace = &workspaces[input->window_workspace],
@@ -207,6 +284,49 @@ void activate (gboolean original, const Activation *input, Trace *result) {
     reference_activate (&window, input->timestamp, input->source, requested);
   else
     port_activate (&window, input->timestamp, input->source, requested);
+}
+
+void timestamps (gboolean original, const Clocks *input, Trace *result) {
+  MetaDisplay display = {0};
+  MetaWindow windows[2];
+  GSList nodes[2];
+  init_display (&display, input->last_focus, input->last_user);
+  for (guint i = 0; i < 2; i++) {
+    windows[i] = (MetaWindow) {
+      .display = &display, .desc = "window", .index = i,
+      .net_wm_user_time = input->window_times[i],
+      .net_wm_user_time_set = (input->flags & (1u << i)) != 0,
+    };
+    nodes[i] = (GSList) {&windows[i], i == 0 ? &nodes[1] : NULL};
+  }
+  trace = result;
+  clock_display = &display;
+  clock_original = original;
+  clock_windows = nodes;
+
+  if (input->flags & 8) {
+    clock_nested_user_time = original ? reference_window_user_time : port_window_user_time;
+    clock_nested_timestamp = input->last_focus;
+  }
+
+  if (input->flags & 4) {
+    if (original)
+      reference_sanity_check (&display, input->timestamp);
+    else
+      port_sanity_check (&display, input->timestamp);
+  } else {
+    if (original)
+      reference_window_user_time (&windows[0], input->timestamp);
+    else
+      port_window_user_time (&windows[0], input->timestamp);
+  }
+
+  emit (CLOCK_DISPLAY, clock_focus (), clock_user ());
+  for (guint i = 0; i < 2; i++)
+    emit (CLOCK_WINDOW, windows[i].net_wm_user_time, windows[i].net_wm_user_time_set);
+  assert (!clock_nested_user_time);
+  clock_display = NULL;
+  clock_windows = NULL;
 }
 "#;
 
@@ -235,12 +355,23 @@ fn definition<'a>(source: &'a str, marker: &str, name: &str) -> &'a str {
 fn build_adapter() -> CString {
     const TIMESTAMP: &str = "static gboolean\nmeta_display_timestamp_too_old (";
     const ACTIVATE: &str = "\nvoid\nmeta_window_activate_full (";
+    const SANITY: &str = "\nvoid\nmeta_display_sanity_check_timestamps (";
+    const SET_USER_TIME: &str = "\nvoid\nmeta_window_set_user_time (";
+    const GET_USER_TIME: &str = "\nguint32\nmeta_display_get_last_user_time (";
+    const NOTE_USER_TIME: &str = "\nvoid\nmeta_display_note_user_time (";
     let original_header = archived("display-private.h");
     let original_display = archived("display.c");
     let original_window = archived("window.c");
     let port_header = fs::read_to_string("mutter/src/core/display-private.h").unwrap();
     let port_display = fs::read_to_string("mutter/src/core/display.c").unwrap();
     let port_window = fs::read_to_string("mutter/src/core/window.c").unwrap();
+    let clocks = from_marker(
+        &port_display,
+        "typedef struct\n{\n  guint32 private_storage[2];\n} Gr8DisplayTimestamps;",
+    )
+    .split_once("\ntypedef struct _MetaDisplayPrivate")
+    .expect("end of clock declarations")
+    .0;
     let comparer = |source: &str, marker: &str| {
         from_marker(source, marker)
             .split_once("\nMetaDisplay * meta_display_new")
@@ -249,19 +380,29 @@ fn build_adapter() -> CString {
             .to_owned()
     };
     let source = format!(
-        "{FIXTURE}\n{}\n{ARCHIVED_COMPARATOR}\n\
+        "{FIXTURE_TYPES}\n{clocks}\n{FIXTURE}\n{}\n{ARCHIVED_COMPARATOR}\n\
          #define meta_display_timestamp_too_old reference_timestamp_too_old\n{}\n\
-         #define meta_window_activate_full reference_activate\n{}\n\
+         #define meta_window_set_user_time activation_user_time\n\
+         #define meta_window_activate_full reference_activate\n{}\n#undef meta_window_set_user_time\n\
+         #define meta_window_set_user_time reference_window_user_time\n{}\n\
+         #define meta_display_sanity_check_timestamps reference_sanity_check\n{}\n\
          #undef meta_display_timestamp_too_old\n#undef meta_window_activate_full\n\
+         #undef meta_window_set_user_time\n#undef meta_display_sanity_check_timestamps\n\
          #undef XSERVER_TIME_IS_BEFORE\n#undef XSERVER_TIME_IS_BEFORE_ASSUMING_REAL_TIMESTAMPS\n{}\n\
          #define meta_display_timestamp_too_old port_timestamp_too_old\n{}\n\
-         #define meta_window_activate_full port_activate\n{}\n{DRIVERS}",
+         {}\n{}\n\
+         #define meta_window_set_user_time activation_user_time\n\
+         #define meta_window_activate_full port_activate\n{}\n#undef meta_window_set_user_time\n\
+         #define meta_window_set_user_time port_window_user_time\n{}\n\
+         #define meta_display_sanity_check_timestamps port_sanity_check\n{}\n{DRIVERS}",
         comparer(
             &original_header,
             "#define XSERVER_TIME_IS_BEFORE_ASSUMING_REAL_TIMESTAMPS"
         ),
         definition(&original_display, TIMESTAMP, TIMESTAMP),
         definition(&original_window, ACTIVATE, ACTIVATE),
+        definition(&original_window, SET_USER_TIME, SET_USER_TIME),
+        definition(&original_display, SANITY, SANITY),
         comparer(
             &port_header,
             "__attribute__ ((visibility (\"hidden\")))\ngboolean gr8_xserver_time_is_before"
@@ -271,11 +412,15 @@ fn build_adapter() -> CString {
             "enum\n{\n  GR8_FOCUS_TIMESTAMP_ACCEPT,",
             TIMESTAMP
         ),
+        definition(&port_display, GET_USER_TIME, GET_USER_TIME),
+        definition(&port_display, NOTE_USER_TIME, NOTE_USER_TIME),
         definition(
             &port_window,
             "enum\n{\n  GR8_ACTIVATION_TIMESTAMP_ALLOW_SWITCH,",
             ACTIVATE
         ),
+        definition(&port_window, SET_USER_TIME, SET_USER_TIME),
+        definition(&port_display, SANITY, SANITY),
     );
 
     let directory = Path::new("build/focus-activation-parity");
@@ -336,6 +481,7 @@ fn main() {
     type Before64 = unsafe extern "C" fn(u64, u64) -> c_int;
     type FocusTimestamp = unsafe extern "C" fn(c_int, u32, u32, u32, *mut Trace);
     type Activate = unsafe extern "C" fn(c_int, *const Activation, *mut Trace);
+    type Timestamps = unsafe extern "C" fn(c_int, *const Clocks, *mut Trace);
     // SAFETY: These types match the fixture signatures. Every call passes live
     // plain data and fresh result storage; the fixture is single-threaded.
     let (reference_before_32, reference_before_64, port_before, focus_timestamp, activate) = unsafe {
@@ -347,6 +493,9 @@ fn main() {
             std::mem::transmute::<*mut c_void, Activate>(symbol(c"activate")),
         )
     };
+    // SAFETY: The type matches `timestamps` in the same fixture.
+    let timestamps =
+        unsafe { std::mem::transmute::<*mut c_void, Timestamps>(symbol(c"timestamps")) };
     let compare_time = |first: u32, second: u32| {
         // SAFETY: Both functions take integer values only.
         unsafe {
@@ -446,10 +595,58 @@ fn main() {
             }
         }
     }
+
+    let compare_clocks = |input: Clocks| {
+        let mut reference = Trace::default();
+        let mut port = Trace::default();
+        // SAFETY: Both synchronous calls use their own result and the same live input.
+        unsafe {
+            timestamps(1, &input, &mut reference);
+            timestamps(0, &input, &mut port);
+        }
+        assert_eq!(port, reference, "display clocks {input:?}");
+    };
+    let mut clock_cases = 0;
+    for (i, timestamp) in TIMES.into_iter().enumerate() {
+        for last_focus in TIMES {
+            for last_user in TIMES {
+                for flags in 0..8 {
+                    compare_clocks(Clocks {
+                        last_focus,
+                        last_user,
+                        timestamp,
+                        window_times: [TIMES[(i + 1) % TIMES.len()], TIMES[(i + 7) % TIMES.len()]],
+                        flags,
+                    });
+                    clock_cases += 1;
+                }
+            }
+        }
+    }
+    for _ in 0..4096 {
+        compare_clocks(Clocks {
+            last_focus: next(),
+            last_user: next(),
+            timestamp: next(),
+            window_times: [next(), next()],
+            flags: next() % 8,
+        });
+        clock_cases += 1;
+    }
+    // The focus rewind diagnostic runs a callback that advances the user clock.
+    // Recovery must check that clock only after finishing the focus rewind.
+    compare_clocks(Clocks {
+        last_focus: 200,
+        last_user: 50,
+        timestamp: 100,
+        window_times: [45, 25],
+        flags: 15,
+    });
+    clock_cases += 1;
     // SAFETY: No subsequent call uses the handle or any of its functions.
     assert_eq!(unsafe { dlclose(library) }, 0);
     println!(
-        "Focus parity: {} X timestamp pairs, {} display focus timestamps, {activation_cases} ordered activation traces",
+        "Focus parity: {} X timestamp pairs, {} display focus timestamps, {activation_cases} ordered activation traces, {clock_cases} ordered display clock traces",
         TIMES.len().pow(2) + widened.len().pow(2) + 16_384,
         TIMES.len().pow(3) + 16_384
     );

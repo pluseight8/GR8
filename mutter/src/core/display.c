@@ -137,6 +137,28 @@ void gr8_display_focus_state_changed (const Gr8DisplayFocusState *state);
 gboolean gr8_display_focus_state_take_notification (const Gr8DisplayFocusState *state);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  guint32 private_storage[2];
+} Gr8DisplayTimestamps;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_display_timestamps_init (Gr8DisplayTimestamps *times,
+                                  guint32               timestamp);
+__attribute__ ((visibility ("hidden")))
+guint32 gr8_display_timestamps_last_focus (const Gr8DisplayTimestamps *times);
+__attribute__ ((visibility ("hidden")))
+guint32 gr8_display_timestamps_last_user (const Gr8DisplayTimestamps *times);
+__attribute__ ((visibility ("hidden")))
+void gr8_display_timestamps_set_focus (Gr8DisplayTimestamps *times,
+                                       guint32               timestamp);
+__attribute__ ((visibility ("hidden")))
+void gr8_display_timestamps_set_user (Gr8DisplayTimestamps *times,
+                                      guint32               timestamp);
+__attribute__ ((visibility ("hidden")))
+void gr8_display_timestamps_note_user (Gr8DisplayTimestamps *times,
+                                       guint32               timestamp);
+
 typedef struct _MetaDisplayPrivate
 {
   MetaContext *context;
@@ -147,6 +169,7 @@ typedef struct _MetaDisplayPrivate
   gboolean enable_input_capture;
 
   Gr8DisplayFocusState focus_state;
+  Gr8DisplayTimestamps timestamps;
 
   MetaWindow *pointer_window;
   gulong pointer_window_unmanaging_handler_id;
@@ -620,6 +643,7 @@ meta_display_init (MetaDisplay *display)
   MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
 
   gr8_display_focus_state_init (&priv->focus_state);
+  gr8_display_timestamps_init (&priv->timestamps, META_CURRENT_TIME);
 }
 
 static void
@@ -902,8 +926,7 @@ meta_display_new (MetaContext  *context,
   timestamp = meta_display_get_current_time_roundtrip (display);
 
 
-  display->last_focus_time = timestamp;
-  display->last_user_time = timestamp;
+  gr8_display_timestamps_init (&priv->timestamps, timestamp);
 
   if (!meta_compositor_manage (display->compositor, plugin_options, error))
     {
@@ -1225,7 +1248,18 @@ meta_display_xserver_time_is_before (MetaDisplay   *display,
 guint32
 meta_display_get_last_user_time (MetaDisplay *display)
 {
-  return display->last_user_time;
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  return gr8_display_timestamps_last_user (&priv->timestamps);
+}
+
+void
+meta_display_note_user_time (MetaDisplay *display,
+                             guint32      timestamp)
+{
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
+  gr8_display_timestamps_note_user (&priv->timestamps, timestamp);
 }
 
 /* Get time of current event, or CurrentTime if none. */
@@ -1348,31 +1382,28 @@ enum
 };
 
 __attribute__ ((visibility ("hidden")))
-guint gr8_focus_timestamp_policy (guint32 timestamp,
-                                  guint32 last_focus_time,
-                                  guint32 last_user_time);
+guint gr8_focus_timestamp_policy (const Gr8DisplayTimestamps *times,
+                                  guint32                    *timestamp);
 
 static gboolean
 meta_display_timestamp_too_old (MetaDisplay *display,
                                 guint32     *timestamp)
 {
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+
   /* FIXME: If Soeren's suggestion in bug 151984 is implemented, it will allow
    * us to sanity check the timestamp here and ensure it doesn't correspond to
    * a future time (though we would want to rename to
    * timestamp_too_old_or_in_future).
    */
 
-  switch (gr8_focus_timestamp_policy (*timestamp,
-                                      display->last_focus_time,
-                                      display->last_user_time))
+  switch (gr8_focus_timestamp_policy (&priv->timestamps, timestamp))
     {
     case GR8_FOCUS_TIMESTAMP_ACCEPT:
+    case GR8_FOCUS_TIMESTAMP_CLAMP_TO_FOCUS:
       return FALSE;
     case GR8_FOCUS_TIMESTAMP_ROUNDTRIP:
       *timestamp = meta_display_get_current_time_roundtrip (display);
-      return FALSE;
-    case GR8_FOCUS_TIMESTAMP_CLAMP_TO_FOCUS:
-      *timestamp = display->last_focus_time;
       return FALSE;
     case GR8_FOCUS_TIMESTAMP_REJECT:
       return TRUE;
@@ -1491,7 +1522,7 @@ apply_display_focus_effect (gpointer              data,
                                             display, stop_display_focus_emission))
           return 0;
 
-        display->last_focus_time = focus->timestamp;
+        gr8_display_timestamps_set_focus (&priv->timestamps, focus->timestamp);
         g_clear_handle_id (&priv->mouse_focus.idle_handle_id, mtk_source_remove);
         break;
       }
@@ -2350,17 +2381,22 @@ void
 meta_display_sanity_check_timestamps (MetaDisplay *display,
                                       guint32      timestamp)
 {
-  if (XSERVER_TIME_IS_BEFORE (timestamp, display->last_focus_time))
+  MetaDisplayPrivate *priv = meta_display_get_instance_private (display);
+  guint32 last_focus = gr8_display_timestamps_last_focus (&priv->timestamps);
+  guint32 last_user;
+
+  if (XSERVER_TIME_IS_BEFORE (timestamp, last_focus))
     {
       meta_topic (META_DEBUG_X11,
                   "last_focus_time (%u) is greater than comparison "
                   "timestamp (%u).  This most likely represents a buggy "
                   "client sending inaccurate timestamps in messages such as "
                   "_NET_ACTIVE_WINDOW.  Trying to work around...",
-                  display->last_focus_time, timestamp);
-      display->last_focus_time = timestamp;
+                  last_focus, timestamp);
+      gr8_display_timestamps_set_focus (&priv->timestamps, timestamp);
     }
-  if (XSERVER_TIME_IS_BEFORE (timestamp, display->last_user_time))
+  last_user = gr8_display_timestamps_last_user (&priv->timestamps);
+  if (XSERVER_TIME_IS_BEFORE (timestamp, last_user))
     {
       GSList *windows;
       GSList *tmp;
@@ -2370,8 +2406,8 @@ meta_display_sanity_check_timestamps (MetaDisplay *display,
                   "timestamp (%u).  This most likely represents a buggy "
                   "client sending inaccurate timestamps in messages such as "
                   "_NET_ACTIVE_WINDOW.  Trying to work around...",
-                  display->last_user_time, timestamp);
-      display->last_user_time = timestamp;
+                  last_user, timestamp);
+      gr8_display_timestamps_set_user (&priv->timestamps, timestamp);
 
       windows = meta_display_list_windows (display, META_LIST_DEFAULT);
       tmp = windows;

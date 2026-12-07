@@ -411,6 +411,13 @@ switching workspaces, raising the window and requesting attention.
 Wayland token lifetime and serial validation and X11 protocol effects
 remain in their backend implementations.
 
+The probe also compares 26,049 ordered display clock traces. It extracts
+the reference and port recovery and window-update wrappers, including
+their order around logging and property notification. The cases cover
+clock initialization, monotonic user interaction within the X11 time domain,
+wrap and half-range boundaries, and a diagnostic callback that advances
+the user clock before recovery reads it again.
+
 The standalone activation probes also compare live compositor sessions.
 A valid Wayland token is consumed on its issuer, then replayed against
 another mapped window with the same seat, surface and serial. Replay
