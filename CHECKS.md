@@ -715,6 +715,16 @@ separate GR8 case checks exact-source cancellation after a context change.
 The native `auto-maximize` and `auto-maximize-dialog` fixtures include
 Wayland and XWayland with client-side and server-side decorations.
 
+## X11 group ownership
+
+The archived-source probe compares 225 cases covering XCB attribute failure,
+property reload, reference release and removal order. It also checks the
+owned list copy and the order of native registration, property loading and
+retirement. The paired XWayland fixture observes membership through the
+public Mutter API while a real client changes `WM_HINTS`, closes the last
+member and reuses the leader. The first-show fixture checks the resulting
+group `_NET_STARTUP_ID` fallback on XWayland and absence on Wayland.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the

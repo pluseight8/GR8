@@ -64,21 +64,23 @@ meta_group_reload_properties (MetaGroup  *group,
 {
   int i;
   MetaPropValue *values;
+  MetaX11Display *x11_display;
 
   g_return_if_fail (properties != NULL);
   g_return_if_fail (n_properties > 0);
 
   values = g_new0 (MetaPropValue, n_properties);
+  x11_display = gr8_x11_group_display (group);
 
   i = 0;
   while (i < n_properties)
     {
-      init_prop_value (group->x11_display, properties[i], &values[i]);
+      init_prop_value (x11_display, properties[i], &values[i]);
       ++i;
     }
 
-  meta_prop_get_values (group->x11_display,
-                        group->group_leader,
+  meta_prop_get_values (x11_display,
+                        gr8_x11_group_leader (group),
                         values, n_properties);
 
   i = 0;
@@ -116,7 +118,7 @@ reload_prop_value (MetaGroup    *group,
 {
   MetaGroupPropHooks *hooks;
 
-  hooks = find_hooks (group->x11_display, value->atom);
+  hooks = find_hooks (gr8_x11_group_display (group), value->atom);
   if (hooks && hooks->reload_func != NULL)
     (* hooks->reload_func) (group, value);
 }
@@ -134,14 +136,13 @@ static void
 reload_wm_client_machine (MetaGroup     *group,
                           MetaPropValue *value)
 {
-  g_clear_pointer (&group->wm_client_machine, g_free);
-
-  if (value->type != META_PROP_VALUE_INVALID)
-    group->wm_client_machine = g_strdup (value->v.str);
+  const char *client_machine =
+    gr8_x11_group_set_client_machine (group,
+                                     value->type != META_PROP_VALUE_INVALID ? value->v.str : NULL);
 
   meta_topic (META_DEBUG_X11,
               "Group has client machine \"%s\"",
-              group->wm_client_machine ? group->wm_client_machine : "unset");
+              client_machine ? client_machine : "unset");
 }
 
 static void
@@ -157,14 +158,13 @@ static void
 reload_net_startup_id (MetaGroup     *group,
                        MetaPropValue *value)
 {
-  g_clear_pointer (&group->startup_id, g_free);
-
-  if (value->type != META_PROP_VALUE_INVALID)
-    group->startup_id = g_strdup (value->v.str);
+  const char *startup_id =
+    gr8_x11_group_set_startup_id (group,
+                                 value->type != META_PROP_VALUE_INVALID ? value->v.str : NULL);
 
   meta_topic (META_DEBUG_X11,
               "Group has startup id \"%s\"",
-              group->startup_id ? group->startup_id : "unset");
+              startup_id ? startup_id : "unset");
 }
 
 #define N_HOOKS 3

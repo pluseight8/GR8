@@ -38,23 +38,21 @@
 #include "x11/window-x11.h"
 #include "x11/window-x11-private.h"
 
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaGroup, gr8_x11_group_free)
+
 MetaGroup*
 meta_group_new (MetaX11Display *x11_display,
                 Window          group_leader)
 {
-  g_autofree MetaGroup *group = NULL;
+  g_autoptr (MetaGroup) group = NULL;
 #define N_INITIAL_PROPS 3
   Atom initial_props[N_INITIAL_PROPS];
   int i;
 
   g_assert (N_INITIAL_PROPS == (int) G_N_ELEMENTS (initial_props));
 
-  group = g_new0 (MetaGroup, 1);
-
-  group->x11_display = x11_display;
-  group->windows = NULL;
-  group->group_leader = group_leader;
-  group->refcount = 1; /* owned by caller, hash table has only weak ref */
+  /* The caller owns a reference; the display index is weak. */
+  group = gr8_x11_group_new (x11_display, group_leader);
 
   xcb_connection_t *xcb_conn = XGetXCBConnection (x11_display->xdisplay);
   g_autofree xcb_generic_error_t *e = NULL;
@@ -82,7 +80,7 @@ meta_group_new (MetaX11Display *x11_display,
 
   meta_topic (META_DEBUG_X11,
               "Created new group with leader 0x%lx",
-              group->group_leader);
+              group_leader);
 
   return g_steal_pointer (&group);
 }
@@ -90,22 +88,19 @@ meta_group_new (MetaX11Display *x11_display,
 void
 meta_group_unref (MetaGroup *group)
 {
-  g_return_if_fail (group->refcount > 0);
+  int result = gr8_x11_group_release (group);
 
-  group->refcount -= 1;
-  if (group->refcount == 0)
+  g_return_if_fail (result >= 0);
+  if (result > 0)
     {
       meta_topic (META_DEBUG_X11,
                   "Destroying group with leader 0x%lx",
-                  group->group_leader);
+                  gr8_x11_group_leader (group));
 
-      meta_x11_display_unregister_group (group->x11_display,
-                                         group->group_leader);
+      meta_x11_display_unregister_group (gr8_x11_group_display (group),
+                                         gr8_x11_group_leader (group));
 
-      g_free (group->wm_client_machine);
-      g_free (group->startup_id);
-
-      g_free (group);
+      gr8_x11_group_free (group);
     }
 }
 
@@ -118,7 +113,7 @@ meta_group_unref (MetaGroup *group)
 GSList*
 meta_group_list_windows (MetaGroup *group)
 {
-  return g_slist_copy (group->windows);
+  return gr8_x11_group_list_windows (group);
 }
 
 void
@@ -127,11 +122,12 @@ meta_group_update_layers (MetaGroup *group)
   GSList *tmp;
   GSList *frozen_stacks;
 
-  if (group->windows == NULL)
+  /* Each stack stays frozen while its borrowed group rows are traversed. */
+  tmp = gr8_x11_group_peek_windows (group);
+  if (tmp == NULL)
     return;
 
   frozen_stacks = NULL;
-  tmp = group->windows;
   while (tmp != NULL)
     {
       MetaWindow *window = tmp->data;
@@ -161,7 +157,7 @@ meta_group_update_layers (MetaGroup *group)
 const char*
 meta_group_get_startup_id (MetaGroup *group)
 {
-  return group->startup_id;
+  return gr8_x11_group_startup_id (group);
 }
 
 /**

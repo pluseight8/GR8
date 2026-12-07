@@ -7,3 +7,6 @@ publish = false
 
 [lib]
 path = "lib.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(gr8_xwayland)"] }

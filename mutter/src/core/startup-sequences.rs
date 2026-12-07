@@ -23,7 +23,7 @@ unsafe extern "C" {
     fn g_free(memory: *mut c_void);
     fn g_object_ref(object: Object) -> Object;
     fn g_object_unref(object: Object);
-    fn g_slist_prepend(list: *mut List, data: Object) -> *mut List;
+    fn g_slist_prepend(list: Object, data: Object) -> Object;
     fn g_slist_find(list: *mut List, data: *const c_void) -> *mut List;
     fn g_slist_delete_link(list: *mut List, link: *mut List) -> *mut List;
     fn g_slist_copy_deep(
@@ -31,7 +31,7 @@ unsafe extern "C" {
         copy: unsafe extern "C" fn(*const c_void, Object) -> Object,
         data: Object,
     ) -> *mut List;
-    fn g_slist_free(list: *mut List);
+    fn g_slist_free(list: Object);
     fn g_slist_free_full(list: *mut List, release: unsafe extern "C" fn(Object));
 }
 
@@ -164,7 +164,7 @@ unsafe extern "C" fn gr8_startup_sequences_add(state: *const StartupSequences, s
         let _sequence = ObjectRef(g_object_ref(sequence));
         owner
             .list
-            .set(g_slist_prepend(owner.list.get(), g_object_ref(sequence)));
+            .set(g_slist_prepend(owner.list.get().cast(), g_object_ref(sequence)).cast());
         (owner.services.connect)(owner.notification, sequence);
         if owner.timer.get() == 0 {
             owner
@@ -247,7 +247,7 @@ unsafe extern "C" fn gr8_startup_sequences_tick(
         let _notification = ObjectRef(g_object_ref(owner.notification));
         let source = owner.timer.get();
         let snapshot = g_slist_copy_deep(owner.list.get(), retain_sequence, ptr::null_mut());
-        let mut expired = ptr::null_mut();
+        let mut expired: Object = ptr::null_mut();
         for sequence in entries(snapshot) {
             let elapsed = now_ms.wrapping_sub((owner.services.timestamp)(sequence) as i64);
             (owner.services.checked)(sequence, elapsed, STARTUP_TIMEOUT_MS);
@@ -259,7 +259,7 @@ unsafe extern "C" fn gr8_startup_sequences_tick(
 
         // Process oldest first. Reentrant removals may already have retired a
         // later entry or removed the current sequence during completion.
-        for sequence in entries(expired) {
+        for sequence in entries(expired.cast()) {
             let _sequence = ObjectRef(sequence);
             if owner.timer.get() != source || g_slist_find(owner.list.get(), sequence).is_null() {
                 continue;

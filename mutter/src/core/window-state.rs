@@ -43,6 +43,11 @@ mod window_mapped_inhibition;
 #[path = "window-metadata.rs"]
 pub(super) mod window_metadata;
 
+// Meson enables the private owner only when its XWayland adapter is built.
+#[cfg(any(test, gr8_xwayland))]
+#[path = "../x11/group-owner.rs"]
+mod x11_group_owner;
+
 #[path = "window-presentation.rs"]
 mod window_presentation;
 

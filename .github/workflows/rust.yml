@@ -48,7 +48,7 @@ jobs:
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
                 src/wayland/meta-xwayland-dnd.c src/wayland/meta-xwayland-grab-keyboard.c \
-                src/x11/events.c src/x11/events.h src/x11/meta-sync-counter.c src/x11/meta-sync-counter.h \
+                src/x11/events.c src/x11/events.h src/x11/group-props.c src/x11/meta-sync-counter.c src/x11/meta-sync-counter.h \
                 src/x11/meta-x11-display-private.h src/x11/meta-x11-display.c \
                 src/x11/meta-x11-frame.c src/x11/meta-x11-group-private.h src/x11/meta-x11-group.c \
                 src/x11/window-props.c src/x11/window-x11-private.h src/x11/window-x11.c src/x11/xprops.c) -
@@ -119,7 +119,7 @@ jobs:
             checks/x11-sync-alarms-parity.rs checks/xwayland-alarm-signals.rs checks/xwayland-sync-alarm-client.rs \
             checks/x11-server-focus-parity.rs checks/xwayland-server-focus.rs \
             checks/x11-workspace-requests-parity.rs \
-            checks/x11-group-registry-parity.rs checks/x11-group-signals.rs checks/xwayland-group-client.rs \
+            checks/x11-group-owner-parity.rs checks/x11-group-registry-parity.rs checks/x11-group-signals.rs checks/xwayland-group-client.rs \
             checks/x11-sync-request-parity.rs checks/x11-sync-resize-signals.rs checks/x11-managed-xids-parity.rs
           rustfmt +stable --edition 2024 --check checks/x11-window-property-parity.rs
           rustc +stable --edition 2024 -D warnings --test checks/xdg-toplevel-size-hints-parity.rs \
@@ -251,7 +251,7 @@ jobs:
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-sandboxed-id window-startup window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
-            x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
+            x11-group-owner x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
             x11-window-property x11-workspace-requests; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
@@ -520,6 +520,9 @@ jobs:
           rustc --edition 2024 -D warnings --crate-type cdylib \
             checks/window-first-show-signals.rs -o build/window-first-show-signals.so
           rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/x11-group-signals.rs -o build/x11-group-signals.so
+          rustc --edition 2024 -D warnings checks/xwayland-group-client.rs -o build/probe-xwayland-groups
+          rustc --edition 2024 -D warnings --crate-type cdylib \
             checks/x11-sync-resize-signals.rs -o build/x11-sync-resize-signals.so
           rustc --edition 2024 -D warnings checks/focus-reentry-parity.rs -o build/probe-focus-reentry
           rustc --edition 2024 -D warnings checks/workspace-switch-parity.rs -o build/probe-workspace-switch
@@ -538,7 +541,7 @@ jobs:
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
                 tile-partner window-stamps window-registry-mixed visibility-queue visibility-queue-mixed \
-                first-show icon-geometry requested-geometry x11-edges x11-features x11-gtk-identity x11-initial-workspace x11-suspend x11-frame-feedback; do
+                first-show icon-geometry requested-geometry x11-edges x11-features x11-groups x11-gtk-identity x11-initial-workspace x11-suspend x11-frame-feedback; do
                 case "$mode:$backend" in
                   *-geometry:wayland|x11-*:wayland|*-mixed:wayland) continue ;;
                 esac
@@ -547,6 +550,7 @@ jobs:
                 rm -f /run/test/gr8-gtk-identity-*
                 rm -f /run/test/gr8-suspend-*
                 rm -f /run/test/gr8-xsync-resize-*
+                rm -f /run/test/gr8-x11-groups-*
                 rm -f /run/test/gr8-mixed-queue-start
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
                 timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
@@ -562,6 +566,10 @@ jobs:
           if [[ "$3" == wayland ]]; then options+=(--no-x11); fi
           observer="$workspace/build/focus-signals.so"
           if [[ "$2" == x11-suspend ]]; then observer="$workspace/build/window-suspend-signals.so"; fi
+          if [[ "$2" == x11-groups ]]; then
+            observer="$workspace/build/x11-group-signals.so"
+            export GR8_X11_GROUP_TEST=1
+          fi
           if [[ "$2" == x11-frame-feedback ]]; then
             observer="$workspace/build/x11-sync-resize-signals.so"
             export GR8_X11_SYNC_RESIZE_TEST=1 G_DEBUG=fatal-criticals
@@ -635,6 +643,11 @@ jobs:
             kill -0 "$compositor"
             test "$(grep -c '^window features ' "$log-wire.log")" -eq 4
             test "$(grep -c '^window property ' "$log-wire.log")" -eq 3
+          elif [[ "$2" == x11-groups ]]; then
+            build/probe-xwayland-groups > "$log-wire.log" 2>&1
+            wait "$compositor"
+            grep -E '^X11 (group|last member|former group)' "$log-observer.log" > "$log-groups.log"
+            test "$(wc -l < "$log-groups.log")" -eq 5
           elif [[ "$2" == x11-suspend ]]; then
             GR8_XWAYLAND_STATE_TEST=suspend "$client" > "$log-wire.log" 2>&1
             kill -0 "$compositor"
@@ -725,6 +738,7 @@ jobs:
           diff -u build/focus-reentry/{original,mutter}/xwayland-requested-geometry-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-edges-wire.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-features-wire.log || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-x11-groups-groups.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-gtk-identity-gtk-identity.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-gtk-identity-mutter-hints.log || status=1
           diff -u build/focus-reentry/{original,mutter}/xwayland-x11-initial-workspace-wire.log || status=1
