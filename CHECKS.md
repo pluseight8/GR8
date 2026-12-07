@@ -607,6 +607,21 @@ Before the fix, the previous GR8 could publish the stale outer position after
 a workspace round trip or a strut change. The latter caused an invalidated
 region read in a separate Mutter 51.1 Shell run.
 
+## Window geometry generations
+
+The Rust owner tests run 131,072 deterministic counter transitions and
+check wraparound, independent layout and monitor updates, and rejection of
+a rebase after a newer client commit. A direct move can supersede an
+ordinary geometry publication while allowing a required client response to
+rebase against the latest state. These tests do not use Wayland wire serials
+as geometry identities.
+
+The native checks cover interactive move and resize, XWayland resize with
+work-area changes, client size constraints, fullscreen, and mixed output
+scales. The five isolated [Shell scale and buffer cases](DISPLAY-CHECKS.md)
+exercise both integer scale changes, output removal, and follow-up buffers
+arriving while the older constraint is active.
+
 ## Workspace work-area cache
 
 The native job compares 512 seeded C and Rust calculations for ordered

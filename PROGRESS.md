@@ -5,8 +5,8 @@
 - Latest hosted-green revision: `a863d9f0892a9326ecd695727e5ca6b563d21508`.
   [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47860354726)
   passed both the Rust and native jobs for the clock ownership increment.
-- Active stage: Window Geometry Ownership. The next slice moves the
-  generations for direct geometry, client commit and monitor changes.
+- Active stage: Window Geometry Ownership. The next slice covers the
+  unconstrained rectangle and its validity.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -45,6 +45,12 @@
   The nested-grab fixture passed on both backends and builds. The native
   build, ABI/GIR, 93 Rust tests and Clippy passed. The isolated Shell Super
   and workspace swipe checks matched the reference.
+- Four window geometry generations now belong to Rust. The private owner
+  tests check independent updates and wraparound across 131,072 ordered
+  transitions. Nine selected native scenarios and the five isolated Shell
+  scale and buffer cases passed. The root workspace passed 95 Rust tests,
+  and the isolated Shell Super and workspace swipe checks matched the
+  reference.
 - Open in display: pointer-window observation, sticky mouse focus, the
   observed focused window and native display/backend registration and
   teardown. Window geometry and workspace collection ownership are the
@@ -53,17 +59,16 @@
   Cache and reference geometry probes ran under sanitizers, while the full
   display server used its normal build. Miri was unavailable. The upstream
   work-area reentry abort is tracked separately from ordinary parity checks.
-- Next action: give direct geometry, accepted client commits, layout and
-  monitor transitions separate generations in a Rust owner. Check that the
-  mandatory protocol response can rebase after an ordinary move, and that
-  a newer processed commit still wins.
+- Next action: move the unconstrained rectangle and its validity together.
+  Compare Wayland viewport and scale conversion, X11 frame extents, and
+  restoration after resizing or moving a window between outputs.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.11% |
+| Mutter core and backends | 3.17% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

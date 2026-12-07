@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Port of the move/resize pipeline. Upstream notices remain in window.c.
 
+#[path = "window-geometry-state.rs"]
+mod window_geometry_state;
+
 use crate::geometry::Rectangle;
 use crate::window_geometry::{
     MOVE_ACTION, PUBLISH_POSITION, PUBLISH_SIZE, RESIZE_ACTION, SAVE_UNCONSTRAINED,

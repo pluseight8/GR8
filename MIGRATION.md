@@ -580,6 +580,13 @@ to the current GObject state, window references, compositor and backend.
 | `layout_serial` | A window enters reconciliation after the monitor manager changes configuration | Invalidate geometry and monitor effects prepared under the preceding output layout |
 | `monitor_transition_serial` | The window's main logical monitor changes identity | Preserve monitor notifications through same-monitor nested moves and stop an obsolete monitor transition |
 
+The last four counters now belong to one inline
+[WindowGeometryState](mutter/src/core/window-geometry-state.rs). The former C
+fields were removed. The window configuration request generation remains
+in its existing Rust configuration slot. Start and rebase take a combined
+snapshot. The frequent move and monitor predicates use boolean Rust queries
+that compare only the generations relevant to that operation.
+
 These process-local counters have separate lifetimes from the Wayland
 configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
@@ -711,7 +718,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 7022 | 218569 | 3.11% |
+| Mutter core and backends | 7158 | 218595 | 3.17% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

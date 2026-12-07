@@ -222,6 +222,37 @@ static void set_hidden_suspended_state (MetaWindow *window);
 
 static void initable_iface_init (GInitableIface *initable_iface);
 
+/* Capacity and alignment are checked in window-geometry-state.rs. */
+typedef struct
+{
+  guint64 storage[4];
+} Gr8WindowGeometryState;
+
+typedef struct
+{
+  guint64 geometry;
+  guint64 commit;
+  guint64 layout;
+  guint64 monitor;
+} Gr8WindowGeometryGenerations;
+
+#pragma GCC visibility push(hidden)
+void gr8_window_geometry_init (Gr8WindowGeometryState *state);
+void gr8_window_geometry_finalize (Gr8WindowGeometryState *state);
+Gr8WindowGeometryGenerations gr8_window_geometry_generations (const Gr8WindowGeometryState *state);
+Gr8WindowGeometryGenerations gr8_window_geometry_begin (Gr8WindowGeometryState *state,
+                                                         gboolean                committing);
+gboolean gr8_window_geometry_rebase (Gr8WindowGeometryState       *state,
+                                     Gr8WindowGeometryGenerations *captured);
+gboolean gr8_window_geometry_is_current (const Gr8WindowGeometryState       *state,
+                                         const Gr8WindowGeometryGenerations *captured);
+gboolean gr8_window_monitor_is_current (const Gr8WindowGeometryState *state,
+                                        guint64                       layout,
+                                        guint64                       monitor);
+guint64 gr8_window_geometry_update_layout (Gr8WindowGeometryState *state);
+guint64 gr8_window_geometry_select_monitor (Gr8WindowGeometryState *state);
+#pragma GCC visibility pop
+
 typedef struct _MetaWindowPrivate
 {
   MetaQueueType queued_types;
@@ -242,10 +273,7 @@ typedef struct _MetaWindowPrivate
   GHashTable *external_constraints;
 
   Gr8ConfigSlot config_slot;
-  guint64 geometry_serial;
-  guint64 geometry_commit_serial;
-  guint64 layout_serial;
-  guint64 monitor_transition_serial;
+  Gr8WindowGeometryState geometry_state;
   guint64 membership_serial;
 
   gboolean is_ready;
@@ -451,6 +479,7 @@ meta_window_finalize (GObject *object)
   g_clear_object (&window->highest_scale_monitor);
   g_clear_object (&window->config);
   gr8_finalize_window_config_slot (&priv->config_slot);
+  gr8_window_geometry_finalize (&priv->geometry_state);
 
   if (priv->transient_children)
     {
@@ -915,6 +944,7 @@ meta_window_init (MetaWindow *window)
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
   gr8_init_window_config_slot (&priv->config_slot);
+  gr8_window_geometry_init (&priv->geometry_state);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -4228,7 +4258,7 @@ meta_window_update_for_monitors_changed (MetaWindow *window)
     return;
 
   held_window = g_object_ref (window);
-  layout_serial = ++priv->layout_serial;
+  layout_serial = gr8_window_geometry_update_layout (&priv->geometry_state);
 
   if (meta_window_has_fullscreen_monitors (window))
     meta_window_clear_fullscreen_monitors (window);
@@ -4237,7 +4267,8 @@ meta_window_update_for_monitors_changed (MetaWindow *window)
     {
       meta_window_update_monitor (window,
                                   META_WINDOW_UPDATE_MONITOR_FLAGS_FORCE);
-      if (!window->unmanaging && layout_serial == priv->layout_serial)
+      if (!window->unmanaging &&
+          layout_serial == gr8_window_geometry_generations (&priv->geometry_state).layout)
         g_set_object (&window->target_monitor, window->monitor);
       goto out;
     }
@@ -4281,7 +4312,8 @@ meta_window_update_for_monitors_changed (MetaWindow *window)
     }
 
 out:
-  if (window->unmanaging || layout_serial != priv->layout_serial)
+  if (window->unmanaging ||
+      layout_serial != gr8_window_geometry_generations (&priv->geometry_state).layout)
     return;
 
   g_assert (!window->monitor ||
@@ -4346,8 +4378,9 @@ gr8_monitor_transition_is_current (const Gr8MonitorTransition *transition)
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
   return !window->unmanaging &&
-         transition->layout_serial == priv->layout_serial &&
-         transition->transition_serial == priv->monitor_transition_serial;
+         gr8_window_monitor_is_current (&priv->geometry_state,
+                                        transition->layout_serial,
+                                        transition->transition_serial);
 }
 
 static guint
@@ -4371,7 +4404,8 @@ gr8_apply_monitor_effect (gpointer context,
         g_set_object (&transition->selected, window->monitor);
         if (transition->old != transition->selected)
           {
-            transition->transition_serial = ++priv->monitor_transition_serial;
+            transition->transition_serial =
+              gr8_window_geometry_select_monitor (&priv->geometry_state);
             status |= GR8_MONITOR_MAIN_CHANGED;
           }
         if (transition->old)
@@ -4459,11 +4493,13 @@ meta_window_update_monitor (MetaWindow                   *window,
 {
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
   g_autoptr (MetaWindow) held_window = NULL;
+  Gr8WindowGeometryGenerations current =
+    gr8_window_geometry_generations (&priv->geometry_state);
   Gr8MonitorTransition transition = {
     .window = window,
     .flags = flags,
-    .layout_serial = priv->layout_serial,
-    .transition_serial = priv->monitor_transition_serial,
+    .layout_serial = current.layout,
+    .transition_serial = current.monitor,
   };
 
   if (window->unmanaging)
@@ -4481,10 +4517,8 @@ typedef struct
   MetaWindow *window;
   MetaMoveResizeFlags flags;
   MetaPlaceFlag place_flags;
-  guint64 geometry_serial;
+  Gr8WindowGeometryGenerations generations;
   guint64 config_serial;
-  guint64 layout_serial;
-  guint64 commit_serial;
 } Gr8GeometryOperation;
 
 static gboolean
@@ -4495,9 +4529,8 @@ gr8_geometry_is_current (gconstpointer context)
   MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
   return !window->unmanaging &&
-         operation->geometry_serial == priv->geometry_serial &&
-         operation->config_serial == gr8_window_config_generation (&priv->config_slot) &&
-         operation->layout_serial == priv->layout_serial;
+         gr8_window_geometry_is_current (&priv->geometry_state, &operation->generations) &&
+         operation->config_serial == gr8_window_config_generation (&priv->config_slot);
 }
 
 typedef struct
@@ -4733,12 +4766,11 @@ gr8_apply_geometry_effect (gpointer     context,
       {
         MetaWindowPrivate *priv = meta_window_get_instance_private (window);
 
-        if (window->unmanaging || operation->commit_serial != priv->geometry_commit_serial)
+        if (window->unmanaging ||
+            !gr8_window_geometry_rebase (&priv->geometry_state, &operation->generations))
           return 0;
 
-        operation->geometry_serial = ++priv->geometry_serial;
         operation->config_serial = gr8_window_config_generation (&priv->config_slot);
-        operation->layout_serial = priv->layout_serial;
         gr8_read_geometry (operation, geometry);
         if (window->placement.rule &&
             window->placement.state == META_PLACEMENT_STATE_CONSTRAINED_FINISHED)
@@ -4819,16 +4851,13 @@ meta_window_move_resize_internal (MetaWindow          *window,
     return FALSE;
 
   held_window = g_object_ref (window);
-  if (flags & META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE)
-    priv->geometry_commit_serial++;
   operation = (Gr8GeometryOperation) {
     .window = window,
     .flags = flags,
     .place_flags = place_flags,
-    .geometry_serial = ++priv->geometry_serial,
+    .generations = gr8_window_geometry_begin (&priv->geometry_state,
+                                             flags & META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE),
     .config_serial = gr8_window_config_generation (&priv->config_slot),
-    .layout_serial = priv->layout_serial,
-    .commit_serial = priv->geometry_commit_serial,
   };
 
   return gr8_move_resize_window (&operation, frame_rect, flags, place_flags,
