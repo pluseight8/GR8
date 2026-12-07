@@ -279,6 +279,11 @@ typedef struct
   int storage[4];
 } Gr8WindowRequestedGeometry;
 
+typedef struct
+{
+  guint storage[4];
+} Gr8WindowEdgeConstraints;
+
 G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
 G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
 G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
@@ -328,6 +333,12 @@ void gr8_window_requested_geometry_finalize (Gr8WindowRequestedGeometry *state);
 MtkRectangle gr8_window_requested_geometry_read (const Gr8WindowRequestedGeometry *state);
 void gr8_window_requested_geometry_store (Gr8WindowRequestedGeometry *state,
                                            MtkRectangle                rect);
+void gr8_window_edge_constraints_init (Gr8WindowEdgeConstraints *state);
+MetaWindowEdgeConstraints gr8_window_edge_constraints_read (const Gr8WindowEdgeConstraints *state);
+void gr8_window_edge_constraints_update (Gr8WindowEdgeConstraints *state,
+                                          guint                     tile_mode,
+                                          guint                     maximize,
+                                          gboolean                  has_match);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -361,6 +372,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowBufferGeometry buffer_geometry;
   Gr8WindowIconGeometry icon_geometry;
   Gr8WindowRequestedGeometry requested_geometry;
+  Gr8WindowEdgeConstraints edge_constraints;
 } MetaWindowPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (MetaWindow, meta_window, G_TYPE_OBJECT,
@@ -1039,6 +1051,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_buffer_geometry_init (&priv->buffer_geometry);
   gr8_window_icon_geometry_init (&priv->icon_geometry);
   gr8_window_requested_geometry_init (&priv->requested_geometry);
+  gr8_window_edge_constraints_init (&priv->edge_constraints);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -3068,13 +3081,10 @@ G_STATIC_ASSERT (META_EDGE_CONSTRAINT_WINDOW == 1);
 G_STATIC_ASSERT (META_EDGE_CONSTRAINT_MONITOR == 2);
 G_STATIC_ASSERT (sizeof (MetaEdgeConstraint) == sizeof (guint));
 G_STATIC_ASSERT (G_ALIGNOF (MetaEdgeConstraint) == G_ALIGNOF (guint));
-G_STATIC_ASSERT (sizeof (((MetaWindow *) 0)->edge_constraints) == 4 * sizeof (guint));
-G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.right) -
-                 G_STRUCT_OFFSET (MetaWindow, edge_constraints.top) == sizeof (guint));
-G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.bottom) -
-                 G_STRUCT_OFFSET (MetaWindow, edge_constraints.top) == 2 * sizeof (guint));
-G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindow, edge_constraints.left) -
-                 G_STRUCT_OFFSET (MetaWindow, edge_constraints.top) == 3 * sizeof (guint));
+G_STATIC_ASSERT (sizeof (MetaWindowEdgeConstraints) == sizeof (Gr8WindowEdgeConstraints));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindowEdgeConstraints, right) == sizeof (guint));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindowEdgeConstraints, bottom) == 2 * sizeof (guint));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWindowEdgeConstraints, left) == 3 * sizeof (guint));
 
 typedef struct
 {
@@ -3143,12 +3153,6 @@ void gr8_tile_window_area (const MtkRectangle *work_area,
                            double              fraction,
                            guint               mode,
                            MtkRectangle       *tile_area);
-
-__attribute__ ((visibility ("hidden")))
-void gr8_window_edge_constraints (guint    tile_mode,
-                                   guint    maximize,
-                                   gboolean has_match,
-                                   gpointer edges);
 
 __attribute__ ((visibility ("hidden")))
 double gr8_tile_fraction (guint    mode,
@@ -3582,12 +3586,21 @@ meta_window_update_tile_fraction (MetaWindow *window,
 static void
 update_edge_constraints (MetaWindow *window)
 {
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
   MetaWindowConfig *config = window->config;
 
-  gr8_window_edge_constraints (meta_window_config_get_tile_mode (config),
-                               meta_window_config_get_maximize_flags (config),
-                               meta_window_config_get_tile_match (config) != NULL,
-                               &window->edge_constraints);
+  gr8_window_edge_constraints_update (&priv->edge_constraints,
+                                       meta_window_config_get_tile_mode (config),
+                                       meta_window_config_get_maximize_flags (config),
+                                       meta_window_config_get_tile_match (config) != NULL);
+}
+
+MetaWindowEdgeConstraints
+meta_window_get_edge_constraints (MetaWindow *window)
+{
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  return gr8_window_edge_constraints_read (&priv->edge_constraints);
 }
 
 gboolean

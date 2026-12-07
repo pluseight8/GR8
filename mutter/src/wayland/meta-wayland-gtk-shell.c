@@ -362,27 +362,28 @@ static void
 fill_edge_states (struct wl_array *states,
                   MetaWindow      *window)
 {
+  MetaWindowEdgeConstraints edges = meta_window_get_edge_constraints (window);
   uint32_t *s;
 
-  if (window->edge_constraints.top != META_EDGE_CONSTRAINT_MONITOR)
+  if (edges.top != META_EDGE_CONSTRAINT_MONITOR)
     {
       s = wl_array_add (states, sizeof *s);
       *s = GTK_SURFACE1_EDGE_CONSTRAINT_RESIZABLE_TOP;
     }
 
-  if (window->edge_constraints.right != META_EDGE_CONSTRAINT_MONITOR)
+  if (edges.right != META_EDGE_CONSTRAINT_MONITOR)
     {
       s = wl_array_add (states, sizeof *s);
       *s = GTK_SURFACE1_EDGE_CONSTRAINT_RESIZABLE_RIGHT;
     }
 
-  if (window->edge_constraints.bottom != META_EDGE_CONSTRAINT_MONITOR)
+  if (edges.bottom != META_EDGE_CONSTRAINT_MONITOR)
     {
       s = wl_array_add (states, sizeof *s);
       *s = GTK_SURFACE1_EDGE_CONSTRAINT_RESIZABLE_BOTTOM;
     }
 
-  if (window->edge_constraints.left != META_EDGE_CONSTRAINT_MONITOR)
+  if (edges.left != META_EDGE_CONSTRAINT_MONITOR)
     {
       s = wl_array_add (states, sizeof *s);
       *s = GTK_SURFACE1_EDGE_CONSTRAINT_RESIZABLE_LEFT;
@@ -419,6 +420,7 @@ fill_states (struct wl_array    *states,
              struct wl_resource *resource)
 {
   MetaTileMode tile_mode = meta_window_config_get_tile_mode (window->config);
+  MetaWindowEdgeConstraints edges;
   int version;
 
   version = wl_resource_get_version (resource);
@@ -428,20 +430,21 @@ fill_states (struct wl_array    *states,
        tile_mode == META_TILE_RIGHT))
     add_state_value (states, GTK_SURFACE1_STATE_TILED);
 
+  edges = meta_window_get_edge_constraints (window);
   if (version >= GTK_SURFACE1_STATE_TILED_TOP_SINCE_VERSION &&
-      window->edge_constraints.top != META_EDGE_CONSTRAINT_NONE)
+      edges.top != META_EDGE_CONSTRAINT_NONE)
     add_state_value (states, GTK_SURFACE1_STATE_TILED_TOP);
 
   if (version >= GTK_SURFACE1_STATE_TILED_RIGHT_SINCE_VERSION &&
-      window->edge_constraints.right != META_EDGE_CONSTRAINT_NONE)
+      edges.right != META_EDGE_CONSTRAINT_NONE)
     add_state_value (states, GTK_SURFACE1_STATE_TILED_RIGHT);
 
   if (version >= GTK_SURFACE1_STATE_TILED_BOTTOM_SINCE_VERSION &&
-      window->edge_constraints.bottom != META_EDGE_CONSTRAINT_NONE)
+      edges.bottom != META_EDGE_CONSTRAINT_NONE)
     add_state_value (states, GTK_SURFACE1_STATE_TILED_BOTTOM);
 
   if (version >= GTK_SURFACE1_STATE_TILED_LEFT_SINCE_VERSION &&
-      window->edge_constraints.left != META_EDGE_CONSTRAINT_NONE)
+      edges.left != META_EDGE_CONSTRAINT_NONE)
     add_state_value (states, GTK_SURFACE1_STATE_TILED_LEFT);
 }
 

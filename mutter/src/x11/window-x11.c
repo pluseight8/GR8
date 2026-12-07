@@ -1091,26 +1091,27 @@ is_edge_constraint_tiled (MetaEdgeConstraint constraint)
 static unsigned long
 edge_constraints_to_gtk_edge_constraints (MetaWindow *window)
 {
+  MetaWindowEdgeConstraints edges = meta_window_get_edge_constraints (window);
   unsigned long gtk_edge_constraints = 0;
 
-  if (is_edge_constraint_tiled (window->edge_constraints.top))
+  if (is_edge_constraint_tiled (edges.top))
     gtk_edge_constraints |= META_GTK_EDGE_CONSTRAINT_TOP_TILED;
-  if (is_edge_constraint_resizable (window->edge_constraints.top))
+  if (is_edge_constraint_resizable (edges.top))
     gtk_edge_constraints |= META_GTK_EDGE_CONSTRAINT_TOP_RESIZABLE;
 
-  if (is_edge_constraint_tiled (window->edge_constraints.right))
+  if (is_edge_constraint_tiled (edges.right))
     gtk_edge_constraints |= META_GTK_EDGE_CONSTRAINT_RIGHT_TILED;
-  if (is_edge_constraint_resizable (window->edge_constraints.right))
+  if (is_edge_constraint_resizable (edges.right))
     gtk_edge_constraints |= META_GTK_EDGE_CONSTRAINT_RIGHT_RESIZABLE;
 
-  if (is_edge_constraint_tiled (window->edge_constraints.bottom))
+  if (is_edge_constraint_tiled (edges.bottom))
     gtk_edge_constraints |= META_GTK_EDGE_CONSTRAINT_BOTTOM_TILED;
-  if (is_edge_constraint_resizable (window->edge_constraints.bottom))
+  if (is_edge_constraint_resizable (edges.bottom))
     gtk_edge_constraints |= META_GTK_EDGE_CONSTRAINT_BOTTOM_RESIZABLE;
 
-  if (is_edge_constraint_tiled (window->edge_constraints.left))
+  if (is_edge_constraint_tiled (edges.left))
     gtk_edge_constraints |= META_GTK_EDGE_CONSTRAINT_LEFT_TILED;
-  if (is_edge_constraint_resizable (window->edge_constraints.left))
+  if (is_edge_constraint_resizable (edges.left))
     gtk_edge_constraints |= META_GTK_EDGE_CONSTRAINT_LEFT_RESIZABLE;
 
   return gtk_edge_constraints;

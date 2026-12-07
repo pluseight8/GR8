@@ -55,6 +55,7 @@ struct Decisions {
     fullscreen_flags: c_uint,
     maximize_actions: c_uint,
     tile_fraction: f64,
+    edges: [[c_uint; 4]; 2],
 }
 
 type Evaluate = unsafe extern "C" fn(*const Probe, *mut Decisions);
@@ -119,7 +120,7 @@ fn original_source() -> String {
         .expect("end of tile area calculation");
 
     format!(
-        "{ADAPTER_HEADER}\n{limit}\n{}\n{}\n{}\n\
+        "{ADAPTER_HEADER}\n{limit}\n{}\n{}\n{}\n{}\n\
          static gboolean uses_unconstrained(MetaWindow *window) {{ return {use_unconstrained}; }}\n\
          static void restore_frame(MetaWindow *window, const Probe *input, MtkRectangle *output) {{\n\
            MtkRectangle work_area = input->work_area;\n\
@@ -141,6 +142,7 @@ fn original_source() -> String {
             &window,
             "static void\nmeta_window_get_tile_fraction_with_mode ("
         ),
+        definition(&window, "static void\nupdate_edge_constraints ("),
     )
 }
 
@@ -223,6 +225,7 @@ fn main() {
                     && actual.tile_area == expected.tile_area
                     && actual.uses_unconstrained == expected.uses_unconstrained
                     && actual.maximize_actions == expected.maximize_actions
+                    && actual.edges == expected.edges
                     && actual.tile_fraction.to_bits() == expected.tile_fraction.to_bits(),
                 "{input:?}\n  C: {expected:?}\n  Rust: {actual:?}"
             );
@@ -262,6 +265,7 @@ fn main() {
         "unplaced case keeps usable request"
     );
     assert_eq!(boundary.tile_area, rect(500, 0, 500, 500));
+    assert_eq!(boundary.edges, [[2, 2, 2, 2], [2, 2, 2, 0]]);
 
     for work_area in [
         rect(0, 0, 1000, 500),
@@ -350,7 +354,8 @@ const ADAPTER_HEADER: &str = r#"
 typedef int gboolean;
 typedef unsigned int MetaMaximizeFlags, MetaTileMode;
 typedef struct { int x, y, width, height; } MtkRectangle;
-typedef struct { MetaMaximizeFlags maximize; MetaTileMode mode; double fraction; } MetaWindowConfig;
+typedef struct { MetaMaximizeFlags maximize; MetaTileMode mode; double fraction; gboolean matched; } MetaWindowConfig;
+typedef struct { unsigned int top, right, bottom, left; } EdgeConstraints;
 typedef struct MetaWindow {
     MetaWindowConfig *config;
     struct MetaWindow *tile_match;
@@ -359,6 +364,7 @@ typedef struct MetaWindow {
     int placed;
     MtkRectangle unconstrained_rect;
     struct { int min_width, min_height; } size_hints;
+    EdgeConstraints edge_constraints;
 } MetaWindow;
 typedef struct {
     MtkRectangle frame, saved, work_area, unconstrained;
@@ -373,15 +379,23 @@ typedef struct {
     unsigned int restore_flags, fullscreen_flags;
     unsigned int maximize_actions;
     double tile_fraction;
+    EdgeConstraints edges[2];
 } Decisions;
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define META_MAXIMIZE_NONE 0u
 #define META_MAXIMIZE_HORIZONTAL 1u
 #define META_MAXIMIZE_VERTICAL 2u
 #define META_TILE_NONE 0u
+#define META_TILE_LEFT 1u
 #define META_TILE_RIGHT 2u
 #define META_TILE_MAXIMIZED 3u
+#define META_EDGE_CONSTRAINT_NONE 0u
+#define META_EDGE_CONSTRAINT_WINDOW 1u
+#define META_EDGE_CONSTRAINT_MONITOR 2u
 static MetaMaximizeFlags meta_window_config_get_maximize_flags(MetaWindowConfig *config) { return config->maximize; }
+static gboolean meta_window_config_is_maximized_horizontally(MetaWindowConfig *config) { return config->maximize & META_MAXIMIZE_HORIZONTAL; }
+static gboolean meta_window_config_is_maximized_vertically(MetaWindowConfig *config) { return config->maximize & META_MAXIMIZE_VERTICAL; }
+static gboolean meta_window_config_get_tile_match(MetaWindowConfig *config) { return config->matched; }
 static double meta_window_config_get_tile_hfraction(MetaWindowConfig *config) { return config->fraction; }
 static MetaTileMode meta_window_config_get_tile_mode(MetaWindowConfig *config) { return config->mode; }
 static MetaWindow *meta_window_find_tile_match(MetaWindow *window, MetaTileMode tile_mode) {
@@ -401,9 +415,9 @@ static void maximize_window(MetaWindow *window, MetaWindowConfig *config) {
 
 const ADAPTER_BODY: &str = r#"
 void eval_reference(const Probe *input, Decisions *output) {
-    MetaWindowConfig old_config = {input->old_maximize, input->old_tile_mode, input->tile_fraction};
-    MetaWindowConfig new_config = {input->new_maximize, input->tile_mode, input->tile_fraction};
-    MetaWindowConfig match_config = {0, 0, input->match_fraction};
+    MetaWindowConfig old_config = {input->old_maximize, input->old_tile_mode, input->tile_fraction, input->has_match};
+    MetaWindowConfig new_config = {input->new_maximize, input->tile_mode, input->tile_fraction, input->has_match};
+    MetaWindowConfig match_config = {0, 0, input->match_fraction, 0};
     MetaWindow match = {.config = &match_config};
     MetaWindow window = {
         .config = &old_config,
@@ -434,6 +448,11 @@ void eval_reference(const Probe *input, Decisions *output) {
     meta_window_get_tile_fraction_with_mode(&window, &new_config, input->tile_mode, &output->tile_fraction);
     if (input->tile_mode != META_TILE_NONE)
         tile_frame(input->work_area, output->tile_fraction, input->tile_mode, &output->tile_area);
+    update_edge_constraints(&window);
+    output->edges[0] = window.edge_constraints;
+    window.config = &new_config;
+    update_edge_constraints(&window);
+    output->edges[1] = window.edge_constraints;
 }
 
 #ifndef REFERENCE_ONLY
@@ -450,6 +469,10 @@ void gr8_apply_maximize_transition(void *, Gr8MaximizeTransition (*)(void *),
                                    void (*)(void *, unsigned));
 void gr8_tile_window_area(const MtkRectangle *, double, unsigned int, MtkRectangle *);
 double gr8_tile_fraction(unsigned int, unsigned int, double, int, double, int);
+typedef struct { unsigned int storage[4]; } Gr8WindowEdgeConstraints;
+void gr8_window_edge_constraints_init(Gr8WindowEdgeConstraints *);
+void gr8_window_edge_constraints_update(Gr8WindowEdgeConstraints *, unsigned int, unsigned int, int);
+EdgeConstraints gr8_window_edge_constraints_read(const Gr8WindowEdgeConstraints *);
 
 static Gr8MaximizeTransition read_axes(void *context) {
     return ((MaximizeProbe *)context)->state;
@@ -492,6 +515,12 @@ void eval_port(const Probe *input, Decisions *output) {
                                               input->has_match, input->match_fraction, input->was_tiled);
     if (input->tile_mode != META_TILE_NONE)
         gr8_tile_window_area(&input->work_area, output->tile_fraction, input->tile_mode, &output->tile_area);
+    Gr8WindowEdgeConstraints edges;
+    gr8_window_edge_constraints_init(&edges);
+    gr8_window_edge_constraints_update(&edges, input->old_tile_mode, input->old_maximize, input->has_match);
+    output->edges[0] = gr8_window_edge_constraints_read(&edges);
+    gr8_window_edge_constraints_update(&edges, input->tile_mode, input->new_maximize, input->has_match);
+    output->edges[1] = gr8_window_edge_constraints_read(&edges);
 }
 #endif
 "#;

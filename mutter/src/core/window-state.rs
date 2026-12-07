@@ -68,15 +68,46 @@ fn tile_window_area(mut work: Rectangle, fraction: f64, mode: c_uint) -> Rectang
     work
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WindowEdgeConstraints {
+    top: c_uint,
+    right: c_uint,
+    bottom: c_uint,
+    left: c_uint,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<WindowEdgeConstraints>() == core::mem::size_of::<[c_uint; 4]>());
+    assert!(core::mem::align_of::<WindowEdgeConstraints>() == core::mem::align_of::<[c_uint; 4]>());
+};
+
 /// # Safety
-/// The caller provides initialized, aligned edge storage (top, right,
-/// bottom, left) that can be read and written on the window's thread.
+/// The window constructor exclusively owns the aligned storage.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_window_edge_constraints(
+unsafe extern "C" fn gr8_window_edge_constraints_init(edges: *mut WindowEdgeConstraints) {
+    // SAFETY: Construction owns the uninitialized storage.
+    unsafe { edges.write(WindowEdgeConstraints::default()) };
+}
+
+/// # Safety
+/// The caller supplies live state on the window's compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_edge_constraints_read(
+    edges: *const WindowEdgeConstraints,
+) -> WindowEdgeConstraints {
+    // SAFETY: The owner remains live through this synchronous copy.
+    unsafe { *edges }
+}
+
+/// # Safety
+/// The caller owns the live edge storage on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_window_edge_constraints_update(
+    edges: *mut WindowEdgeConstraints,
     tile_mode: c_uint,
     maximize: c_uint,
     has_match: c_int,
-    edges: *mut [c_uint; 4],
 ) {
     const NONE: c_uint = 0;
     const WINDOW: c_uint = 1;
@@ -87,8 +118,11 @@ unsafe extern "C" fn gr8_window_edge_constraints(
         TILE_MAXIMIZED => [MONITOR; 4],
         TILE_LEFT => [MONITOR, shared, MONITOR, MONITOR],
         TILE_RIGHT => [MONITOR, MONITOR, MONITOR, shared],
-        // SAFETY: An unknown mode preserves the caller's initialized edges.
-        _ => unsafe { edges.read() },
+        _ => {
+            // SAFETY: Unknown modes preserve the live owner's prior values.
+            let current = unsafe { *edges };
+            [current.top, current.right, current.bottom, current.left]
+        }
     };
 
     if maximize & VERTICAL != 0 {
@@ -100,7 +134,14 @@ unsafe extern "C" fn gr8_window_edge_constraints(
         right = MONITOR;
     }
     // SAFETY: The caller guarantees writable aligned storage for all edges.
-    unsafe { edges.write([top, right, bottom, left]) };
+    unsafe {
+        edges.write(WindowEdgeConstraints {
+            top,
+            right,
+            bottom,
+            left,
+        })
+    };
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +250,27 @@ extern "C" fn gr8_tile_fraction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publishes_edges_for_each_transition() {
+        let mut edges = core::mem::MaybeUninit::uninit();
+        // SAFETY: This test exclusively owns the uninitialized storage.
+        unsafe { gr8_window_edge_constraints_init(edges.as_mut_ptr()) };
+        let mut observed = |tile, maximize, matched| {
+            // SAFETY: The owner is initialized before the first update and is
+            // live for all subsequent, callback-free calls.
+            unsafe {
+                gr8_window_edge_constraints_update(edges.as_mut_ptr(), tile, maximize, matched);
+                gr8_window_edge_constraints_read(edges.as_ptr())
+            }
+        };
+        assert_eq!(observed(TILE_LEFT, VERTICAL, 1).right, 1);
+        assert_eq!(observed(TILE_LEFT, VERTICAL, 0).right, 0);
+        assert_eq!(observed(TILE_RIGHT, VERTICAL, 1).left, 1);
+        assert_eq!(observed(TILE_RIGHT, HORIZONTAL, 1).left, 2);
+        assert_eq!(observed(c_uint::MAX, VERTICAL, 0).left, 2);
+        assert_eq!(observed(TILE_NONE, 0, 0), WindowEdgeConstraints::default());
+    }
 
     fn rect(x: i32, y: i32, width: i32, height: i32) -> Rectangle {
         Rectangle {

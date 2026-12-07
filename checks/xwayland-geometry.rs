@@ -145,6 +145,14 @@ unsafe extern "C" {
     -> c_int;
     fn XMoveWindow(display: *mut Display, window: Window, x: c_int, y: c_int) -> c_int;
     fn XDestroyWindow(display: *mut Display, window: Window) -> c_int;
+    fn XQueryTree(
+        display: *mut Display,
+        window: Window,
+        root: *mut Window,
+        parent: *mut Window,
+        children: *mut *mut Window,
+        child_count: *mut c_uint,
+    ) -> c_int;
     fn XSync(display: *mut Display, discard: c_int) -> c_int;
     fn XPending(display: *mut Display) -> c_int;
     fn XNextEvent(display: *mut Display, event: *mut Event) -> c_int;
@@ -742,6 +750,55 @@ fn check_stale_activation(connection: &Connection) {
     println!("activation fresh: target focused and restored, demands-attention cleared");
 }
 
+fn check_edge_constraints(connection: &Connection) {
+    let subject = Client::open(connection, SizeHints::default(), 300, 240);
+    subject.wait_for("edge test client managed", |_| true);
+    subject.activate();
+    until("edge test client active", || subject.active());
+
+    let keyboard = VirtualKeyboard::start();
+    let property = connection.atom(c"_GTK_EDGE_CONSTRAINTS");
+    let observe = |label, expected| {
+        until(label, || {
+            let mut root = 0;
+            let mut parent = 0;
+            let mut children = ptr::null_mut();
+            let mut child_count = 0;
+            // SAFETY: Xlib fills initialized outputs for this live window.
+            // Any child list belongs to Xlib and is freed before returning.
+            unsafe {
+                assert_ne!(
+                    XQueryTree(
+                        connection.0,
+                        subject.id,
+                        &mut root,
+                        &mut parent,
+                        &mut children,
+                        &mut child_count
+                    ),
+                    0
+                );
+                if !children.is_null() {
+                    XFree(children.cast());
+                }
+            }
+            let decorated = if parent == root { subject.id } else { parent };
+            connection.property32(decorated, property, 6) == [expected] // XA_CARDINAL
+        });
+        println!("edge X11 {label} {expected:#04x}");
+    };
+
+    observe("normal", 0xaa);
+    keyboard.chord(&[125, 105]); // Super+Left
+    observe("left", 0x59);
+    keyboard.chord(&[125, 106]); // Super+Right
+    observe("right", 0x95);
+    subject.set_state(true, MAX_H, Some(MAX_V));
+    observe("maximized", 0x55);
+    subject.set_state(false, MAX_H, Some(MAX_V));
+    observe("restored", 0xaa);
+}
+
 fn state_observation(name: &str, client: &Client<'_>) {
     println!(
         "state {name} {:?} wm={} active={} max_h={} max_v={} fullscreen={} hidden={}",
@@ -1209,7 +1266,8 @@ fn main() {
             "single" | "mixed" => check_states(&connection, mode == "mixed"),
             "iconic" => check_initial_iconic_state(&connection),
             "stale-activation" => check_stale_activation(&connection),
-            _ => panic!("Expected single, mixed, iconic, or stale-activation probe"),
+            "edges" => check_edge_constraints(&connection),
+            _ => panic!("Expected single, mixed, iconic, stale-activation, or edges probe"),
         }
         return;
     }
