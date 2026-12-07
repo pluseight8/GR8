@@ -126,7 +126,6 @@ typedef void (*Gr8XdgApplySize) (MetaWindow *window,
 
 #pragma GCC visibility push(hidden)
 void gr8_xdg_toplevel_size_hints_init (Gr8XdgToplevelSizeHints *state);
-void gr8_xdg_toplevel_size_hints_finalize (Gr8XdgToplevelSizeHints *state);
 unsigned int gr8_xdg_toplevel_size_hints_accept (Gr8XdgToplevelSizeHints *state,
                                                  unsigned int            changed,
                                                  Gr8XdgClientSize         minimum,
@@ -1217,7 +1216,6 @@ meta_wayland_xdg_toplevel_finalize (GObject *object)
   MetaWaylandXdgToplevel *xdg_toplevel = META_WAYLAND_XDG_TOPLEVEL (object);
 
   g_clear_pointer (&xdg_toplevel->resource, wl_resource_destroy);
-  gr8_xdg_toplevel_size_hints_finalize (&xdg_toplevel->size_hints);
 
   G_OBJECT_CLASS (meta_wayland_xdg_toplevel_parent_class)->finalize (object);
 }
