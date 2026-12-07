@@ -2,9 +2,10 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `dbe4506b0235483dff2f51e7feced91f3e3b8fe0`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47884723184)
-  passed both jobs for custom frame extents. The earlier
+- Latest hosted-green revision: `f1372794cd32442998bf93229d475c584075eb96`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47886717434)
+  passed both jobs after adding a presentation barrier to the
+  XWayland unminimize test. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -242,6 +243,15 @@
   passed 11 selected cases and four ELF/GIR comparisons. The Rust
   workspace passed 133 tests. The isolated Shell Super and workspace
   swipe checks matched the reference.
+- Rust owns both Wayland configure snapshot references. The native
+  weak-notification fixture matched the ordering before the wire send
+  and during acknowledgment. It verifies an intentional change after
+  the wire send. A callback sees the outer sent snapshot and its later
+  nested send remains current. Both builds passed 11 selected native
+  cases and four ELF/GIR checks. The workspace passed 133 Rust tests.
+  The reference wire comparison matched 54 events. The isolated Shell
+  trace matched 73 protocol and GObject events against the previous GR8
+  revision. Super and workspace swipe checks matched the reference.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -256,17 +266,21 @@
   per build. The test can observe the managed-window list before the X11
   property update settles. The exact event ordering in the failed run is
   unknown. The next hosted attempt has been requested.
+  The [Wayland size-hint cleanup rerun](https://github.com/pluseight8/GR8/actions/runs/47881762604/attempts/2)
+  passed its Rust, ABI and native size-hint assertions. Its wire comparator
+  found two extra GR8 configuration pairs after the final client commit.
+  The size-update and acknowledgment traces preceding those pairs matched.
+  The source of the trailing events is under investigation.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move the last-sent and last-acknowledged Wayland
-  configuration references, then the deferred state-change marker.
+- Next action: move the Wayland backend's deferred state-change marker.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 4.25% |
+| Mutter core and backends | 4.30% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

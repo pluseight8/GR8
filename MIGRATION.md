@@ -669,8 +669,16 @@ lookup, the original unsigned serial comparison, resize classification
 and removal order. Acknowledgment detaches the retired suffix before
 releasing native references. Destructors can append new configurations
 without borrowing the detached batch. Native code still owns the
-configuration objects, wire notifications and last-sent and
-last-acknowledged reference slots.
+configuration objects and wire notifications.
+
+Rust owns the last-sent and last-acknowledged Wayland configuration
+references. Publication of a sent snapshot follows the wire message and
+precedes release of the displaced reference. This intentionally changes
+the original reentry behavior. A destructor now observes the already-sent
+snapshot and a nested send keeps the newest wire snapshot. A nested
+acknowledgment still applies its geometry before the outer commit
+completes. The outer commit publishes and uses its own acknowledged
+snapshot, then releases the displaced nested reference.
 
 The process-local geometry counters have separate lifetimes from the
 Wayland configure serial. Rust rebases a still-required client response against
@@ -855,7 +863,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 9729 | 218959 | 4.25% |
+| Mutter core and backends | 9840 | 219003 | 4.30% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -53,3 +53,5 @@ mod xdg_toplevel_size_hints;
 mod window_geometry_scale;
 #[path = "../wayland/pending-configure-ack.rs"]
 mod pending_configure_ack;
+#[path = "../wayland/configure-snapshots.rs"]
+mod configure_snapshots;

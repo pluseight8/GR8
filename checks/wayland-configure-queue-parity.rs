@@ -224,6 +224,8 @@ const HEADER: &str = r#"
 #include <glib.h>
 #include <stdint.h>
 typedef struct { uintptr_t storage[4]; } Gr8PendingConfigurations;
+typedef struct { uintptr_t storage[3]; } Gr8ConfigureSnapshots;
+enum { GR8_CONFIGURE_ACKNOWLEDGED = 1 };
 typedef struct { uint32_t storage[2]; } Gr8PendingConfigureAck;
 typedef struct { gboolean has_acked_configure_serial; uint32_t acked_configure_serial; Gr8PendingConfigureAck configure_ack; } MetaWaylandSurfaceState;
 typedef struct { uint32_t serials[8]; unsigned int resizing; uint32_t acks[4]; unsigned int acks_present; int reenter; } Input;
@@ -241,12 +243,17 @@ typedef struct {
 struct MetaWindowWayland {
   GList *pending_configurations;
   Gr8PendingConfigurations configure_queue;
+  Gr8ConfigureSnapshots configure_snapshots;
   MetaWaylandWindowConfiguration *last_acked_configuration, *reenter;
   void *surface;
   Trace *trace;
   int original;
 };
 typedef void (*ReleaseConfigure) (MetaWaylandWindowConfiguration *);
+void gr8_wayland_configure_snapshots_init (Gr8ConfigureSnapshots *);
+MetaWaylandWindowConfiguration *gr8_wayland_configure_snapshots_read (const Gr8ConfigureSnapshots *, gboolean);
+MetaWaylandWindowConfiguration *gr8_wayland_configure_snapshots_acknowledged (Gr8ConfigureSnapshots *, MetaWaylandWindowConfiguration *, ReleaseConfigure);
+void gr8_wayland_configure_snapshots_clear (Gr8ConfigureSnapshots *, gboolean, ReleaseConfigure);
 void gr8_wayland_configures_init (Gr8PendingConfigurations *);
 void gr8_wayland_configures_finish (Gr8PendingConfigurations *, ReleaseConfigure);
 void gr8_wayland_configures_push (Gr8PendingConfigurations *, MetaWaylandWindowConfiguration *, const uint32_t *, const gboolean *);
@@ -287,6 +294,10 @@ static void push (MetaWindowWayland *window, MetaWaylandWindowConfiguration *con
 static int configuration_id (MetaWaylandWindowConfiguration *configuration) {
   return configuration ? configuration->id : 0;
 }
+static void release_placeholder (MetaWaylandWindowConfiguration *configuration) {
+  g_assert_cmpint (configuration->refs, ==, 1);
+  configuration->refs--;
+}
 static void meta_wayland_window_configuration_unref (MetaWaylandWindowConfiguration *configuration) {
   MetaWindowWayland *window = configuration->window;
   Trace *trace = window->trace;
@@ -310,8 +321,10 @@ void run_configure_queue_fixture (int original, const Input *input, Trace *trace
   MetaWaylandWindowConfiguration previously_acked = { 0 };
   MetaWindowWayland window = { .original = original, .trace = trace, .surface = &surface };
   MetaWaylandWindowConfiguration configurations[9] = { 0 };
-  if (!original)
+  if (!original) {
     gr8_wayland_configures_init (&window.configure_queue);
+    gr8_wayland_configure_snapshots_init (&window.configure_snapshots);
+  }
   for (int i = 0; i < 8; i++) {
     configurations[i] = (MetaWaylandWindowConfiguration) {input->serials[i], !!(input->resizing & (1u << i)), i + 1, 0, &window};
     push (&window, &configurations[i]);
@@ -340,7 +353,12 @@ void run_configure_queue_fixture (int original, const Input *input, Trace *trace
     meta_window_wayland_get_oldest_pending_serial (&window, &result->oldest);
     result->matched = configuration_id (matched);
     if (matched) {
-      window.last_acked_configuration = &previously_acked;
+      if (original) {
+        window.last_acked_configuration = &previously_acked;
+      } else if (!gr8_wayland_configure_snapshots_read (&window.configure_snapshots, GR8_CONFIGURE_ACKNOWLEDGED)) {
+        previously_acked.refs = 1;
+        g_assert_null (gr8_wayland_configure_snapshots_acknowledged (&window.configure_snapshots, &previously_acked, release_placeholder));
+      }
       meta_wayland_window_configuration_unref (matched);
     }
   }
@@ -349,8 +367,10 @@ void run_configure_queue_fixture (int original, const Input *input, Trace *trace
     GList *detached = g_steal_pointer (&window.pending_configurations);
     g_list_free_full (detached, (GDestroyNotify) meta_wayland_window_configuration_unref);
   } else {
+    gr8_wayland_configure_snapshots_clear (&window.configure_snapshots, GR8_CONFIGURE_ACKNOWLEDGED, release_placeholder);
     gr8_wayland_configures_finish (&window.configure_queue, meta_wayland_window_configuration_unref);
   }
+  g_assert_cmpint (previously_acked.refs, ==, 0);
   for (int i = 0; i < 9; i++)
     g_assert_cmpint (configurations[i].refs, ==, 0);
 }

@@ -813,6 +813,17 @@ acknowledgment and an insertion during the release of a detached
 configuration. The live trace comparison exercises the same configure,
 acknowledgment and commit order from both builds.
 
+## Wayland configure reference snapshots
+
+The snapshot probe runs Mutter's archived configure and acknowledgment
+paths alongside the Rust owner. GLib weak notifications observe what
+happens when releasing an old configuration triggers a nested send or
+acknowledgment. A nested send before the outer wire message keeps the
+outer configuration last. After the outer wire message, the callback
+sees that outer configuration and a later nested send remains last.
+Each commit applies geometry from its own acknowledged snapshot,
+including when release invokes a nested acknowledgment.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions
