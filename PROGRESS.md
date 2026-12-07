@@ -2,9 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `57ed68ef86a31d00d010b0ce7bdc708ea02b3177`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47877728176)
-  passed both jobs for the deferred display repaint owner. The earlier
+- Latest hosted-green revision: `72b94af4b6ca2664ef61b5144d2ef4aef901d2d3`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47878322827)
+  passed both jobs for first-show maximization. The earlier
   restore revision's native job hit an X11 frame-timing warning while
   running `unminimize` on pinned Mutter. The same test passed on GR8
   in that run and on both builds in the buffer rectangle run.
@@ -173,6 +173,10 @@
   XWayland observer matched eight states through close. Both builds
   passed six native cases and four ELF/GIR comparisons.
   The isolated Shell Super and workspace swipe checks matched the reference.
+- The pending size-hint change made the accepted owner copyable. The
+  redundant Rust storage finalizer is removed. Native Wayland resource
+  finalization still runs and the Arch build no longer emits
+  `dropping_copy_types` for the owner.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -190,7 +194,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.92% |
+| Mutter core and backends | 3.91% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

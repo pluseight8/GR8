@@ -32,6 +32,7 @@ struct PendingSizeHintsSnapshot {
 const _: () = {
     assert!(size_of::<ToplevelSizeHints>() <= size_of::<[c_int; 6]>());
     assert!(align_of::<ToplevelSizeHints>() <= align_of::<[c_int; 6]>());
+    assert!(!core::mem::needs_drop::<ToplevelSizeHints>());
 };
 
 impl ToplevelSizeHints {
@@ -134,14 +135,6 @@ unsafe extern "C" fn gr8_pending_size_hints_snapshot(
 unsafe extern "C" fn gr8_xdg_toplevel_size_hints_init(state: *mut ToplevelSizeHints) {
     // SAFETY: Construction owns the uninitialized storage.
     unsafe { state.write(ToplevelSizeHints::default()) };
-}
-
-/// # Safety
-/// The role's finalizer owns the initialized storage after callbacks have ended.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_xdg_toplevel_size_hints_finalize(state: *mut ToplevelSizeHints) {
-    // SAFETY: Finalization transfers exclusive access to the owner.
-    unsafe { state.drop_in_place() };
 }
 
 /// # Safety
