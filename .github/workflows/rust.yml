@@ -47,7 +47,7 @@ jobs:
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
                 src/wayland/meta-xwayland-dnd.c \
-                src/x11/events.c src/x11/meta-sync-counter.c src/x11/meta-sync-counter.h \
+                src/x11/events.c src/x11/events.h src/x11/meta-sync-counter.c src/x11/meta-sync-counter.h \
                 src/x11/meta-x11-display-private.h src/x11/meta-x11-display.c \
                 src/x11/meta-x11-frame.c src/x11/meta-x11-group-private.h src/x11/meta-x11-group.c \
                 src/x11/window-props.c src/x11/window-x11-private.h src/x11/window-x11.c) -
@@ -109,6 +109,7 @@ jobs:
             checks/xdg-surface-geometry-parity.rs checks/xdg-toplevel-size-hints-parity.rs \
             checks/x11-sync-alarms-parity.rs checks/xwayland-alarm-signals.rs checks/xwayland-sync-alarm-client.rs \
             checks/x11-server-focus-parity.rs checks/xwayland-server-focus.rs \
+            checks/x11-workspace-requests-parity.rs \
             checks/x11-group-registry-parity.rs checks/x11-group-signals.rs checks/xwayland-group-client.rs \
             checks/x11-sync-request-parity.rs checks/x11-sync-resize-signals.rs checks/x11-managed-xids-parity.rs
           rustfmt +stable --edition 2024 --check checks/x11-window-property-parity.rs
@@ -236,7 +237,8 @@ jobs:
             window-auto-maximize window-close-dialog window-first-show window-icon-geometry window-identity window-initial-workspace window-mapped-inhibition window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
-            x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request x11-window-property; do
+            x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
+            x11-window-property x11-workspace-requests; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
           done
@@ -626,6 +628,7 @@ jobs:
           elif [[ "$2" == x11-initial-workspace ]]; then
             env -u GR8_FOCUS_TRACE GR8_XWAYLAND_STATE_TEST=initial-workspace "$client" > "$log-wire.log" 2>&1
             test "$(grep -c '^initial workspace ' "$log-wire.log")" -eq 4
+            test "$(grep -c '^workspace request ' "$log-wire.log")" -eq 5
           elif [[ "$2" == x11-frame-feedback ]]; then
             "$client" > "$log-wire.log" 2>&1
             wait "$compositor"

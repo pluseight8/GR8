@@ -929,6 +929,13 @@ desktop hints, transient inheritance and active-workspace fallback.
 Paired Wayland stacking tests exercise workspace membership. The
 XWayland wire check reads the published desktop after mapping.
 
+## XWayland workspace requests
+
+The pinned-source probe compares window desktop changes, root activation,
+legacy timestamp lookup and signed desktop-count requests. The live
+XWayland probe also checks absent desktops and stick and unstick
+requests after mapping.
+
 ## Workspace visibility and readiness
 
 The window presentation probe compares 4,096 visibility and readiness

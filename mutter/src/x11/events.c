@@ -1249,6 +1249,129 @@ notify_bell (MetaX11Display *x11_display,
     }
 }
 
+typedef enum
+{
+  GR8_X11_WORKSPACE_REQUEST,
+  GR8_X11_WORKSPACE_LOOKUP,
+  GR8_X11_WORKSPACE_MOVE_WINDOW,
+  GR8_X11_WORKSPACE_STICK,
+  GR8_X11_WORKSPACE_ROUNDTRIP,
+  GR8_X11_WORKSPACE_ACTIVATE_TARGET,
+  GR8_X11_WORKSPACE_APPLY_COUNT,
+  GR8_X11_WORKSPACE_MISSING,
+  GR8_X11_WORKSPACE_WINDOW_STATE,
+} Gr8X11WorkspaceEffect;
+
+typedef struct
+{
+  MetaX11Display *x11_display;
+  MetaWorkspaceManager *manager;
+  MetaWindow *window;
+  Gr8X11WorkspaceRequest request;
+  int index;
+  MetaWorkspace *target;
+} Gr8X11WorkspaceDispatch;
+
+__attribute__ ((visibility ("hidden")))
+void gr8_x11_dispatch_workspace_request (Gr8X11WorkspaceDispatch *dispatch,
+                                         guint                    request,
+                                         int                      index,
+                                         guint32                  timestamp,
+                                         guint32 (* apply) (Gr8X11WorkspaceDispatch *,
+                                                            Gr8X11WorkspaceEffect,
+                                                            guint32));
+
+static guint32
+apply_x11_workspace_request (Gr8X11WorkspaceDispatch *dispatch,
+                             Gr8X11WorkspaceEffect    effect,
+                             guint32                  timestamp)
+{
+  MetaWindow *window = dispatch->window;
+  int index = dispatch->index;
+
+  switch (effect)
+    {
+    case GR8_X11_WORKSPACE_REQUEST:
+      switch (dispatch->request)
+        {
+        case GR8_X11_WORKSPACE_MOVE:
+          meta_topic (META_DEBUG_X11, "Request to move %s to workspace %d",
+                      window->desc, index);
+          break;
+        case GR8_X11_WORKSPACE_ACTIVATE:
+          meta_topic (META_DEBUG_X11,
+                      "Request to change current workspace to %d with "
+                      "specified timestamp of %u",
+                      index, timestamp);
+          break;
+        case GR8_X11_WORKSPACE_SET_COUNT:
+          meta_topic (META_DEBUG_X11, "Request to set number of workspaces to %d",
+                      index);
+          break;
+        }
+      break;
+    case GR8_X11_WORKSPACE_LOOKUP:
+      {
+        MetaWorkspace *target =
+          meta_workspace_manager_get_workspace_by_index (dispatch->manager, index);
+
+        if (target)
+          dispatch->target = g_object_ref (target);
+        return target != NULL;
+      }
+    case GR8_X11_WORKSPACE_MOVE_WINDOW:
+      meta_window_change_workspace (window, dispatch->target);
+      break;
+    case GR8_X11_WORKSPACE_STICK:
+      meta_window_stick (window);
+      break;
+    case GR8_X11_WORKSPACE_ROUNDTRIP:
+      return meta_x11_display_get_current_time_roundtrip (dispatch->x11_display);
+    case GR8_X11_WORKSPACE_ACTIVATE_TARGET:
+      meta_workspace_activate (dispatch->target, timestamp);
+      break;
+    case GR8_X11_WORKSPACE_APPLY_COUNT:
+      meta_prefs_set_num_workspaces (index);
+      break;
+    case GR8_X11_WORKSPACE_MISSING:
+      if (dispatch->request == GR8_X11_WORKSPACE_MOVE)
+        meta_topic (META_DEBUG_X11, "No such workspace %d for screen", index);
+      else
+        meta_topic (META_DEBUG_X11, "Don't know about workspace %d", index);
+      break;
+    case GR8_X11_WORKSPACE_WINDOW_STATE:
+      meta_topic (META_DEBUG_X11, "Window %s now on_all_workspaces = %d",
+                  window->desc, window->on_all_workspaces);
+      break;
+    }
+
+  return 0;
+}
+
+void
+meta_x11_display_dispatch_workspace_request (MetaX11Display         *x11_display,
+                                            MetaWorkspaceManager   *manager,
+                                            MetaWindow             *window,
+                                            Gr8X11WorkspaceRequest  request,
+                                            int                     index,
+                                            guint32                 timestamp)
+{
+  g_autoptr (MetaX11Display) display_ref = g_object_ref (x11_display);
+  g_autoptr (MetaWorkspaceManager) manager_ref = manager ? g_object_ref (manager) : NULL;
+  g_autoptr (MetaWindow) window_ref = window ? g_object_ref (window) : NULL;
+  Gr8X11WorkspaceDispatch dispatch = {
+    .x11_display = display_ref,
+    .manager = manager_ref,
+    .window = window_ref,
+    .request = request,
+    .index = index,
+  };
+
+  gr8_x11_dispatch_workspace_request (&dispatch, request, index, timestamp,
+                                      apply_x11_workspace_request);
+  g_clear_object (&dispatch.target);
+}
+
 static void
 handle_other_xevent (MetaX11Display *x11_display,
                      XEvent         *event)
@@ -1631,44 +1754,17 @@ handle_other_xevent (MetaX11Display *x11_display,
               if (event->xclient.message_type ==
                   x11_display->atom__NET_CURRENT_DESKTOP)
                 {
-                  int space;
-                  MetaWorkspace *workspace;
-                  guint32 time;
-
-                  space = event->xclient.data.l[0];
-                  time = event->xclient.data.l[1];
-
-                  meta_topic (META_DEBUG_X11,
-                              "Request to change current workspace to %d with "
-                              "specified timestamp of %u",
-                              space, time);
-
-                  workspace = meta_workspace_manager_get_workspace_by_index (workspace_manager, space);
-
-                  if (workspace)
-                    {
-                      /* Handle clients using the older version of the spec... */
-                      if (time == 0)
-                        time = meta_x11_display_get_current_time_roundtrip (x11_display);
-
-                      meta_workspace_activate (workspace, time);
-                    }
-                  else
-                    {
-                      meta_topic (META_DEBUG_X11, "Don't know about workspace %d", space);
-                    }
+                  meta_x11_display_dispatch_workspace_request (x11_display, workspace_manager, NULL,
+                                                               GR8_X11_WORKSPACE_ACTIVATE,
+                                                               event->xclient.data.l[0],
+                                                               event->xclient.data.l[1]);
                 }
               else if (event->xclient.message_type ==
                        x11_display->atom__NET_NUMBER_OF_DESKTOPS)
                 {
-                  int num_spaces;
-
-                  num_spaces = event->xclient.data.l[0];
-
-                  meta_topic (META_DEBUG_X11, "Request to set number of workspaces to %d",
-                              num_spaces);
-
-                  meta_prefs_set_num_workspaces (num_spaces);
+                  meta_x11_display_dispatch_workspace_request (x11_display, workspace_manager, NULL,
+                                                               GR8_X11_WORKSPACE_SET_COUNT,
+                                                               event->xclient.data.l[0], 0);
                 }
               else if (event->xclient.message_type ==
                        x11_display->atom__NET_SHOWING_DESKTOP)

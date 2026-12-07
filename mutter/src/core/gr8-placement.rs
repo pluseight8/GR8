@@ -29,6 +29,8 @@ mod placement;
 mod sticky_mouse_focus;
 #[path = "../x11/server-focus.rs"]
 mod server_focus;
+#[path = "../x11/workspace-requests.rs"]
+mod workspace_requests;
 #[path = "../x11/window-property-publication.rs"]
 mod x11_window_property_publication;
 #[path = "window-dispatch.rs"]

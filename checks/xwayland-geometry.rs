@@ -1392,6 +1392,72 @@ fn check_initial_workspace(connection: &Connection) {
         });
         println!("initial workspace {label} {expected}");
     }
+
+    let client = Client::open(connection, SizeHints::default(), 240, 160);
+    until("workspace request client mapped", || {
+        client.wm_state().is_some() && property(client.id, desktop) == Some(active)
+    });
+    connection.send(
+        root,
+        client.id,
+        c"_NET_WM_DESKTOP",
+        [other as c_long, 1, 0, 0, 0],
+    );
+    until("workspace request moved", || {
+        property(client.id, desktop) == Some(other)
+    });
+    println!("workspace request move {other}");
+
+    // Both earlier messages must be handled before the count change makes
+    // their requested index available.
+    connection.send(
+        root,
+        client.id,
+        c"_NET_WM_DESKTOP",
+        [count as c_long, 1, 0, 0, 0],
+    );
+    connection.send(
+        root,
+        root,
+        c"_NET_CURRENT_DESKTOP",
+        [count as c_long, 0, 0, 0, 0],
+    );
+    connection.send(root, root, c"_NET_NUMBER_OF_DESKTOPS", [3, 0, 0, 0, 0]);
+    until("third workspace published", || {
+        property(root, desktop_count) == Some(3)
+    });
+    assert_eq!(property(client.id, desktop), Some(other));
+    assert_eq!(property(root, current_desktop), Some(active));
+    println!("workspace request ignores absent desktop");
+
+    let timestamp = connection.server_time(client.id);
+    assert_ne!(timestamp, 0);
+    connection.send(
+        root,
+        root,
+        c"_NET_CURRENT_DESKTOP",
+        [other as c_long, timestamp as c_long, 0, 0, 0],
+    );
+    until("timestamped activation published", || {
+        property(root, current_desktop) == Some(other)
+    });
+    println!("workspace request timestamped activation {other}");
+
+    connection.send(root, client.id, c"_NET_WM_DESKTOP", [-1, 1, 0, 0, 0]);
+    until("workspace request stick", || {
+        property(client.id, desktop) == Some(u32::MAX)
+    });
+    println!("workspace request stick");
+    connection.send(
+        root,
+        client.id,
+        c"_NET_WM_DESKTOP",
+        [active as c_long, 1, 0, 0, 0],
+    );
+    until("workspace request unstick and move", || {
+        property(client.id, desktop) == Some(active)
+    });
+    println!("workspace request unstick and move {active}");
 }
 
 fn check_suspend_state(connection: &Connection) {

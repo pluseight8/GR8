@@ -462,14 +462,17 @@
 - Rust dispatches incoming XWayland state requests with a live read
   before each mutation. Pinned-source ordered requests and the paired
   XWayland ABOVE toggle cover the existing protocol behavior.
-- Next action: move XWayland workspace requests and remaining window lifecycle policy.
+- Rust dispatches X11 desktop assignment, activation and count requests.
+  CI covers pinned inputs and live moves, absent targets, timestamps and
+  sticky transitions.
+- Next action: move the remaining window lifecycle policy.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.96% |
+| Mutter core and backends | 5.99% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
