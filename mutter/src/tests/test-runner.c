@@ -1352,9 +1352,9 @@ test_case_do (TestCase    *test,
   else if (strcmp (argv[0], "create") == 0)
     {
       if (!(argc == 2 ||
-            (argc == 3 && strcmp (argv[2], "override") == 0) ||
-            (argc == 3 && strcmp (argv[2], "csd") == 0)))
-        BAD_COMMAND ("usage: %s <client-id>/<window-id > [override|csd]", argv[0]);
+            ((argc == 3 || argc == 5) &&
+             (strcmp (argv[2], "override") == 0 || strcmp (argv[2], "csd") == 0))))
+        BAD_COMMAND ("usage: %s <client-id>/<window-id> [override|csd [width height]]", argv[0]);
 
       MetaTestClient *client;
       const char *window_id;
@@ -1363,7 +1363,9 @@ test_case_do (TestCase    *test,
 
       if (!meta_test_client_do (client, error,
                                 "create", window_id,
-                                argc == 3 ? argv[2] : NULL,
+                                argc >= 3 ? argv[2] : NULL,
+                                argc == 5 ? argv[3] : NULL,
+                                argc == 5 ? argv[4] : NULL,
                                 NULL))
         return FALSE;
 

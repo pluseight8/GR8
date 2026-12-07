@@ -4,9 +4,8 @@ remove_monitor default
 wait
 
 new_client w wayland
-create w/1 csd
-# The first configure has no size, so set the initial client size before mapping.
-set_default_size w/1 200 200
+# Set the initial size before GTK realizes the window and remembers its size.
+create w/1 csd 200 200
 show w/1 async
 wait_reconfigure w/1
 assert_stacking_showing

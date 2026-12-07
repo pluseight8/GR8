@@ -468,10 +468,21 @@ process_line (const char       *line,
   if (strcmp (argv[0], "create") == 0)
     {
       int i;
+      gboolean has_size = argc == 5;
+      gint64 width = 100;
+      gint64 height = 100;
 
       if (argc  < 2)
         {
-          g_print ("usage: create <id> [override|csd]\n");
+          g_print ("usage: create <id> [override|csd [width height]]\n");
+          goto out;
+        }
+
+      if (has_size &&
+          (!g_ascii_string_to_signed (argv[3], 10, 1, G_MAXINT, &width, NULL) ||
+           !g_ascii_string_to_signed (argv[4], 10, 1, G_MAXINT, &height, NULL)))
+        {
+          g_print ("invalid initial window size\n");
           goto out;
         }
 
@@ -483,7 +494,7 @@ process_line (const char       *line,
 
       gboolean override = FALSE;
       gboolean csd = FALSE;
-      for (i = 2; i < argc; i++)
+      for (i = 2; i < (has_size ? 3 : argc); i++)
         {
           if (strcmp (argv[i], "override") == 0)
             override = TRUE;
@@ -505,9 +516,18 @@ process_line (const char       *line,
           GtkWidget *headerbar = gtk_header_bar_new ();
           gtk_window_set_titlebar (GTK_WINDOW (window), headerbar);
           gtk_widget_show (headerbar);
+
+          if (has_size)
+            {
+              int titlebar_height;
+
+              gtk_widget_get_preferred_height_for_width (headerbar, width,
+                                                         NULL, &titlebar_height);
+              height = MAX (1, height - titlebar_height);
+            }
         }
 
-      gtk_window_set_default_size (GTK_WINDOW (window), 100, 100);
+      gtk_window_set_default_size (GTK_WINDOW (window), width, height);
 
       gchar *title = g_strdup_printf ("test/%s/%s", client_id, argv[1]);
       gtk_window_set_title (GTK_WINDOW (window), title);
