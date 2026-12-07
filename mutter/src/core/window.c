@@ -269,6 +269,11 @@ typedef struct
   int storage[4];
 } Gr8WindowBufferGeometry;
 
+typedef struct
+{
+  int storage[5];
+} Gr8WindowIconGeometry;
+
 G_STATIC_ASSERT (META_WINDOW_BUFFER_ORIGIN == 1);
 G_STATIC_ASSERT (META_WINDOW_BUFFER_SIZE == 2);
 G_STATIC_ASSERT (META_MAXIMIZE_HORIZONTAL == 1);
@@ -307,6 +312,12 @@ MtkRectangle gr8_window_buffer_geometry_read (const Gr8WindowBufferGeometry *sta
 gboolean gr8_window_buffer_geometry_update (const Gr8WindowBufferGeometry *state,
                                              MtkRectangle                   rect,
                                              guint                          fields);
+void gr8_window_icon_geometry_init (Gr8WindowIconGeometry *state);
+void gr8_window_icon_geometry_finalize (Gr8WindowIconGeometry *state);
+gboolean gr8_window_icon_geometry_get (const Gr8WindowIconGeometry *state,
+                                       MtkRectangle                *rect);
+void gr8_window_icon_geometry_set (Gr8WindowIconGeometry *state,
+                                   const MtkRectangle    *rect);
 #pragma GCC visibility pop
 
 typedef struct _MetaWindowPrivate
@@ -338,6 +349,7 @@ typedef struct _MetaWindowPrivate
   Gr8WindowUnconstrained unconstrained;
   Gr8WindowRestoreGeometry restore_geometry;
   Gr8WindowBufferGeometry buffer_geometry;
+  Gr8WindowIconGeometry icon_geometry;
 } MetaWindowPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (MetaWindow, meta_window, G_TYPE_OBJECT,
@@ -544,6 +556,7 @@ meta_window_finalize (GObject *object)
   gr8_window_unconstrained_finalize (&priv->unconstrained);
   gr8_window_restore_geometry_finalize (&priv->restore_geometry);
   gr8_window_buffer_geometry_finalize (&priv->buffer_geometry);
+  gr8_window_icon_geometry_finalize (&priv->icon_geometry);
 
   if (priv->transient_children)
     {
@@ -1012,6 +1025,7 @@ meta_window_init (MetaWindow *window)
   gr8_window_unconstrained_init (&priv->unconstrained);
   gr8_window_restore_geometry_init (&priv->restore_geometry);
   gr8_window_buffer_geometry_init (&priv->buffer_geometry);
+  gr8_window_icon_geometry_init (&priv->icon_geometry);
   priv->suspend_state = META_WINDOW_SUSPEND_STATE_ACTIVE;
   window->stamp = next_window_stamp++;
   meta_prefs_add_listener (prefs_changed_callback, window);
@@ -6436,17 +6450,12 @@ gboolean
 meta_window_get_icon_geometry (MetaWindow   *window,
                                MtkRectangle *rect)
 {
+  MetaWindowPrivate *priv;
+
   g_return_val_if_fail (!window->override_redirect, FALSE);
 
-  if (window->icon_geometry_set)
-    {
-      if (rect)
-        *rect = window->icon_geometry;
-
-      return TRUE;
-    }
-
-  return FALSE;
+  priv = meta_window_get_instance_private (window);
+  return gr8_window_icon_geometry_get (&priv->icon_geometry, rect);
 }
 
 /**
@@ -6463,15 +6472,9 @@ void
 meta_window_set_icon_geometry (MetaWindow   *window,
                                MtkRectangle *rect)
 {
-  if (rect)
-    {
-      window->icon_geometry = *rect;
-      window->icon_geometry_set = TRUE;
-    }
-  else
-    {
-      window->icon_geometry_set = FALSE;
-    }
+  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
+
+  gr8_window_icon_geometry_set (&priv->icon_geometry, rect);
 }
 
 static GList*

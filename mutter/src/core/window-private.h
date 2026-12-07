@@ -333,9 +333,6 @@ struct _MetaWindow
   /* The current configuration of the window. */
   MetaWindowConfig *config;
 
-  /* Cached net_wm_icon_geometry */
-  MtkRectangle icon_geometry;
-
   /* x/y/w/h here get filled with ConfigureRequest values */
   MetaSizeHints size_hints;
 
@@ -454,9 +451,6 @@ struct _MetaWindow
 
   /* whether net_wm_user_time has been set yet */
   guint net_wm_user_time_set : 1;
-
-  /* whether net_wm_icon_geometry has been set */
-  guint icon_geometry_set : 1;
 
   /* Globally active / No input */
   guint input : 1;
