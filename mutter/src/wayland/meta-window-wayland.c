@@ -111,6 +111,36 @@ MetaWaylandWindowConfiguration *gr8_wayland_configures_ack (Gr8PendingConfigurat
                                                             Gr8ReleaseConfigure        release);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  uintptr_t storage[3];
+} Gr8ConfigureSnapshots;
+
+enum
+{
+  GR8_CONFIGURE_SENT,
+  GR8_CONFIGURE_ACKNOWLEDGED,
+};
+
+typedef MetaWaylandWindowConfiguration *(*Gr8RetainConfigure) (MetaWaylandWindowConfiguration *configuration);
+
+#pragma GCC visibility push(hidden)
+void gr8_wayland_configure_snapshots_init (Gr8ConfigureSnapshots *state);
+MetaWaylandWindowConfiguration *gr8_wayland_configure_snapshots_read (const Gr8ConfigureSnapshots *state,
+                                                                      gboolean                     acknowledged);
+void gr8_wayland_configure_snapshots_clear (Gr8ConfigureSnapshots *state,
+                                            gboolean               acknowledged,
+                                            Gr8ReleaseConfigure    release);
+void gr8_wayland_configure_snapshots_sent (Gr8ConfigureSnapshots          *state,
+                                           MetaWaylandWindowConfiguration *configuration,
+                                           Gr8RetainConfigure              retain,
+                                           Gr8ReleaseConfigure             release);
+MetaWaylandWindowConfiguration *gr8_wayland_configure_snapshots_acknowledged (
+  Gr8ConfigureSnapshots          *state,
+  MetaWaylandWindowConfiguration *configuration,
+  Gr8ReleaseConfigure             release);
+#pragma GCC visibility pop
+
 struct _MetaWindowWayland
 {
   MetaWindow parent;
@@ -123,8 +153,7 @@ struct _MetaWindowWayland
   Gr8PendingConfigurations configure_queue;
   gboolean has_pending_state_change;
 
-  MetaWaylandWindowConfiguration *last_sent_configuration;
-  MetaWaylandWindowConfiguration *last_acked_configuration;
+  Gr8ConfigureSnapshots configure_snapshots;
 
   gboolean has_been_shown;
 
@@ -265,10 +294,10 @@ meta_window_wayland_configure (MetaWindowWayland              *wl_window,
                                meta_wayland_window_configuration_ref (configuration),
                                &configuration->serial, &configuration->is_resizing);
 
-  g_clear_pointer (&wl_window->last_sent_configuration,
-                   meta_wayland_window_configuration_unref);
-  wl_window->last_sent_configuration =
-    meta_wayland_window_configuration_ref (configuration);
+  gr8_wayland_configure_snapshots_sent (&wl_window->configure_snapshots,
+                                        configuration,
+                                        meta_wayland_window_configuration_ref,
+                                        meta_wayland_window_configuration_unref);
 
   /* Clients might be waiting for frame callbacks before updating, so to
    * unblock them even if we're not normally sending them e.g. due to being
@@ -292,8 +321,8 @@ static void
 surface_state_changed (MetaWindow *window)
 {
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
-  MetaWaylandWindowConfiguration *last_sent_configuration =
-    wl_window->last_sent_configuration;
+  MetaWaylandWindowConfiguration *last_sent_configuration;
+  g_autoptr (MetaWaylandWindowConfiguration) pinned_sent_configuration = NULL;
   MetaWaylandWindowConfiguration *last_acked_configuration;
   g_autoptr (MetaWaylandWindowConfiguration) configuration = NULL;
   gboolean is_configuration_up_to_date;
@@ -303,14 +332,21 @@ surface_state_changed (MetaWindow *window)
   if (window->unmanaging)
     return;
 
+  last_sent_configuration =
+    gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_SENT);
   g_return_if_fail (last_sent_configuration);
 
+  /* Copying a config can upgrade its weak tile partner and run a toggle notification. */
+  pinned_sent_configuration = meta_wayland_window_configuration_ref (last_sent_configuration);
   configuration =
     meta_wayland_window_configuration_new_from_other (last_sent_configuration);
   configuration->flags = META_MOVE_RESIZE_STATE_CHANGED;
   configuration->is_suspended = wl_window->is_suspended;
 
-  last_acked_configuration = wl_window->last_acked_configuration;
+  last_acked_configuration =
+    gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_ACKNOWLEDGED);
 
   is_configuration_up_to_date =
     last_acked_configuration &&
@@ -353,6 +389,7 @@ surface_state_changed (MetaWindow *window)
       configuration->height = frame_rect.height;
     }
 
+  g_clear_pointer (&pinned_sent_configuration, meta_wayland_window_configuration_unref);
   meta_window_wayland_configure (wl_window, configuration);
 }
 
@@ -383,7 +420,8 @@ should_configure (MetaWindow          *window,
 {
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
   MetaWaylandWindowConfiguration *last_sent_configuration =
-    wl_window->last_sent_configuration;
+    gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_SENT);
   MtkRectangle frame_rect;
 
   frame_rect = meta_window_config_get_rect (window->config);
@@ -461,7 +499,8 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
   MetaDisplay *display = window->display;
   MetaWaylandWindowConfiguration *last_sent_configuration =
-    wl_window->last_sent_configuration;
+    gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_SENT);
   gboolean can_move_now = FALSE;
   MtkRectangle configured_rect;
   MtkRectangle frame_rect;
@@ -510,7 +549,8 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
       int new_width, new_height;
       MtkRectangle buffer_rect;
 
-      configuration = wl_window->last_acked_configuration;
+      configuration = gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                                           GR8_CONFIGURE_ACKNOWLEDGED);
       if (configuration &&
           configuration->config &&
           meta_window_config_get_is_fullscreen (configuration->config))
@@ -575,7 +615,8 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
                     if (flags & META_MOVE_RESIZE_WAYLAND_FORCE_CONFIGURE ||
                         !meta_wayland_window_configuration_is_equivalent (
                           configuration,
-                          wl_window->last_sent_configuration))
+                          gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                                               GR8_CONFIGURE_SENT)))
                       {
                         meta_window_wayland_configure (wl_window,
                                                        configuration);
@@ -624,7 +665,8 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
           if (flags & META_MOVE_RESIZE_WAYLAND_FORCE_CONFIGURE ||
               !meta_wayland_window_configuration_is_equivalent (
                 configuration,
-                wl_window->last_sent_configuration))
+                gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                                     GR8_CONFIGURE_SENT)))
             {
               MetaWindowDrag *window_drag;
 
@@ -698,7 +740,9 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
       flags & META_MOVE_RESIZE_WAYLAND_STATE_CHANGED)
     *result |= META_MOVE_RESIZE_RESULT_STATE_CHANGED;
 
-  last_acked_configuration = wl_window->last_acked_configuration;
+  last_acked_configuration =
+    gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_ACKNOWLEDGED);
   if ((last_acked_configuration &&
        last_acked_configuration->config &&
        meta_window_config_is_floating (last_acked_configuration->config)) ||
@@ -1028,6 +1072,7 @@ meta_window_wayland_init (MetaWindowWayland *wl_window)
 
   gr8_wayland_geometry_scale_init (&wl_window->applied_geometry_scale);
   gr8_wayland_configures_init (&wl_window->configure_queue);
+  gr8_wayland_configure_snapshots_init (&wl_window->configure_snapshots);
 
   g_signal_connect (window, "notify::appears-focused",
                     G_CALLBACK (appears_focused_changed), NULL);
@@ -1281,10 +1326,12 @@ meta_window_wayland_finalize (GObject *object)
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (object);
 
   g_clear_object (&wl_window->client);
-  g_clear_pointer (&wl_window->last_acked_configuration,
-                   meta_wayland_window_configuration_unref);
-  g_clear_pointer (&wl_window->last_sent_configuration,
-                   meta_wayland_window_configuration_unref);
+  gr8_wayland_configure_snapshots_clear (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_ACKNOWLEDGED,
+                                         meta_wayland_window_configuration_unref);
+  gr8_wayland_configure_snapshots_clear (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_SENT,
+                                         meta_wayland_window_configuration_unref);
   gr8_wayland_configures_finish (&wl_window->configure_queue,
                                  meta_wayland_window_configuration_unref);
 
@@ -1459,7 +1506,8 @@ acquire_acked_configuration (MetaWindowWayland       *wl_window,
     {
       if (meta_wayland_surface_get_buffer (wl_window->surface) &&
           gr8_wayland_configures_get_serial (&wl_window->configure_queue, TRUE, NULL) &&
-          !wl_window->last_acked_configuration)
+          !gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                                GR8_CONFIGURE_ACKNOWLEDGED))
         {
           MetaWindow *toplevel_window;
 
@@ -1488,7 +1536,8 @@ meta_window_wayland_is_resize (MetaWindowWayland *wl_window,
                                int                height)
 {
   MetaWaylandWindowConfiguration *last_sent_configuration =
-    wl_window->last_sent_configuration;
+    gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_SENT);
   int old_width;
   int old_height;
 
@@ -1617,6 +1666,7 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
   MtkRectangle rect;
   MetaMoveResizeFlags flags;
   MetaWaylandWindowConfiguration *acked_configuration;
+  g_autoptr (MetaWaylandWindowConfiguration) retired_acked_configuration = NULL;
   gboolean is_window_being_resized;
   gboolean is_client_resize;
   MetaWindowDrag *window_drag;
@@ -1792,10 +1842,10 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
 
   if (acked_configuration)
     {
-      g_clear_pointer (&wl_window->last_acked_configuration,
-                       meta_wayland_window_configuration_unref);
-      wl_window->last_acked_configuration =
-        g_steal_pointer (&acked_configuration);
+      retired_acked_configuration =
+        gr8_wayland_configure_snapshots_acknowledged (&wl_window->configure_snapshots,
+                                                      g_steal_pointer (&acked_configuration),
+                                                      meta_wayland_window_configuration_unref);
     }
 
   /* Force unconstrained move when running toplevel drags */
@@ -1989,7 +2039,8 @@ gboolean
 meta_window_wayland_is_acked_fullscreen (MetaWindowWayland *wl_window)
 {
   MetaWaylandWindowConfiguration *last_acked_configuration =
-    wl_window->last_acked_configuration;
+    gr8_wayland_configure_snapshots_read (&wl_window->configure_snapshots,
+                                         GR8_CONFIGURE_ACKNOWLEDGED);
   MetaWindowConfig *config;
 
   if (!last_acked_configuration)

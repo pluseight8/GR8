@@ -86,6 +86,10 @@ mod window_geometry_scale;
 mod pending_configure_ack;
 
 #[cfg(test)]
+#[path = "../../src/wayland/configure-snapshots.rs"]
+mod configure_snapshots;
+
+#[cfg(test)]
 #[path = "../../src/wayland/pending-configurations.rs"]
 mod pending_configurations;
 
