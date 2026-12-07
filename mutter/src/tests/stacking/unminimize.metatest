@@ -85,6 +85,8 @@ assert_size x/2 800 600
 assert_position x/2 800 0
 assert_stacking_showing x/2
 
+# Present the maximized frame before hiding the X11 window.
+wait_presented
 minimize x/2
 wait
 # Finish the minimize effect before reconfiguring the hidden window.
