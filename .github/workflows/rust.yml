@@ -29,7 +29,7 @@ jobs:
             | diff -u <(printf '%s\n' mtk/mtk/mtk-rectangle.c \
                 src/backends/meta-logical-monitor-private.h src/backends/meta-logical-monitor.c \
                 src/backends/meta-monitor-manager.c \
-                src/compositor/meta-window-drag.c \
+                src/compositor/edge-resistance.c src/compositor/meta-window-drag.c \
                 src/core/boxes-private.h src/core/boxes.c src/core/constraints.c src/core/constraints.h \
                 src/core/display-private.h src/core/display.c \
                 src/core/meta-window-config-private.h src/core/meta-window-config.c \
@@ -65,6 +65,7 @@ jobs:
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/modal-focus-parity.rs \
             checks/config-ownership-parity.rs checks/tile-partner-signals.rs \
+            checks/work-area-cache-parity.rs checks/workspace-work-area.rs \
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/placement-parity.rs checks/window-dispatch-parity.rs \
             checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
@@ -120,6 +121,7 @@ jobs:
             stacking/sloppy-focus-pointer-rest.metatest stacking/sloppy-focus-auto-raise.metatest \
             stacking/unminimize.metatest \
             stacking/workspace-modal-family.metatest stacking/workspace-drag.metatest \
+            stacking/xwayland-resize-work-area.metatest \
             gr8/mixed-scale-resize/interactive-resize.metatest gr8/mixed-scale-resize/monitors.xml \
             gr8/mixed-scale-resize/workspace-hotplug.metatest \
             gr8/mixed-scale-resize/workspace-monitor-scale.metatest; do
@@ -203,6 +205,18 @@ jobs:
               "build/config-owner-$tree" > "build/$tree.config-ownership"
           done
           diff -u build/original.config-ownership build/mutter.config-ownership
+          comparison=build/cache-comparison
+          mkdir -p "$comparison"
+          printf '%s\n' '{ global: gr8_work_area_*; meta_rectangle_*; local: *; };' > "$comparison/exports"
+          cc -shared -Wl,--version-script="$comparison/exports" -Wl,-u,gr8_work_area_build \
+            -o "$comparison/libcache-comparison.so" build/mutter/src/libgr8-workarea.a \
+            build/original/src/libmutter-51.so.0.0.0.p/core_boxes.c.o \
+            -Lbuild/original/mtk/mtk -lmutter-mtk-51 -lgobject-2.0 -lglib-2.0 -lm
+          rustc --edition 2024 -D warnings checks/work-area-cache-parity.rs \
+            -Lnative="$comparison" -lcache-comparison -lgobject-2.0 -lglib-2.0 \
+            -Clink-arg=-Wl,--export-dynamic-symbol=gr8_work_area_warning \
+            -Clink-arg=-Wl,-rpath-link,build/original/mtk/mtk -o "$comparison/check"
+          G_DEBUG=fatal-warnings LD_LIBRARY_PATH="$comparison:build/original/mtk/mtk" "$comparison/check"
       - name: Compare upstream stacking and protocol tests
         id: native-scenarios
         env:
@@ -224,6 +238,8 @@ jobs:
               move-maximized-to-monitor unmaximize-placement workspace-maximized \
               workspace-unmanaging-window workspace-only-on-primary-focus \
               monitors-changed-position interactive-move keyboard-resize partially-maximized tiling \
+              strut-changes strut-monitor-changes unfullscreen-strut-change drag-workarea-invalidation \
+              xwayland-resize-work-area \
               client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding \
               wayland-xdg-shell wayland-x11-interop xwayland || status=1
@@ -269,6 +285,58 @@ jobs:
           fi
           grep -Fq 'meta_monitor_manager_get_logical_monitor_from_number: assertion' \
             build/original/meson-logs/workspace-hotplug-original.txt
+      - name: Compare native work areas on four monitor scales
+        env:
+          GSETTINGS_BACKEND: memory
+          GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: 1
+          __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
+        run: |
+          rustc --edition 2024 -D warnings --crate-type cdylib \
+            checks/workspace-work-area.rs -o build/workspace-work-area.so
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS DISPLAY XAUTHORITY
+          install -d -m 700 /run/test /home/test
+          export HOME=/home/test GR8_WORK_AREA_TRACE=1
+          mkdir -p build/workspace-work-area
+          for tree in original mutter; do
+            for mode in 0 1; do
+              export GR8_WORK_AREA_REENTRY="$mode"
+              export XDG_RUNTIME_DIR="/run/test/work-area-$tree-$mode"
+              export XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config"
+              install -d -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
+              cp checks/workspace-work-area-monitors.xml "$XDG_CONFIG_HOME/monitors.xml"
+              log="build/workspace-work-area/$tree-$mode.log"
+              result=0
+              timeout 30 dbus-run-session -- bash -s -- "$tree" > "$log" 2>&1 <<'SESSION' || result=$?
+          set -euo pipefail
+          ulimit -c 0
+          workspace="$PWD"
+          native_build="$workspace/build/$1"
+          export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+          export GSETTINGS_SCHEMA_DIR="$native_build/data"
+          cd "$native_build"
+          exec env LD_PRELOAD="$workspace/build/workspace-work-area.so" \
+            ./src/mutter --mutter-plugin "$native_build/src/compositor/plugins/libdefault.so" \
+            --wayland --headless --no-x11 --virtual-monitor 800x600 \
+            --virtual-monitor 1600x1200 --virtual-monitor 1800x1200 --virtual-monitor 1600x1200
+          SESSION
+              if [[ "$mode" == 0 ]]; then
+                test "$result" -eq 0
+                grep '^work-area ' "$log" > "build/workspace-work-area/$tree.trace"
+                test "$(wc -l < "build/workspace-work-area/$tree.trace")" -eq 12
+              elif [[ "$tree" == original ]]; then
+                test "$result" -eq 134
+                grep -Fq 'meta_workspace_ensure_work_areas_validated: assertion failed: (workspace->all_struts == NULL)' "$log"
+              else
+                test "$result" -eq 0
+                grep -q '^work-area reentry succeeded ' "$log"
+              fi
+              if [[ "$mode" == 1 ]]; then
+                test "$(grep -c '^work-area reentry callback' "$log")" -eq 1
+              fi
+            done
+          done
+          diff -u build/workspace-work-area/original.trace build/workspace-work-area/mutter.trace
       - name: Compare focus and workspace transitions on both backends
         id: focus-reentry
         if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}
@@ -583,3 +651,4 @@ jobs:
             build/focus-activation-live/*/*.log
             build/constraint-freshness/*.log
             build/workspace-lifecycle/*/*.log
+            build/workspace-work-area/*.log

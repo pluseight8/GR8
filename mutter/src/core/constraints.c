@@ -159,6 +159,8 @@ typedef struct
    */
   GList  *usable_screen_region;
   GList  *usable_monitor_region;
+  Gr8WorkAreaSnapshot *work_area_snapshot;
+  GSList *struts;
 
   MetaMoveResizeFlags  flags;
   MetaWindow *window;
@@ -173,18 +175,13 @@ static void
 clear_constraint_info (ConstraintInfo *info)
 {
   g_clear_object (&info->workspace);
+  g_clear_pointer (&info->work_area_snapshot, gr8_work_area_snapshot_unref);
   g_list_free_full (info->usable_screen_region, (GDestroyNotify) mtk_rectangle_free);
   g_list_free_full (info->usable_monitor_region, (GDestroyNotify) mtk_rectangle_free);
+  g_slist_free_full (info->struts, g_free);
 }
 
 G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC (ConstraintInfo, clear_constraint_info)
-
-static gpointer
-copy_region_rectangle (gconstpointer rect,
-                       gpointer      data)
-{
-  return mtk_rectangle_copy (rect);
-}
 
 static gboolean
 constraint_snapshot_is_current (gconstpointer context)
@@ -376,7 +373,9 @@ meta_window_constrain (MetaWindow          *window,
 
   if (!setup_constraint_info (backend, &info, window, flags,
                               resize_gravity, orig, new))
-    return TRUE;
+    return info.workspace == NULL;
+  if (!constraint_is_current (window, &info))
+    return FALSE;
 
   place_window_if_needed (window, place_flags, &info);
   if (!constraint_is_current (window, &info) ||
@@ -486,6 +485,7 @@ setup_constraint_info (MetaBackend         *backend,
                        MtkRectangle        *new)
 {
   MetaLogicalMonitor *logical_monitor;
+  g_autoptr (MetaLogicalMonitor) held_monitor = NULL;
   MetaWorkspace *cur_workspace;
   MetaWorkspaceManager *workspace_manager = window->display->workspace_manager;
   MtkRectangle span[4];
@@ -528,6 +528,7 @@ setup_constraint_info (MetaBackend         *backend,
 
   if (!logical_monitor)
     return FALSE;
+  held_monitor = g_object_ref (logical_monitor);
 
   cur_workspace = workspace_manager->active_workspace;
   if (!cur_workspace)
@@ -537,9 +538,17 @@ setup_constraint_info (MetaBackend         *backend,
   info->workspace_generations = gr8_workspace_manager_get_generations (&workspace_manager->state);
   info->membership_serial = meta_window_get_workspace_membership_serial (window);
 
+  /* Keep the same workspace generation for all reads in this solve.
+   * Legacy constraints can modify their own GLib rectangle copies. */
+  info->work_area_snapshot = meta_workspace_ref_work_area_snapshot (cur_workspace);
+  if (!info->work_area_snapshot || !constraint_is_current (window, info))
+    return FALSE;
+
   meta_window_get_work_area_for_logical_monitor (window,
                                                  logical_monitor,
                                                  &info->work_area_monitor);
+  if (!constraint_is_current (window, info))
+    return FALSE;
 
   fullscreen = meta_window_is_fullscreen (window);
   if (fullscreen && meta_window_has_fullscreen_monitors (window))
@@ -560,13 +569,10 @@ setup_constraint_info (MetaBackend         *backend,
                                      fullscreen, &info->entire_monitor))
     meta_window_adjust_fullscreen_monitor_rect (window, &info->entire_monitor);
 
-  /* A constraint callback can invalidate the workspace's cached regions. */
   info->usable_screen_region =
-    g_list_copy_deep (meta_workspace_get_onscreen_region (cur_workspace),
-                      copy_region_rectangle, NULL);
+    gr8_work_area_snapshot_copy_region (info->work_area_snapshot, NULL);
   info->usable_monitor_region =
-    g_list_copy_deep (meta_workspace_get_onmonitor_region (cur_workspace, logical_monitor),
-                      copy_region_rectangle, NULL);
+    gr8_work_area_snapshot_copy_region (info->work_area_snapshot, logical_monitor);
 
   /* Log all this information for debugging */
   meta_topic (META_DEBUG_GEOMETRY,
@@ -690,10 +696,11 @@ gr8_apply_constraint_placement (gpointer                context,
 
         info->entire_monitor = monitor->rect;
         meta_window_get_work_area_for_logical_monitor (window, monitor, &info->work_area_monitor);
+        if (!constraint_is_current (window, info))
+          return -1;
         g_list_free_full (info->usable_monitor_region, (GDestroyNotify) mtk_rectangle_free);
         info->usable_monitor_region =
-          g_list_copy_deep (meta_workspace_get_onmonitor_region (info->workspace, monitor),
-                            copy_region_rectangle, NULL);
+          gr8_work_area_snapshot_copy_region (info->work_area_snapshot, monitor);
         return 0;
       }
     case GR8_PLACEMENT_PUBLISH_POSITION:
@@ -1061,15 +1068,16 @@ resolve_mode_target (MetaWindow     *window,
     case GR8_TARGET_HORIZONTAL_STRUTS:
     case GR8_TARGET_VERTICAL_STRUTS:
       {
-        MetaWorkspaceManager *manager = window->display->workspace_manager;
         MetaDirection direction = source == GR8_TARGET_HORIZONTAL_STRUTS
           ? META_DIRECTION_HORIZONTAL : META_DIRECTION_VERTICAL;
 
+        if (!info->struts)
+          info->struts = gr8_work_area_snapshot_copy_struts (info->work_area_snapshot);
         target->rect = info->current;
         meta_rectangle_expand_to_avoiding_struts (&target->rect,
                                                   &info->entire_monitor,
                                                   direction,
-                                                  manager->active_workspace->all_struts);
+                                                  info->struts);
         break;
       }
     case GR8_TARGET_MONITOR:

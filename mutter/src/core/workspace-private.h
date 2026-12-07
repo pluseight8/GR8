@@ -35,6 +35,9 @@
 
 guint64 meta_workspace_get_switch_generation (MetaWorkspaceManager *manager);
 
+typedef struct _Gr8WorkAreaCache Gr8WorkAreaCache;
+typedef struct _Gr8WorkAreaSnapshot Gr8WorkAreaSnapshot;
+
 struct _MetaWorkspace
 {
   GObject parent_instance;
@@ -56,15 +59,7 @@ struct _MetaWorkspace
 
   GList  *list_containing_self;
 
-  GHashTable *logical_monitor_data;
-
-  MtkRectangle work_area_screen;
-  GList  *screen_region;
-  GList  *screen_edges;
-  GList  *monitor_edges;
-  GSList *builtin_struts;
-  GSList *all_struts;
-  guint work_areas_invalid : 1;
+  Gr8WorkAreaCache *work_area_cache;
 
   guint showing_desktop : 1;
 };
@@ -106,13 +101,21 @@ void meta_workspace_get_work_area_for_logical_monitor (MetaWorkspace      *works
                                                        MetaLogicalMonitor *logical_monitor,
                                                        MtkRectangle       *area);
 
-void meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace);
-
 void meta_workspace_invalidate_work_area (MetaWorkspace *workspace);
 
-GList* meta_workspace_get_onscreen_region       (MetaWorkspace *workspace);
-GList * meta_workspace_get_onmonitor_region (MetaWorkspace      *workspace,
-                                             MetaLogicalMonitor *logical_monitor);
+/* Each snapshot pins immutable values and monitor identities. All copies
+ * transfer full ownership of the list and each GLib-allocated element. */
+Gr8WorkAreaSnapshot * meta_workspace_ref_work_area_snapshot (MetaWorkspace *workspace);
+void gr8_work_area_snapshot_unref (Gr8WorkAreaSnapshot *snapshot);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (Gr8WorkAreaSnapshot, gr8_work_area_snapshot_unref)
+gboolean gr8_work_area_snapshot_rect (const Gr8WorkAreaSnapshot *snapshot,
+                                     MetaLogicalMonitor        *monitor,
+                                     MtkRectangle              *out);
+GList * gr8_work_area_snapshot_copy_region (const Gr8WorkAreaSnapshot *snapshot,
+                                            MetaLogicalMonitor        *monitor);
+GList * gr8_work_area_snapshot_copy_edges (const Gr8WorkAreaSnapshot *snapshot,
+                                           gboolean                   monitor);
+GSList * gr8_work_area_snapshot_copy_struts (const Gr8WorkAreaSnapshot *snapshot);
 
 void meta_workspace_focus_default_window (MetaWorkspace *workspace,
                                           MetaWindow    *not_this_one,

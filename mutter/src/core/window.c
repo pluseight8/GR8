@@ -6653,20 +6653,34 @@ meta_window_show_menu (MetaWindow         *window,
   meta_compositor_show_window_menu (window->display->compositor, window, menu, x, y);
 }
 
+static gpointer
+ref_work_area_workspace (gconstpointer workspace,
+                         gpointer      data)
+{
+  return g_object_ref ((gpointer) workspace);
+}
+
 void
 meta_window_get_work_area_for_logical_monitor (MetaWindow         *window,
                                                MetaLogicalMonitor *logical_monitor,
                                                MtkRectangle       *area)
 {
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+  g_autoptr (MetaLogicalMonitor) held_monitor = NULL;
+  g_autolist (GObject) workspaces = NULL;
   GList *tmp;
 
   g_assert (logical_monitor);
+  held_monitor = g_object_ref (logical_monitor);
 
   /* Initialize to the whole monitor */
   *area = logical_monitor->rect;
 
-  tmp = meta_window_get_workspaces (window);
-  while (tmp != NULL)
+  /* Building a cache can reenter through diagnostic handlers. The
+   * workspace manager's list can change while we visit its work areas. */
+  workspaces = g_list_copy_deep (meta_window_get_workspaces (window),
+                                 ref_work_area_workspace, NULL);
+  for (tmp = workspaces; tmp; tmp = tmp->next)
     {
       MtkRectangle workspace_work_area;
       meta_workspace_get_work_area_for_logical_monitor (tmp->data,
@@ -6675,7 +6689,6 @@ meta_window_get_work_area_for_logical_monitor (MetaWindow         *window,
       mtk_rectangle_intersect (area,
                                &workspace_work_area,
                                area);
-      tmp = tmp->next;
     }
 
   meta_topic (META_DEBUG_WORKAREA,
@@ -6765,6 +6778,8 @@ void
 meta_window_get_work_area_all_monitors (MetaWindow   *window,
                                         MtkRectangle *area)
 {
+  g_autoptr (MetaWindow) held_window = g_object_ref (window);
+  g_autolist (GObject) workspaces = NULL;
   GList *tmp;
   MtkRectangle display_rect = { 0 };
 
@@ -6775,8 +6790,9 @@ meta_window_get_work_area_all_monitors (MetaWindow   *window,
   /* Initialize to the whole display */
   *area = display_rect;
 
-  tmp = meta_window_get_workspaces (window);
-  while (tmp != NULL)
+  workspaces = g_list_copy_deep (meta_window_get_workspaces (window),
+                                 ref_work_area_workspace, NULL);
+  for (tmp = workspaces; tmp; tmp = tmp->next)
     {
       MtkRectangle workspace_work_area;
       meta_workspace_get_work_area_all_monitors (tmp->data,
@@ -6784,7 +6800,6 @@ meta_window_get_work_area_all_monitors (MetaWindow   *window,
       mtk_rectangle_intersect (area,
                                &workspace_work_area,
                                area);
-      tmp = tmp->next;
     }
 
   meta_topic (META_DEBUG_WORKAREA,

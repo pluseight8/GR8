@@ -33,6 +33,7 @@ typedef struct _MetaEdgeResistanceData MetaEdgeResistanceData;
 
 struct _MetaEdgeResistanceData
 {
+  GList *owned_edges;
   GArray *left_edges;
   GArray *right_edges;
   GArray *top_edges;
@@ -334,8 +335,7 @@ apply_edge_resistance (MetaWindow         *window,
   const int PIXEL_DISTANCE_THRESHOLD_TOWARDS_SCREEN    = 32;
   const int PIXEL_DISTANCE_THRESHOLD_AWAYFROM_SCREEN   =  0;
 
-  /* Quit if no movement was specified */
-  if (old_pos == new_pos)
+  if (old_pos == new_pos || edges->len == 0)
     return new_pos;
 
   /* Get the range of indices in the edge array that we move past/to. */
@@ -437,7 +437,7 @@ apply_edge_snapping (int                  old_pos,
 {
   int snap_to;
 
-  if (old_pos == new_pos)
+  if (old_pos == new_pos || edges->len == 0)
     return new_pos;
 
   snap_to = find_nearest_position (edges,
@@ -641,67 +641,11 @@ apply_edge_resistance_to_each_side (MetaEdgeResistanceData  *edge_data,
 static void
 meta_edge_resistance_data_free (MetaEdgeResistanceData *edge_data)
 {
-  guint i,j;
-  GHashTable *edges_to_be_freed;
-
-  /* We first need to clean out any window edges */
-  edges_to_be_freed = g_hash_table_new_full (g_direct_hash, g_direct_equal,
-                                             g_free, NULL);
-  for (i = 0; i < 4; i++)
-    {
-      GArray *tmp = NULL;
-      MetaSide side;
-      switch (i)
-        {
-        case 0:
-          tmp = edge_data->left_edges;
-          side = META_SIDE_LEFT;
-          break;
-        case 1:
-          tmp = edge_data->right_edges;
-          side = META_SIDE_RIGHT;
-          break;
-        case 2:
-          tmp = edge_data->top_edges;
-          side = META_SIDE_TOP;
-          break;
-        case 3:
-          tmp = edge_data->bottom_edges;
-          side = META_SIDE_BOTTOM;
-          break;
-        default:
-          g_assert_not_reached ();
-        }
-
-      for (j = 0; j < tmp->len; j++)
-        {
-          MetaEdge *edge = g_array_index (tmp, MetaEdge*, j);
-          if (edge->edge_type == META_EDGE_WINDOW &&
-              edge->side_type == side)
-            {
-              /* The same edge will appear in two arrays, and we can't free
-               * it yet we still need to compare edge->side_type for the other
-               * array that it is in.  So store it in a hash table for later
-               * freeing.  Could also do this in a simple linked list.
-               */
-              g_hash_table_insert (edges_to_be_freed, edge, edge);
-            }
-        }
-    }
-
-  /* Now free all the window edges (the key destroy function is g_free) */
-  g_hash_table_destroy (edges_to_be_freed);
-
-  /* Now free the arrays and data */
   g_array_free (edge_data->left_edges, TRUE);
   g_array_free (edge_data->right_edges, TRUE);
   g_array_free (edge_data->top_edges, TRUE);
   g_array_free (edge_data->bottom_edges, TRUE);
-  edge_data->left_edges = NULL;
-  edge_data->right_edges = NULL;
-  edge_data->top_edges = NULL;
-  edge_data->bottom_edges = NULL;
-
+  g_list_free_full (edge_data->owned_edges, g_free);
   g_free (edge_data);
 }
 
@@ -724,8 +668,7 @@ stupid_sort_requiring_extra_pointer_dereference (gconstpointer a,
 }
 
 static MetaEdgeResistanceData *
-cache_edges (MetaDisplay *display,
-             GList *window_edges,
+cache_edges (GList *window_edges,
              GList *monitor_edges,
              GList *screen_edges)
 {
@@ -884,11 +827,29 @@ cache_edges (MetaDisplay *display,
   g_array_sort (edge_data->bottom_edges,
                 stupid_sort_requiring_extra_pointer_dereference);
 
+  /* The sorted arrays borrow edges from one list owned by the drag. */
+  edge_data->owned_edges =
+    g_list_concat (g_list_concat (window_edges, monitor_edges), screen_edges);
+
   return edge_data;
 }
 
+static gboolean
+drag_display_is_current (MetaWindowDrag        *window_drag,
+                         MetaDisplay           *display,
+                         MetaWorkspaceManager  *manager)
+{
+  return !display->closing &&
+         display->workspace_manager == manager &&
+         display->compositor &&
+         meta_compositor_get_current_window_drag (display->compositor) == window_drag;
+}
+
 static MetaEdgeResistanceData *
-compute_resistance_and_snapping_edges (MetaWindowDrag *window_drag)
+compute_resistance_and_snapping_edges (MetaWindowDrag       *window_drag,
+                                       MetaWindow           *window,
+                                       MetaDisplay          *display,
+                                       MetaWorkspaceManager *workspace_manager)
 {
   MetaEdgeResistanceData *edge_data;
   GList *l;
@@ -902,19 +863,28 @@ compute_resistance_and_snapping_edges (MetaWindowDrag *window_drag)
    * in the layer that we are working on
    */
   GSList *rem_windows, *rem_win_stacking;
-  MetaWindow *window = meta_window_drag_get_window (window_drag);
-  MetaDisplay *display = window->display;
-  MetaWorkspaceManager *workspace_manager = display->workspace_manager;
   MetaWorkspace *active_workspace = workspace_manager->active_workspace;
+  g_autoptr (GObject) workspace_owner = NULL;
+  g_autoptr (Gr8WorkAreaSnapshot) snapshot = NULL;
+  guint64 activation_generation;
 
+  if (!active_workspace)
+    return NULL;
+
+  workspace_owner = g_object_ref (G_OBJECT (active_workspace));
+  activation_generation = meta_workspace_get_switch_generation (workspace_manager);
   meta_topic (META_DEBUG_WINDOW_OPS,
               "Computing edges to resist-movement or snap-to for %s.",
-              meta_window_drag_get_window (window_drag)->desc);
+              window->desc);
+  if (!drag_display_is_current (window_drag, display, workspace_manager) ||
+      activation_generation != meta_workspace_get_switch_generation (workspace_manager))
+    return NULL;
 
-  /* Ensure workspace edge caches are rebuilt if workareas were invalidated
-   * during the ongoing drag.
-   */
-  meta_workspace_ensure_work_areas_validated (active_workspace);
+  snapshot = meta_workspace_ref_work_area_snapshot (active_workspace);
+  if (!snapshot ||
+      !drag_display_is_current (window_drag, display, workspace_manager) ||
+      activation_generation != meta_workspace_get_switch_generation (workspace_manager))
+    return NULL;
 
   /*
    * 1st: Get the list of relevant windows, from bottom to top
@@ -1058,14 +1028,11 @@ compute_resistance_and_snapping_edges (MetaWindowDrag *window_drag)
   edges = g_list_sort (edges, meta_rectangle_edge_cmp);
 
   /*
-   * 5th: Cache the combination of these edges with the onscreen and
-   * monitor edges in an array for quick access.  Free the edges since
-   * they've been cached elsewhere.
+   * 5th: Cache window edges together with owned copies of workspace edges.
    */
-  edge_data = cache_edges (display,
-                           edges,
-                           active_workspace->monitor_edges,
-                           active_workspace->screen_edges);
+  edge_data = cache_edges (g_steal_pointer (&edges),
+                           gr8_work_area_snapshot_copy_edges (snapshot, TRUE),
+                           gr8_work_area_snapshot_copy_edges (snapshot, FALSE));
 
   return edge_data;
 }
@@ -1086,11 +1053,46 @@ meta_window_drag_ensure_edge_resistance_data (MetaWindowDrag *window_drag)
 
   if (!edge_data)
     {
-      edge_data = compute_resistance_and_snapping_edges (window_drag);
-      g_object_set_qdata_full (G_OBJECT (window_drag),
-                               edge_resistance_data_quark,
-                               edge_data,
-                               (GDestroyNotify) meta_edge_resistance_data_free);
+      g_autoptr (MetaWindowDrag) held_drag = g_object_ref (window_drag);
+      g_autoptr (MetaWindow) window = g_object_ref (meta_window_drag_get_window (window_drag));
+      MetaDisplay *display = window->display;
+      MetaWorkspaceManager *manager = display->workspace_manager;
+      g_autoptr (GObject) held_display = g_object_ref (G_OBJECT (display));
+      g_autoptr (MetaWorkspaceManager) held_manager = NULL;
+      Gr8WorkspaceGenerations before, after;
+      MetaEdgeResistanceData *nested_data;
+
+      if (!manager || !drag_display_is_current (window_drag, display, manager))
+        return NULL;
+
+      held_manager = g_object_ref (manager);
+      before = gr8_workspace_manager_get_generations (&manager->state);
+      edge_data = compute_resistance_and_snapping_edges (window_drag, window,
+                                                         display, manager);
+      if (!drag_display_is_current (window_drag, display, manager))
+        {
+          g_clear_pointer (&edge_data, meta_edge_resistance_data_free);
+          return NULL;
+        }
+
+      nested_data = g_object_get_qdata (G_OBJECT (window_drag),
+                                        edge_resistance_data_quark);
+      if (nested_data)
+        {
+          g_clear_pointer (&edge_data, meta_edge_resistance_data_free);
+          return nested_data;
+        }
+      after = gr8_workspace_manager_get_generations (&manager->state);
+      if (before.activation != after.activation ||
+          before.lifecycle != after.lifecycle ||
+          before.work_area != after.work_area)
+        g_clear_pointer (&edge_data, meta_edge_resistance_data_free);
+
+      if (edge_data)
+        g_object_set_qdata_full (G_OBJECT (window_drag),
+                                 edge_resistance_data_quark,
+                                 edge_data,
+                                 (GDestroyNotify) meta_edge_resistance_data_free);
     }
 
   return edge_data;
@@ -1120,6 +1122,8 @@ meta_window_drag_edge_resistance_for_move (MetaWindowDrag          *window_drag,
   is_keyboard_op = flags & META_EDGE_RESISTANCE_KEYBOARD_OP;
 
   edge_data = meta_window_drag_ensure_edge_resistance_data (window_drag);
+  if (!edge_data)
+    return;
 
   is_resize = FALSE;
   if (apply_edge_resistance_to_each_side (edge_data,
@@ -1202,6 +1206,8 @@ meta_window_drag_edge_resistance_for_resize (MetaWindowDrag          *window_dra
                                       proposed_outer_height);
 
   edge_data = meta_window_drag_ensure_edge_resistance_data (window_drag);
+  if (!edge_data)
+    return;
 
   if (apply_edge_resistance_to_each_side (edge_data,
                                           window,

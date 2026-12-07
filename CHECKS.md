@@ -565,3 +565,27 @@ A subsequent request must publish the expected position in the current region.
 Before the fix, the previous GR8 could publish the stale outer position after
 a workspace round trip or a strut change. The latter caused an invalidated
 region read in a separate Mutter 51.1 Shell run.
+
+## Workspace work-area cache
+
+The native job compares 512 seeded C and Rust calculations for ordered
+regions, edges, struts and work areas. Its FFI fixture retains a snapshot
+after invalidation and retirement and verifies the monitor references.
+It forces nested construction on an already invalid cache. The newer
+result survives the stale outer publication attempt.
+
+A separate native observer compares 12 records on four simultaneous
+virtual outputs at 100%, 125%, 150% and 200%. It covers overlapping and
+fully covering struts, invalidation of an inactive workspace, and cache
+reuse. A GLib warning handler replaces the struts during construction
+and queries the result recursively. Pinned 51.1 aborts with the original
+`workspace->all_struts == NULL` assertion. GR8 returns the rebuilt region
+to both calls and keeps it for the next lookup.
+
+The native job also runs the inherited strut, unfullscreen, drag
+invalidation, mixed-scale resize and zero-output fixtures. A separate
+XWayland test invalidates the cache between resize updates on the same grab
+and verifies the final width and position on both builds. ASan with leak
+detection instruments the Rust archive and comparison program, and ASan
+and UBSan instrument the original C boxes code in that comparison.
+The full display server and external libraries run without instrumentation.

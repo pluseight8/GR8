@@ -1,0 +1,21 @@
+resize_monitor default 800 600
+new_client x x11
+create x/1 csd
+resize x/1 200 200
+show x/1
+wait_reconfigure x/1
+wait_size x/1 200 200
+move x/1 200 200
+wait_reconfigure x/1
+
+# Change the work area between two updates to the same XWayland grab.
+begin_resize x/1 right
+update_resize x/1 50 0
+wait_size x/1 250 200
+add_strut 0 0 1 1 left async
+update_resize x/1 110 0
+wait_size x/1 310 200
+end_resize x/1
+wait_reconfigure x/1
+assert_position x/1 200 200
+assert_size x/1 310 200

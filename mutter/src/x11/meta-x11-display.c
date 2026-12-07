@@ -949,33 +949,24 @@ set_workspace_names (MetaX11Display *x11_display)
 }
 
 static void
-set_workspace_work_area_hint (MetaWorkspace  *workspace,
-                              MetaX11Display *x11_display)
+set_workspace_work_area_hint (MetaX11Display             *x11_display,
+                              int                         workspace_index,
+                              const Gr8WorkAreaSnapshot  *snapshot,
+                              const GList                *logical_monitors,
+                              int                         num_monitors)
 {
-  MetaMonitorManager *monitor_manager;
-  GList *logical_monitors;
-  GList *l;
-  int num_monitors;
-  unsigned long *data;
-  unsigned long *tmp;
+  const GList *l;
+  g_autofree unsigned long *data = g_new (unsigned long, num_monitors * 4);
+  unsigned long *tmp = data;
   g_autofree char *workarea_name = NULL;
   Atom workarea_atom;
-
-  monitor_manager =
-    meta_backend_get_monitor_manager (backend_from_x11_display (x11_display));
-  logical_monitors = meta_monitor_manager_get_logical_monitors (monitor_manager);
-  num_monitors = meta_monitor_manager_get_num_logical_monitors (monitor_manager);
-
-  data = g_new (unsigned long, num_monitors * 4);
-  tmp = data;
 
   for (l = logical_monitors; l; l = l->next)
     {
       MtkRectangle stage_area;
       MtkRectangle protocol_area;
 
-      meta_workspace_get_work_area_for_logical_monitor (workspace, l->data,
-                                                        &stage_area);
+      gr8_work_area_snapshot_rect (snapshot, l->data, &stage_area);
 
       stage_to_protocol (x11_display,
                          stage_area.x, stage_area.y,
@@ -991,8 +982,7 @@ set_workspace_work_area_hint (MetaWorkspace  *workspace,
       tmp += 4;
     }
 
-  workarea_name = g_strdup_printf ("_GTK_WORKAREAS_D%d",
-                                   meta_workspace_index (workspace));
+  workarea_name = g_strdup_printf ("_GTK_WORKAREAS_D%d", workspace_index);
 
   workarea_atom = XInternAtom (x11_display->xdisplay, workarea_name, False);
 
@@ -1003,8 +993,6 @@ set_workspace_work_area_hint (MetaWorkspace  *workspace,
                    XA_CARDINAL, 32, PropModeReplace,
                    (guchar*) data, num_monitors * 4);
   mtk_x11_error_trap_pop (x11_display->xdisplay);
-
-  g_free (data);
 }
 
 static void
@@ -1012,22 +1000,62 @@ set_work_area_hint (MetaDisplay    *display,
                     MetaX11Display *x11_display)
 {
   MetaWorkspaceManager *workspace_manager = display->workspace_manager;
-  int num_workspaces;
-  GList *l;
-  unsigned long *data, *tmp;
 
-  num_workspaces = meta_workspace_manager_get_n_workspaces (workspace_manager);
-  data = g_new (unsigned long, num_workspaces * 4);
+  if (!workspace_manager || display->closing || !x11_display->xdisplay)
+    return;
+
+  g_autoptr (GObject) held_display = g_object_ref (G_OBJECT (display));
+  g_autoptr (GObject) held_x11_display = g_object_ref (G_OBJECT (x11_display));
+  g_autoptr (MetaWorkspaceManager) held_manager = g_object_ref (workspace_manager);
+  MetaMonitorManager *monitor_manager =
+    meta_backend_get_monitor_manager (backend_from_x11_display (x11_display));
+  g_autolist (GObject) monitors =
+    g_list_copy (meta_monitor_manager_get_logical_monitors (monitor_manager));
+  g_autolist (GObject) workspaces = g_list_copy (workspace_manager->workspaces);
+  g_autoptr (GPtrArray) snapshots =
+    g_ptr_array_new_with_free_func ((GDestroyNotify) gr8_work_area_snapshot_unref);
+  Gr8WorkspaceGenerations before =
+    gr8_workspace_manager_get_generations (&workspace_manager->state);
+  int num_monitors = g_list_length (monitors);
+  g_autofree unsigned long *data = NULL;
+  unsigned long *tmp;
+  GList *l;
+
+  /* Collect every snapshot before writing. A build warning can reenter,
+   * changing workspace indices or the list of logical monitors. */
+  for (l = monitors; l; l = l->next)
+    g_object_ref (l->data);
+  for (l = workspaces; l; l = l->next)
+    g_object_ref (l->data);
+  for (l = workspaces; l; l = l->next)
+    {
+      Gr8WorkAreaSnapshot *snapshot = meta_workspace_ref_work_area_snapshot (l->data);
+      Gr8WorkspaceGenerations after =
+        gr8_workspace_manager_get_generations (&workspace_manager->state);
+
+      g_ptr_array_add (snapshots, snapshot);
+      if (display->closing || display->workspace_manager != workspace_manager ||
+          !x11_display->xdisplay)
+        return;
+      if (!snapshot ||
+          before.lifecycle != after.lifecycle || before.work_area != after.work_area)
+        {
+          meta_display_queue_workarea_recalc (display);
+          return;
+        }
+    }
+
+  data = g_new (unsigned long, snapshots->len * 4);
   tmp = data;
 
-  for (l = workspace_manager->workspaces; l; l = l->next)
+  for (unsigned int i = 0; i < snapshots->len; i++)
     {
-      MetaWorkspace *workspace = l->data;
+      const Gr8WorkAreaSnapshot *snapshot = snapshots->pdata[i];
       MtkRectangle stage_area;
       MtkRectangle protocol_area;
 
-      meta_workspace_get_work_area_all_monitors (workspace, &stage_area);
-      set_workspace_work_area_hint (workspace, x11_display);
+      gr8_work_area_snapshot_rect (snapshot, NULL, &stage_area);
+      set_workspace_work_area_hint (x11_display, i, snapshot, monitors, num_monitors);
 
       stage_to_protocol (x11_display,
                          stage_area.x, stage_area.y,
@@ -1048,10 +1076,8 @@ set_work_area_hint (MetaDisplay    *display,
                    x11_display->xroot,
                    x11_display->atom__NET_WORKAREA,
                    XA_CARDINAL, 32, PropModeReplace,
-                   (guchar*) data, num_workspaces*4);
+                   (guchar*) data, snapshots->len * 4);
   mtk_x11_error_trap_pop (x11_display->xdisplay);
-
-  g_free (data);
 }
 
 static const char *

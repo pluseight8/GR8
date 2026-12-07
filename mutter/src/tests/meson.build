@@ -1397,6 +1397,7 @@ stacking_tests = [
   'drag-restore-maximized',
   'drag-maximized-to-monitor',
   'drag-workarea-invalidation',
+  'xwayland-resize-work-area',
   'drag-then-unmaximize',
   'drag-cancel',
   'drag-restore-initial',

@@ -74,65 +74,44 @@ enum
 
 static guint signals[LAST_SIGNAL] = { 0 };
 
-typedef struct _MetaWorkspaceLogicalMonitorData
+typedef struct
 {
-  GList *logical_monitor_region;
-  MtkRectangle logical_monitor_work_area;
-} MetaWorkspaceLogicalMonitorData;
+  MetaLogicalMonitor *object;
+  MtkRectangle bounds;
+  float scale;
+  MtkMonitorTransform transform;
+} Gr8MonitorInput;
+
+G_STATIC_ASSERT (sizeof (MetaStrut) == 20 && G_STRUCT_OFFSET (MetaStrut, side) == 16);
+G_STATIC_ASSERT (sizeof (MetaEdge) == 24 && G_STRUCT_OFFSET (MetaEdge, edge_type) == 20);
+G_STATIC_ASSERT (META_SIDE_LEFT == 1 && META_SIDE_RIGHT == 2 &&
+                 META_SIDE_TOP == 4 && META_SIDE_BOTTOM == 8);
+
+Gr8WorkAreaCache * gr8_work_area_cache_new (void);
+void gr8_work_area_cache_free (Gr8WorkAreaCache *cache);
+Gr8WorkAreaSnapshot * gr8_work_area_cache_invalidate (Gr8WorkAreaCache *cache, gboolean retire);
+gboolean gr8_work_area_cache_retired (const Gr8WorkAreaCache *cache);
+Gr8WorkAreaSnapshot * gr8_work_area_cache_current (const Gr8WorkAreaCache *cache);
+guint64 gr8_work_area_cache_begin (Gr8WorkAreaCache *cache);
+Gr8WorkAreaSnapshot * gr8_work_area_build (const Gr8WorkAreaCache *cache,
+                                          MtkRectangle base,
+                                          const Gr8MonitorInput *monitors, gsize n_monitors,
+                                          const MetaStrut *struts, gsize n_struts);
+void gr8_work_area_cache_finish (Gr8WorkAreaCache *cache, guint64 ticket,
+                                 Gr8WorkAreaSnapshot *snapshot, gboolean valid);
+gboolean gr8_work_area_cache_set_builtin (Gr8WorkAreaCache *cache, const GSList *struts);
+GSList * gr8_work_area_cache_copy_builtin (const Gr8WorkAreaCache *cache);
+void gr8_work_area_extend_strut (MetaStrut *strut, MtkRectangle screen);
+gboolean gr8_work_area_cache_read_rect (const Gr8WorkAreaCache *cache,
+                                       MetaLogicalMonitor     *monitor,
+                                       MtkRectangle           *out);
+void gr8_work_area_warning (guint kind, int size);
 
 typedef struct _MetaWorkspaceFocusableAncestorData
 {
   MetaWorkspace *workspace;
   MetaWindow *out_window;
 } MetaWorkspaceFocusableAncestorData;
-
-static MetaWorkspaceLogicalMonitorData *
-meta_workspace_get_logical_monitor_data (MetaWorkspace      *workspace,
-                                         MetaLogicalMonitor *logical_monitor)
-{
-  if (!workspace->logical_monitor_data)
-    return NULL;
-  return g_hash_table_lookup (workspace->logical_monitor_data, logical_monitor);
-}
-
-static void
-workspace_logical_monitor_data_free (MetaWorkspaceLogicalMonitorData *data)
-{
-  g_clear_pointer (&data->logical_monitor_region,
-                   meta_rectangle_free_list_and_elements);
-  g_free (data);
-}
-
-static MetaWorkspaceLogicalMonitorData *
-meta_workspace_ensure_logical_monitor_data (MetaWorkspace      *workspace,
-                                            MetaLogicalMonitor *logical_monitor)
-{
-  MetaWorkspaceLogicalMonitorData *data;
-
-  data = meta_workspace_get_logical_monitor_data (workspace, logical_monitor);
-  if (data)
-    return data;
-
-  if (!workspace->logical_monitor_data)
-    {
-      workspace->logical_monitor_data =
-        g_hash_table_new_full (g_direct_hash,
-                               g_direct_equal,
-                               NULL,
-                               (GDestroyNotify) workspace_logical_monitor_data_free);
-    }
-
-  data = g_new0 (MetaWorkspaceLogicalMonitorData, 1);
-  g_hash_table_insert (workspace->logical_monitor_data, logical_monitor, data);
-
-  return data;
-}
-
-static void
-meta_workspace_clear_logical_monitor_data (MetaWorkspace *workspace)
-{
-  g_clear_pointer (&workspace->logical_monitor_data, g_hash_table_destroy);
-}
 
 static void
 meta_workspace_get_property (GObject      *object,
@@ -164,9 +143,17 @@ meta_workspace_get_property (GObject      *object,
 }
 
 static void
+meta_workspace_finalize (GObject *object)
+{
+  gr8_work_area_cache_free (META_WORKSPACE (object)->work_area_cache);
+  G_OBJECT_CLASS (meta_workspace_parent_class)->finalize (object);
+}
+
+static void
 meta_workspace_class_init (MetaWorkspaceClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
+  object_class->finalize = meta_workspace_finalize;
   object_class->get_property = meta_workspace_get_property;
 
   signals[WINDOW_ADDED] = g_signal_new ("window-added",
@@ -200,6 +187,7 @@ meta_workspace_class_init (MetaWorkspaceClass *klass)
 static void
 meta_workspace_init (MetaWorkspace *workspace)
 {
+  workspace->work_area_cache = gr8_work_area_cache_new ();
 }
 
 MetaWorkspace *
@@ -222,55 +210,13 @@ meta_workspace_new (MetaWorkspaceManager *workspace_manager)
   workspace->windows = NULL;
   workspace->mru_list = NULL;
 
-  workspace->work_areas_invalid = TRUE;
-  workspace->work_area_screen.x = 0;
-  workspace->work_area_screen.y = 0;
-  workspace->work_area_screen.width = 0;
-  workspace->work_area_screen.height = 0;
-
-  workspace->screen_region = NULL;
-  workspace->screen_edges = NULL;
-  workspace->monitor_edges = NULL;
   workspace->list_containing_self = g_list_prepend (NULL, workspace);
-
-  workspace->builtin_struts = NULL;
-  workspace->all_struts = NULL;
 
   workspace->showing_desktop = FALSE;
 
   meta_workspace_populate_sticky (workspace);
 
   return g_list_find (workspace_manager->workspaces, workspace) ? workspace : NULL;
-}
-
-/**
- * workspace_free_all_struts:
- * @workspace: The workspace.
- *
- * Frees the combined struts list of a workspace.
- */
-static void
-workspace_free_all_struts (MetaWorkspace *workspace)
-{
-  if (workspace->all_struts == NULL)
-    return;
-
-  g_clear_slist (&workspace->all_struts, g_free);
-}
-
-/**
- * workspace_free_builtin_struts:
- * @workspace: The workspace.
- *
- * Frees the struts list set with meta_workspace_set_builtin_struts
- */
-static void
-workspace_free_builtin_struts (MetaWorkspace *workspace)
-{
-  if (workspace->builtin_struts == NULL)
-    return;
-
-  g_clear_slist (&workspace->builtin_struts, g_free);
 }
 
 /* Ensure that the workspace is empty by making sure that
@@ -292,6 +238,7 @@ void
 meta_workspace_remove (MetaWorkspace *workspace)
 {
   MetaWorkspaceManager *manager = workspace->manager;
+  g_autoptr (Gr8WorkAreaSnapshot) previous = NULL;
 
   g_return_if_fail (workspace != manager->active_workspace);
 
@@ -300,29 +247,11 @@ meta_workspace_remove (MetaWorkspace *workspace)
   manager->workspaces =
     g_list_remove (manager->workspaces, workspace);
 
-  meta_workspace_clear_logical_monitor_data (workspace);
+  previous = gr8_work_area_cache_invalidate (workspace->work_area_cache, TRUE);
 
   g_clear_list (&workspace->windows, NULL);
   g_clear_list (&workspace->mru_list, NULL);
   g_clear_list (&workspace->list_containing_self, NULL);
-
-  workspace_free_builtin_struts (workspace);
-
-  /* screen.c:update_num_workspaces(), which calls us, removes windows from
-   * workspaces first, which can cause the workareas on the workspace to be
-   * invalidated (and hence for struts/regions/edges to be freed).
-   * So, no point trying to double free it; that causes a crash
-   * anyway.  #361804.
-   */
-
-  if (!workspace->work_areas_invalid)
-    {
-      workspace_free_all_struts (workspace);
-      g_clear_pointer (&workspace->screen_region, meta_rectangle_free_list_and_elements);
-      g_clear_pointer (&workspace->screen_edges, meta_rectangle_free_list_and_elements);
-      g_clear_pointer (&workspace->monitor_edges, meta_rectangle_free_list_and_elements);
-      workspace->work_areas_invalid = TRUE;
-    }
 
   g_object_unref (workspace);
 
@@ -974,43 +903,37 @@ meta_workspace_invalidate_work_area (MetaWorkspace *workspace)
 {
   MetaWindowDrag *window_drag;
   GList *windows, *l;
+  g_autoptr (Gr8WorkAreaSnapshot) previous = NULL;
+  g_autoptr (GObject) hold = NULL;
+  g_autoptr (GObject) manager_ref = NULL;
+  g_autoptr (GObject) display_ref = NULL;
 
-  if (workspace->work_areas_invalid)
-    {
-      meta_topic (META_DEBUG_WORKAREA,
-                  "Work area for workspace %d is already invalid",
-                  meta_workspace_index (workspace));
-      return;
-    }
-
-  meta_topic (META_DEBUG_WORKAREA,
-              "Invalidating work area for workspace %d",
-              meta_workspace_index (workspace));
-
-  /* Sticky windows combine work areas from every workspace. */
+  if (gr8_work_area_cache_retired (workspace->work_area_cache))
+    return;
+  /* Invalidate every build ticket, even if a published cache is absent. */
   gr8_workspace_manager_invalidate_work_area (&workspace->manager->state);
+  previous = gr8_work_area_cache_invalidate (workspace->work_area_cache, FALSE);
+  if (!previous)
+    return;
+
+  /* A debug-log handler can synchronously close the display or remove
+   * this workspace. The earlier snapshot stays owned until effects end. */
+  hold = g_object_ref (G_OBJECT (workspace));
+  manager_ref = g_object_ref (G_OBJECT (workspace->manager));
+  display_ref = g_object_ref (G_OBJECT (workspace->display));
+  meta_topic (META_DEBUG_WORKAREA, "Invalidating work area for workspace %d",
+              meta_workspace_index (workspace));
+  if (gr8_work_area_cache_retired (workspace->work_area_cache) ||
+      workspace->display->closing || !workspace->display->compositor)
+    return;
 
   window_drag =
     meta_compositor_get_current_window_drag (workspace->display->compositor);
 
-  /* If we are in the middle of a resize or move operation, we
-   * might have cached pointers to the workspace's edges */
+  /* A move or resize must rebuild its independently owned edge arrays. */
   if (window_drag &&
       workspace == workspace->manager->active_workspace)
     meta_window_drag_update_edges (window_drag);
-
-  meta_workspace_clear_logical_monitor_data (workspace);
-
-  workspace_free_all_struts (workspace);
-
-  meta_rectangle_free_list_and_elements (workspace->screen_region);
-  meta_rectangle_free_list_and_elements (workspace->screen_edges);
-  meta_rectangle_free_list_and_elements (workspace->monitor_edges);
-  workspace->screen_region = NULL;
-  workspace->screen_edges = NULL;
-  workspace->monitor_edges = NULL;
-
-  workspace->work_areas_invalid = TRUE;
 
   /* redo the size/position constraints on all windows */
   windows = meta_workspace_list_windows (workspace);
@@ -1026,232 +949,106 @@ meta_workspace_invalidate_work_area (MetaWorkspace *workspace)
   meta_display_queue_workarea_recalc (workspace->display);
 }
 
-static MetaStrut *
-copy_strut(MetaStrut *original)
-{
-  return g_memdup2 (original, sizeof (MetaStrut));
-}
-
-static GSList *
-copy_strut_list(GSList *original)
-{
-  GSList *result = NULL;
-
-  for (; original != NULL; original = original->next)
-    result = g_slist_prepend (result, copy_strut (original->data));
-
-  return g_slist_reverse (result);
-}
-
 void
-meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+gr8_work_area_warning (guint kind,
+                       int   size)
 {
-  MetaContext *context = meta_display_get_context (workspace->display);
-  MetaBackend *backend = meta_context_get_backend (context);
-  MetaMonitorManager *monitor_manager =
-    meta_backend_get_monitor_manager (backend);
-  GList *windows;
-  GList *tmp;
-  GList *logical_monitors, *l;
-  MtkRectangle display_rect = { 0 };
-  MtkRectangle work_area;
-
-  if (!workspace->work_areas_invalid)
-    return;
-
-  g_assert (workspace->all_struts == NULL);
-  g_assert (workspace->screen_region == NULL);
-  g_assert (workspace->screen_edges == NULL);
-  g_assert (workspace->monitor_edges == NULL);
-
-  meta_display_get_size (workspace->display,
-                         &display_rect.width,
-                         &display_rect.height);
-
-  /* STEP 1: Get the list of struts */
-
-  workspace->all_struts = copy_strut_list (workspace->builtin_struts);
-
-  windows = meta_workspace_list_windows (workspace);
-  for (tmp = windows; tmp != NULL; tmp = tmp->next)
+  switch (kind)
     {
-      MetaWindow *win = tmp->data;
-      GSList *s_iter;
-
-      for (s_iter = win->struts; s_iter != NULL; s_iter = s_iter->next) {
-        workspace->all_struts = g_slist_prepend (workspace->all_struts,
-                                                 copy_strut(s_iter->data));
-      }
-    }
-  g_list_free (windows);
-
-  /* STEP 2: Get the maximal/spanning rects for the onscreen and
-   *         on-single-monitor regions
-   */
-  g_assert (workspace->screen_region   == NULL);
-
-  logical_monitors =
-    meta_monitor_manager_get_logical_monitors (monitor_manager);
-  for (l = logical_monitors; l; l = l->next)
-    {
-      MetaLogicalMonitor *logical_monitor = l->data;
-      MetaWorkspaceLogicalMonitorData *data;
-
-      g_assert (!meta_workspace_get_logical_monitor_data (workspace,
-                                                          logical_monitor));
-
-      data = meta_workspace_ensure_logical_monitor_data (workspace,
-                                                         logical_monitor);
-      data->logical_monitor_region =
-        meta_rectangle_get_minimal_spanning_set_for_region (
-          &logical_monitor->rect,
-          workspace->all_struts);
-    }
-
-  workspace->screen_region =
-    meta_rectangle_get_minimal_spanning_set_for_region (
-      &display_rect,
-      workspace->all_struts);
-
-  /* STEP 3: Get the work areas (region-to-maximize-to) for the screen and
-   *         monitors.
-   */
-  work_area = display_rect;  /* start with the screen */
-  if (workspace->screen_region == NULL)
-    work_area = MTK_RECTANGLE_INIT (0, 0, -1, -1);
-  else
-    meta_rectangle_clip_to_region (workspace->screen_region,
-                                   FIXED_DIRECTION_NONE,
-                                   &work_area);
-
-  /* Lots of paranoia checks, forcing work_area_screen to be sane */
-#define MIN_SANE_AREA 100
-  if (work_area.width < MIN_SANE_AREA &&
-      work_area.width != display_rect.width)
-    {
+    case 0:
+      g_warning ("Region to merge was empty! Either you have some "
+                 "pathological STRUT list or there's a bug somewhere!");
+      break;
+    case 1:
+      g_warning ("No rect to clip to found!");
+      break;
+    case 2:
+    case 3:
       g_warning ("struts occupy an unusually large percentage of the screen; "
-                 "available remaining width = %d < %d",
-                 work_area.width, MIN_SANE_AREA);
-      if (work_area.width < 1)
-        {
-          work_area.x = (display_rect.width - MIN_SANE_AREA)/2;
-          work_area.width = MIN_SANE_AREA;
-        }
-      else
-        {
-          int amount = (MIN_SANE_AREA - work_area.width)/2;
-          work_area.x     -=   amount;
-          work_area.width += 2*amount;
-        }
+                 "available remaining %s = %d < 100", kind == 2 ? "width" : "height", size);
+      break;
     }
-  if (work_area.height < MIN_SANE_AREA &&
-      work_area.height != display_rect.height)
-    {
-      g_warning ("struts occupy an unusually large percentage of the screen; "
-                 "available remaining height = %d < %d",
-                 work_area.height, MIN_SANE_AREA);
-      if (work_area.height < 1)
-        {
-          work_area.y = (display_rect.height - MIN_SANE_AREA)/2;
-          work_area.height = MIN_SANE_AREA;
-        }
-      else
-        {
-          int amount = (MIN_SANE_AREA - work_area.height)/2;
-          work_area.y      -=   amount;
-          work_area.height += 2*amount;
-        }
-    }
-  workspace->work_area_screen = work_area;
-  meta_topic (META_DEBUG_WORKAREA,
-              "Computed work area for workspace %d: %d,%d %d x %d",
-              meta_workspace_index (workspace),
-              workspace->work_area_screen.x,
-              workspace->work_area_screen.y,
-              workspace->work_area_screen.width,
-              workspace->work_area_screen.height);
-
-  /* Now find the work areas for each monitor */
-  for (l = logical_monitors; l; l = l->next)
-    {
-      MetaLogicalMonitor *logical_monitor = l->data;
-      MetaWorkspaceLogicalMonitorData *data;
-
-      data = meta_workspace_get_logical_monitor_data (workspace,
-                                                      logical_monitor);
-      work_area = logical_monitor->rect;
-
-      if (!data->logical_monitor_region)
-        /* FIXME: constraints.c untested with this, but it might be nice for
-         * a screen reader or magnifier.
-         */
-        work_area = MTK_RECTANGLE_INIT (work_area.x, work_area.y, -1, -1);
-      else
-        meta_rectangle_clip_to_region (data->logical_monitor_region,
-                                       FIXED_DIRECTION_NONE,
-                                       &work_area);
-
-      data->logical_monitor_work_area = work_area;
-
-      meta_topic (META_DEBUG_WORKAREA,
-                  "Computed work area for workspace %d "
-                  "monitor %d: %d,%d %d x %d",
-                  meta_workspace_index (workspace),
-                  logical_monitor->number,
-                  data->logical_monitor_work_area.x,
-                  data->logical_monitor_work_area.y,
-                  data->logical_monitor_work_area.width,
-                  data->logical_monitor_work_area.height);
-    }
-
-  /* STEP 4: Make sure the screen_region is nonempty (separate from step 2
-   *         since it relies on step 3).
-   */
-  if (workspace->screen_region == NULL)
-    {
-      MtkRectangle *nonempty_region;
-      nonempty_region = g_new (MtkRectangle, 1);
-      *nonempty_region = workspace->work_area_screen;
-      workspace->screen_region = g_list_prepend (NULL, nonempty_region);
-    }
-
-  /* STEP 5: Cache screen and monitor edges for edge resistance and snapping */
-  g_assert (workspace->screen_edges    == NULL);
-  g_assert (workspace->monitor_edges  == NULL);
-  workspace->screen_edges =
-    meta_rectangle_find_onscreen_edges (&display_rect,
-                                        workspace->all_struts);
-  tmp = NULL;
-  for (l = logical_monitors; l; l = l->next)
-    {
-      MetaLogicalMonitor *logical_monitor = l->data;
-
-      tmp = g_list_prepend (tmp, &logical_monitor->rect);
-    }
-  workspace->monitor_edges =
-    meta_rectangle_find_nonintersected_monitor_edges (tmp,
-                                                       workspace->all_struts);
-  g_list_free (tmp);
-
-  /* We're all done, YAAY!  Record that everything has been validated. */
-  workspace->work_areas_invalid = FALSE;
 }
 
+/* A logical layout can change without another hardware-state read. */
 static gboolean
-strut_lists_equal (GSList *l,
-                   GSList *m)
+work_area_monitors_match (const GArray *captured,
+                          GList        *live)
 {
-  for (; l && m; l = l->next, m = m->next)
+  for (guint i = 0; i < captured->len; i++, live = live->next)
     {
-      MetaStrut *a = l->data;
-      MetaStrut *b = m->data;
+      const Gr8MonitorInput *input = &g_array_index (captured, Gr8MonitorInput, i);
+      MetaLogicalMonitor *monitor;
 
-      if (a->side != b->side ||
-          !mtk_rectangle_equal (&a->rect, &b->rect))
+      if (!live || live->data != input->object)
+        return FALSE;
+      monitor = live->data;
+      if (!mtk_rectangle_equal (&monitor->rect, &input->bounds) ||
+          monitor->scale != input->scale || monitor->transform != input->transform)
         return FALSE;
     }
 
-  return l == NULL && m == NULL;
+  return live == NULL;
+}
+
+Gr8WorkAreaSnapshot *
+meta_workspace_ref_work_area_snapshot (MetaWorkspace *workspace)
+{
+  Gr8WorkAreaCache *cache = workspace->work_area_cache;
+  Gr8WorkAreaSnapshot *snapshot;
+  guint64 ticket;
+
+  snapshot = gr8_work_area_cache_current (cache);
+  if (snapshot || gr8_work_area_cache_retired (cache) || workspace->display->closing)
+    return snapshot;
+
+  /* A warning can run a log handler that changes the layout or removes
+   * this workspace. Keep native owners alive and capture inputs by value.
+   * A nested invalidation may build and publish its own replacement. */
+  g_autoptr (GObject) hold = g_object_ref (G_OBJECT (workspace));
+  for (int attempt = 0; attempt < 2 && (ticket = gr8_work_area_cache_begin (cache)); attempt++)
+    {
+      MetaWorkspaceManager *manager = workspace->manager;
+      g_autoptr (GObject) manager_ref = g_object_ref (G_OBJECT (manager));
+      MetaDisplay *display = workspace->display;
+      g_autoptr (GObject) display_ref = g_object_ref (G_OBJECT (display));
+      MetaBackend *backend = meta_context_get_backend (meta_display_get_context (display));
+      MetaMonitorManager *monitors = meta_backend_get_monitor_manager (backend);
+      g_autoptr (GObject) monitors_ref = g_object_ref (G_OBJECT (monitors));
+      Gr8WorkspaceGenerations before = gr8_workspace_manager_get_generations (&manager->state);
+      guint serial = monitors->serial;
+      g_autoptr (GArray) inputs = g_array_new (FALSE, FALSE, sizeof (Gr8MonitorInput));
+      g_autoptr (GArray) struts = g_array_new (FALSE, FALSE, sizeof (MetaStrut));
+      g_autoptr (GList) windows = meta_workspace_list_windows (workspace);
+      MtkRectangle screen = { 0 };
+      Gr8WorkspaceGenerations after;
+
+      meta_display_get_size (display, &screen.width, &screen.height);
+      for (GList *l = meta_monitor_manager_get_logical_monitors (monitors); l; l = l->next)
+        {
+          MetaLogicalMonitor *monitor = l->data;
+          Gr8MonitorInput input = { monitor, monitor->rect, monitor->scale, monitor->transform };
+          g_array_append_val (inputs, input);
+        }
+      for (GList *l = windows; l; l = l->next)
+        for (GSList *s = ((MetaWindow *) l->data)->struts; s; s = s->next)
+          g_array_append_vals (struts, s->data, 1);
+
+      snapshot = gr8_work_area_build (cache, screen,
+                                     (Gr8MonitorInput *) inputs->data, inputs->len,
+                                     (MetaStrut *) struts->data, struts->len);
+      after = gr8_workspace_manager_get_generations (&manager->state);
+      gr8_work_area_cache_finish (cache, ticket, snapshot,
+                                  !display->closing && before.activation == after.activation &&
+                                  before.lifecycle == after.lifecycle &&
+                                  before.work_area == after.work_area && serial == monitors->serial &&
+                                  work_area_monitors_match (inputs,
+                                    meta_monitor_manager_get_logical_monitors (monitors)));
+      snapshot = gr8_work_area_cache_current (cache);
+      if (snapshot)
+        return snapshot;
+    }
+  return NULL;
 }
 
 /**
@@ -1267,6 +1064,9 @@ void
 meta_workspace_set_builtin_struts (MetaWorkspace *workspace,
                                    GSList        *struts)
 {
+  if (gr8_work_area_cache_retired (workspace->work_area_cache))
+    return;
+
   MetaContext *context = meta_display_get_context (workspace->display);
   MetaBackend *backend = meta_context_get_backend (context);
   MetaMonitorManager *monitor_manager =
@@ -1286,61 +1086,42 @@ meta_workspace_set_builtin_struts (MetaWorkspace *workspace,
         meta_monitor_manager_get_logical_monitor_from_rect (monitor_manager,
                                                             &strut->rect);
 
-      switch (strut->side)
-        {
-        case META_SIDE_TOP:
-          if (meta_monitor_manager_get_logical_monitor_neighbor (monitor_manager,
-                                                                 logical_monitor,
-                                                                 META_DISPLAY_UP))
-            continue;
+      if (logical_monitor &&
+          meta_monitor_manager_get_logical_monitor_neighbor (monitor_manager, logical_monitor,
+                 strut->side == META_SIDE_LEFT ? META_DISPLAY_LEFT :
+                 strut->side == META_SIDE_RIGHT ? META_DISPLAY_RIGHT :
+                 strut->side == META_SIDE_BOTTOM ? META_DISPLAY_DOWN : META_DISPLAY_UP))
+        continue;
 
-          strut->rect.height += strut->rect.y;
-          strut->rect.y = 0;
-          break;
-        case META_SIDE_BOTTOM:
-          if (meta_monitor_manager_get_logical_monitor_neighbor (monitor_manager,
-                                                                 logical_monitor,
-                                                                 META_DISPLAY_DOWN))
-            continue;
-
-          strut->rect.height = display_rect.height - strut->rect.y;
-          break;
-        case META_SIDE_LEFT:
-          if (meta_monitor_manager_get_logical_monitor_neighbor (monitor_manager,
-                                                                 logical_monitor,
-                                                                 META_DISPLAY_LEFT))
-            continue;
-
-          strut->rect.width += strut->rect.x;
-          strut->rect.x = 0;
-          break;
-        case META_SIDE_RIGHT:
-          if (meta_monitor_manager_get_logical_monitor_neighbor (monitor_manager,
-                                                                 logical_monitor,
-                                                                 META_DISPLAY_RIGHT))
-            continue;
-
-          strut->rect.width = display_rect.width - strut->rect.x;
-          break;
-        }
+      gr8_work_area_extend_strut (strut, display_rect);
     }
 
-  /* Reordering doesn't actually matter, so we don't catch all
-   * no-impact changes, but this is just a (possibly unnecessary
-   * anyways) optimization */
-  if (strut_lists_equal (struts, workspace->builtin_struts))
-    return;
-
-  workspace_free_builtin_struts (workspace);
-  workspace->builtin_struts = copy_strut_list (struts);
-
-  meta_workspace_invalidate_work_area (workspace);
+  if (gr8_work_area_cache_set_builtin (workspace->work_area_cache, struts))
+    meta_workspace_invalidate_work_area (workspace);
 }
 
 GSList *
 meta_workspace_get_builtin_struts (MetaWorkspace *workspace)
 {
-  return copy_strut_list (workspace->builtin_struts);
+  return gr8_work_area_cache_copy_builtin (workspace->work_area_cache);
+}
+
+static void
+read_work_area (MetaWorkspace      *workspace,
+                MetaLogicalMonitor *monitor,
+                MtkRectangle       *area)
+{
+  g_autoptr (MetaLogicalMonitor) hold = NULL;
+  g_autoptr (Gr8WorkAreaSnapshot) snapshot = NULL;
+
+  if (gr8_work_area_cache_read_rect (workspace->work_area_cache, monitor, area))
+    return;
+
+  /* A warning callback during rebuild can remove or replace this monitor. */
+  if (monitor)
+    hold = g_object_ref (monitor);
+  snapshot = meta_workspace_ref_work_area_snapshot (workspace);
+  gr8_work_area_snapshot_rect (snapshot, hold, area);
 }
 
 void
@@ -1348,13 +1129,7 @@ meta_workspace_get_work_area_for_logical_monitor (MetaWorkspace      *workspace,
                                                   MetaLogicalMonitor *logical_monitor,
                                                   MtkRectangle       *area)
 {
-  MetaWorkspaceLogicalMonitorData *data;
-
-  meta_workspace_ensure_work_areas_validated (workspace);
-  data = meta_workspace_get_logical_monitor_data (workspace, logical_monitor);
-  g_return_if_fail (data != NULL);
-
-  *area = data->logical_monitor_work_area;
+  read_work_area (workspace, logical_monitor, area);
 }
 
 /**
@@ -1371,6 +1146,12 @@ meta_workspace_get_work_area_for_monitor (MetaWorkspace *workspace,
                                           int            which_monitor,
                                           MtkRectangle  *area)
 {
+  if (gr8_work_area_cache_retired (workspace->work_area_cache))
+    {
+      *area = (MtkRectangle) { 0 };
+      return;
+    }
+
   MetaContext *context = meta_display_get_context (workspace->display);
   MetaBackend *backend = meta_context_get_backend (context);
   MetaMonitorManager *monitor_manager =
@@ -1398,30 +1179,7 @@ void
 meta_workspace_get_work_area_all_monitors (MetaWorkspace *workspace,
                                            MtkRectangle  *area)
 {
-  meta_workspace_ensure_work_areas_validated (workspace);
-
-  *area = workspace->work_area_screen;
-}
-
-GList*
-meta_workspace_get_onscreen_region (MetaWorkspace *workspace)
-{
-  meta_workspace_ensure_work_areas_validated (workspace);
-
-  return workspace->screen_region;
-}
-
-GList *
-meta_workspace_get_onmonitor_region (MetaWorkspace      *workspace,
-                                     MetaLogicalMonitor *logical_monitor)
-{
-  MetaWorkspaceLogicalMonitorData *data;
-
-  meta_workspace_ensure_work_areas_validated (workspace);
-
-  data = meta_workspace_get_logical_monitor_data (workspace, logical_monitor);
-
-  return data->logical_monitor_region;
+  read_work_area (workspace, NULL, area);
 }
 
 #ifdef WITH_VERBOSE_MODE

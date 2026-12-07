@@ -33,7 +33,7 @@ ownership or new non-Rust implementation code.
 | Move and resize | Rust prepares rectangles, drives constraints, calls the protocol backend, publishes geometry and runs monitor effects | Port protocol virtual methods and remaining constraint inputs. Exercise backend-scale reentry and physical output changes |
 | Focus | Rust selects the default target, applies click, pointer, timestamp and activation policy, and sequences display and window focus, modal redirection, notifications, MRU and cleanup | Verify physical input and outputs. Carry the remaining native focus adapters through workspace and window lifecycle work |
 | Window state | Rust owns MetaWindowConfig data and the pending request, dispatches config operations, sequences maximize, tile and fullscreen effects, and computes edge and restore geometry | Consolidate remaining dispatch adapters and port the remaining restoration and focus effects |
-| Workspaces | Rust owns the manager layout and its three generations and controls activation, window membership, family and sticky moves, and manager lifecycle | Port the work-area cache and its borrowed consumers. Validate physical input and hotplug |
+| Workspaces | Rust owns the manager layout, its three generations and the work-area cache, and controls activation, membership, family and sticky moves, and manager lifecycle | Move the ordered workspace collection and membership together. Validate physical input and hotplug |
 | Clutter and Cogl | Inherited | Define rendering and input interface boundaries |
 | Shell, St and GJS | Unmodified 51.1 | Test gesture delivery and cancellation. Port layout and interaction logic in slices, preserve focus and Super, then retire GJS |
 | Settings | Original Rust window editor only | Test persistence and accessibility across apps. Map and port Control Center panels and settings services |
@@ -151,13 +151,52 @@ output retain the original behavior.
 
 Constraint solving checks the active workspace identity, its activation
 generation, the existing workspace lifecycle and window membership
-generations, and a manager work-area generation. The latter advances when a valid work-area cache is
-invalidated, including for struts on another workspace that participates
+generations, and a manager work-area generation. The latter tracks
+invalidation, including for struts on another workspace that participates
 in a sticky window's area. A cache rebuild does not make an older
 snapshot current. The validator also stops further external callbacks
 after a change. The geometry pipeline still handles mandatory Wayland
 commit and X11 ConfigureRequest completion through its existing stale
 constraint path. See the [display probes](DISPLAY-CHECKS.md).
+
+## Workspace work-area ownership
+
+`MetaWorkspace` initializes one Rust cache owner. Its typed collections
+hold builtin struts and an immutable snapshot of the combined struts,
+screen and per-monitor work areas, ordered spanning regions and edges.
+Per-monitor records retain logical-monitor object identities by reference.
+The C hash table, lists, rectangles and dirty flag were removed. The
+workspace passes geometry and struts to Rust by value. Rust builds
+regions and rectangular work areas in the original order, including empty
+per-monitor results, warnings and minimum screen-area recovery. The two
+inherited edge-splitting routines still run on temporary GLib lists.
+
+An invalidation detaches the published snapshot and advances the local
+build ticket even if the cache is already invalid. Publication checks
+the ticket, the monitor serial and the three workspace manager generations.
+It also compares the ordered monitor identities, geometry, scales and
+transforms, since a logical layout can change without a new hardware serial.
+A nested request can publish a replacement while the outer build is
+emitting a warning. A removed workspace retires its owner and cannot
+publish again. Snapshot release may run native callbacks after the
+store mutation has finished. A recursive read during an unfinished build
+can return an empty result until a snapshot is available. The outer getter
+retries a superseded build once. Region sorting uses widened rectangle
+areas for extents whose product overflowed the original C calculation.
+
+| Consumer | Lifetime contract |
+| --- | --- |
+| Window constraint solver, placement within a solve and external constraints | The solve retains a snapshot. Its private GLib rectangle copies can be modified by legacy constraints and are freed with the solve. The strut expansion path uses an owned copy from the same snapshot. A newer generation cancels the outer solve before another external callback or geometric publication. |
+| Interactive move, resize and edge resistance | The drag owns edge elements and sorts borrowed addresses in its own arrays. Invalidation clears those arrays. Edge publication rechecks the drag and the three workspace generations after building and emitting diagnostics. |
+| Work-area queries, placement, monitor lookup, tiling and Wayland bounds | These receive rectangle values. Window-wide and sticky intersections pin the workspace list and selected monitor while querying. |
+| Builtin strut getters and setters | The setter retains values in Rust after native monitor normalization. The test getter transfers an independent GLib copy. |
+| X11 work-area properties | The publisher retains the workspaces, monitors and all derived snapshots until it writes both the per-monitor and whole-screen values. A newer workspace-list or work-area generation reschedules publication. |
+
+Compatibility lists hold independent values and have one owner for
+the lifetime of a solve or drag. A cached screen or logical-monitor
+rectangle needs one FFI call. The native getter takes a snapshot handle
+only when it needs to build the cache.
+See the [work-area comparisons](CHECKS.md#workspace-work-area-cache).
 
 - Constraint arithmetic matched 10,647 cases against extracted upstream
   functions. The intermediate comparison build checked both C and Rust
@@ -594,16 +633,30 @@ traces show the client buffer scale sequence 1, 2 and 1.
 | --- | --- | --- |
 | [MetaWindow](mutter/src/core/window-private.h) | The abstract GObject is shared by Wayland and X11 subclasses. It owns the live config GObject, monitor references and preferred monitor ID. It stores frame restore rectangles, unconstrained and buffer geometry, placement state, size hints, edge constraints, visibility, focus and workspace flags. Protocol subclasses still own the surface and configure queue or the X11 and frame state. | Move geometry and restore data behind one owner first. Keep native virtual methods and C-facing accessors while protocol stores still read or update it. Keep workspace identity and focus changes transactional across objects. |
 | [MetaDisplay](mutter/src/core/display-private.h) | Owns the workspace manager and drives registries, scheduled window operations, stack and selection. Its focused and pointer-target windows are observed identities with unmanage handling. [Private storage](mutter/src/core/display.c) holds the focus operation, notification and pointer-rest state. | Port the bounded focus transaction state first. Reuse managed window identities and the existing backend handoff for X11 and Wayland. Leave display registration and session teardown as a later slice. |
-| [MetaWorkspace](mutter/src/core/workspace-private.h) | Owns membership and MRU list nodes with borrowed windows. It owns work-area rectangles, edge and region lists, strut copies and cache entries keyed by current logical monitors. It borrows its manager and display. | Start with the work-area cache and its invalidation contract. Keep membership and MRU as a separate port with a single transaction across the affected workspace and window. |
+| [MetaWorkspace](mutter/src/core/workspace-private.h) | Owns membership and MRU list nodes with borrowed windows. Rust owns the immutable work-area snapshots and builtin struts. The workspace borrows its manager and display. | Move membership and MRU with a single transaction across the affected workspace and window. |
 | [MetaWorkspaceManager](mutter/src/core/meta-workspace-manager-private.h) | The final GObject owns the workspace collection and the scoped activation adapter. The active pointer identifies a workspace in the collection. Rust owns layout and independent activation, lifecycle and work-area generations. | Port the collection and active identity together after the workspace APIs can publish membership and notifications without exposing list links. |
 
-Port the workspace work-area cache after converting its borrowed region
-consumers, then port the display
-focus transaction and the window geometry store. Keep membership and manager
-collection changes paired across their notification boundaries.
+Port the display focus transaction and the window geometry store in
+independent slices. Keep membership and manager collection changes paired
+across their notification boundaries.
 Leave the backend objects for separate ports once the common owners are
 stable. Pin C objects required for an individual effect, release the Rust
 borrow before callbacks, and revalidate the same generation after reentry.
+
+## Display focus state map
+
+| State in native storage | Current ownership and boundary |
+| --- | --- |
+| `focus_operation`, `emitting_focus_window`, `focus_window_needs_notify` | [MetaDisplayPrivate](mutter/src/core/display.c) holds the operation generation, nested signal scope and pending property notification. This group fits one inline Rust owner. C can retain the actual signal emission and property publication while Rust validates the same operation across effects. |
+| `focus_window` and backend focus | [MetaDisplay](mutter/src/core/display-private.h) observes a managed window identity. Dispatch holds temporary references to old and new targets. Backend handoff uses the Wayland seat or X11 focus and can synchronously reenter. |
+| `last_focus_time`, `last_user_time` | Display storage is read during activation and timestamp recovery. [Window user time](mutter/src/core/window.c) also updates the display's last interaction. Preserve X server wraparound comparisons and the existing [Wayland activation](mutter/src/wayland/meta-wayland-activation.c) predicate through typed accessors. |
+| `focus_timeout_id`, pointer-window identity and `mouse_focus` | The GLib source owns the pointer-rest payload and its optional strong window reference. Display state watches pointer and sticky-focus targets through unmanaging handlers, position samples and an idle source. Move each source ID with its payload and cancel only that source after reentry. |
+| `autoraise_timeout_id`, `autoraise_window` | The display owns the timer registration. Window unmanage clears the observed target and its timer. Transfer the timer and target together while keeping the stack and pointer checks at the backend boundary. |
+| `focus_on_grab_dismissed` and X11 deferred handoff | The display observes the deferred grab target through an unmanaging signal. The [X11 backend](mutter/src/x11/window-x11.c) owns its separate WM_TAKE_FOCUS and delayed default-focus path. Transfer the display slot independently of that protocol state. |
+
+Begin with the generation, emission scope and publication state. Reuse
+the native nested-focus and destroyed-target tests before moving times
+or asynchronous source ownership.
 
 ## Rust source by component
 
@@ -627,7 +680,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 5804 | 218861 | 2.58% |
+| Mutter core and backends | 6417 | 218487 | 2.85% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

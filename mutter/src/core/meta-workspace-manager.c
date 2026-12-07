@@ -198,14 +198,15 @@ meta_workspace_manager_init (MetaWorkspaceManager *workspace_manager)
 void
 meta_workspace_manager_reload_work_areas (MetaWorkspaceManager *workspace_manager)
 {
+  g_autolist (GObject) workspaces = g_list_copy (workspace_manager->workspaces);
   GList *l;
 
-  for (l = workspace_manager->workspaces; l; l = l->next)
-    {
-      MetaWorkspace *workspace = l->data;
-
-      meta_workspace_invalidate_work_area (workspace);
-    }
+  /* Invalidation can release the last snapshot reference to a monitor.
+   * Keep the workspace iteration safe across any resulting callbacks. */
+  for (l = workspaces; l; l = l->next)
+    g_object_ref (l->data);
+  for (l = workspaces; l; l = l->next)
+    meta_workspace_invalidate_work_area (l->data);
 }
 
 MetaWorkspaceManager *

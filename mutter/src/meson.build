@@ -1138,10 +1138,23 @@ gr8_placement = custom_target('gr8-placement',
   command: [rustc, '--crate-name=gr8_placement', gr8_rust_args, '@INPUT@', '-o', '@OUTPUT@'],
 )
 
+# Vec-owned immutable workspace cache. Use an archive so Rust supplies its
+# allocator and collection routines without a runtime library dependency.
+gr8_workarea = custom_target('gr8-workarea',
+  input: 'core/work-area-ffi.rs',
+  output: 'libgr8-workarea.a',
+  depend_files: gr8_geometry + files('core/work-area-cache.rs'),
+  command: [rustc, '--edition=2024', '--crate-name=gr8_workarea', '--crate-type=staticlib',
+            '-Copt-level=2', '-Clto=true', '-Cpanic=abort', '-Crelocation-model=pic',
+            '@INPUT@', '-o', '@OUTPUT@'],
+)
+
 libmutter = library(libmutter_name,
   mutter_sources,
   mutter_built_sources,
   objects: gr8_placement,
+  link_with: gr8_workarea,
+  link_args: ['-Wl,--exclude-libs,libgr8-workarea.a'],
   version: '0.0.0',
   soversion: 0,
   gnu_symbol_visibility: 'hidden',
