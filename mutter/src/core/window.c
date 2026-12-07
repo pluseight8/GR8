@@ -321,6 +321,11 @@ typedef struct
 
 typedef struct
 {
+  gpointer storage;
+} Gr8ExternalConstraints;
+
+typedef struct
+{
   guint storage[3];
 } Gr8WindowFirstShow;
 
@@ -590,6 +595,18 @@ void gr8_window_queue_flush_showing (const Gr8WindowQueue *state,
                                       MetaWindow          *window,
                                       Gr8QueueEffect       flush);
 void gr8_window_queue_complete_showing (const Gr8WindowQueue *state);
+void gr8_external_constraints_init (Gr8ExternalConstraints *state);
+void gr8_external_constraints_retire (const Gr8ExternalConstraints *state);
+gboolean gr8_external_constraints_add (const Gr8ExternalConstraints *state,
+                                      MetaExternalConstraint       *constraint);
+void gr8_external_constraints_remove (const Gr8ExternalConstraints *state,
+                                      MetaExternalConstraint       *constraint);
+gboolean gr8_external_constraints_apply (const Gr8ExternalConstraints *state,
+                                        gconstpointer                 context,
+                                        gconstpointer                 operation,
+                                        gboolean                   (* is_current) (gconstpointer),
+                                        gpointer                   (* active_workspace) (gconstpointer),
+                                        gboolean                   (* constrain) (gconstpointer, MetaExternalConstraint *));
 typedef enum
 {
   GR8_VISIBILITY_DESKTOP_STATE,
@@ -694,7 +711,7 @@ typedef struct _MetaWindowPrivate
   Gr8AutoMaximize pending_auto_maximize;
   Gr8MappedInhibition mapped_inhibition;
 
-  GHashTable *external_constraints;
+  Gr8ExternalConstraints external_constraints;
 
   Gr8ConfigSlot config_slot;
   Gr8WindowGeometryState geometry_state;
@@ -957,7 +974,7 @@ meta_window_finalize (GObject *object)
   g_free (window->placement.rule);
   g_free (window->tag);
 
-  g_clear_pointer (&priv->external_constraints, g_hash_table_destroy);
+  gr8_external_constraints_retire (&priv->external_constraints);
 
   G_OBJECT_CLASS (meta_window_parent_class)->finalize (object);
 }
@@ -1421,8 +1438,7 @@ meta_window_init (MetaWindow *window)
   window->stamp = gr8_window_stamp_allocate ();
   meta_prefs_add_listener (prefs_changed_callback, window);
   window->is_alive = TRUE;
-  priv->external_constraints =
-    g_hash_table_new_full (NULL, NULL, g_object_unref, NULL);
+  gr8_external_constraints_init (&priv->external_constraints);
 }
 
 static gboolean
@@ -10355,19 +10371,16 @@ void
 meta_window_add_external_constraint (MetaWindow             *window,
                                      MetaExternalConstraint *constraint)
 {
+  g_autoptr (MetaWindow) held_window = NULL;
   MetaWindowPrivate *priv;
 
   g_return_if_fail (META_IS_WINDOW (window));
   g_return_if_fail (META_IS_EXTERNAL_CONSTRAINT (constraint));
 
-  priv = meta_window_get_instance_private (window);
-  if (g_hash_table_contains (priv->external_constraints, constraint))
-    {
-      g_warning ("Not adding external window constraint, already present");
-      return;
-    }
-
-  g_hash_table_add (priv->external_constraints, g_object_ref (constraint));
+  held_window = g_object_ref (window);
+  priv = meta_window_get_instance_private (held_window);
+  if (!gr8_external_constraints_add (&priv->external_constraints, constraint))
+    g_warning ("Not adding external window constraint, already present");
 }
 
 /**
@@ -10381,13 +10394,46 @@ void
 meta_window_remove_external_constraint (MetaWindow             *window,
                                         MetaExternalConstraint *constraint)
 {
+  g_autoptr (MetaWindow) held_window = NULL;
   MetaWindowPrivate *priv;
 
   g_return_if_fail (META_IS_WINDOW (window));
   g_return_if_fail (META_IS_EXTERNAL_CONSTRAINT (constraint));
 
-  priv = meta_window_get_instance_private (window);
-  g_hash_table_remove (priv->external_constraints, constraint);
+  held_window = g_object_ref (window);
+  priv = meta_window_get_instance_private (held_window);
+  gr8_external_constraints_remove (&priv->external_constraints, constraint);
+}
+
+typedef struct
+{
+  MetaWindow *window;
+  MtkRectangle *rectangle;
+  MetaGravity gravity;
+  MetaExternalConstraintFlags flags;
+} Gr8ExternalConstraintContext;
+
+static gpointer
+external_constraint_workspace (gconstpointer data)
+{
+  const Gr8ExternalConstraintContext *context = data;
+  MetaWorkspaceManager *manager = context->window->display->workspace_manager;
+
+  return meta_workspace_manager_get_active_workspace (manager);
+}
+
+static gboolean
+constrain_external_window (gconstpointer           data,
+                            MetaExternalConstraint *constraint)
+{
+  const Gr8ExternalConstraintContext *context = data;
+  MetaExternalConstraintInfo info = {
+    .new_rect = context->rectangle,
+    .flags = context->flags,
+    .resize_gravity = context->gravity,
+  };
+
+  return meta_external_constraint_constrain (constraint, context->window, &info);
 }
 
 gboolean
@@ -10398,43 +10444,23 @@ meta_window_apply_external_constraints (MetaWindow                  *window,
                                         gboolean                   (*is_current) (gconstpointer),
                                         gconstpointer                operation)
 {
-  MetaWindowPrivate *priv = meta_window_get_instance_private (window);
-  g_autoptr (GPtrArray) constraints = NULL;
-  g_autoptr (GObject) active_workspace = NULL;
-  gboolean constraint_satisfied = TRUE;
+  g_autoptr (MetaWindow) held_window = NULL;
+  MetaWindowPrivate *priv;
+  Gr8ExternalConstraintContext context = {
+    .window = window,
+    .rectangle = constrained_rect,
+    .gravity = resize_gravity,
+    .flags = constraint_flags,
+  };
 
   g_return_val_if_fail (META_IS_WINDOW (window), TRUE);
 
-  if (g_hash_table_size (priv->external_constraints) == 0)
-    return TRUE;
-
-  g_set_object (&active_workspace,
-                (GObject *) meta_workspace_manager_get_active_workspace (window->display->workspace_manager));
-  constraints = g_hash_table_get_keys_as_ptr_array (priv->external_constraints);
-  for (guint i = 0; i < constraints->len; i++)
-    g_object_ref (g_ptr_array_index (constraints, i));
-  g_ptr_array_set_free_func (constraints, g_object_unref);
-
-  for (guint i = 0; i < constraints->len; i++)
-    {
-      MetaExternalConstraint *constraint = g_ptr_array_index (constraints, i);
-      MetaExternalConstraintInfo constraint_info = {
-        .new_rect = constrained_rect,
-        .flags = constraint_flags,
-        .resize_gravity = resize_gravity,
-      };
-
-      if (!is_current (operation) ||
-          active_workspace != (GObject *) meta_workspace_manager_get_active_workspace (window->display->workspace_manager))
-        break;
-
-      if (g_hash_table_contains (priv->external_constraints, constraint))
-        constraint_satisfied |= meta_external_constraint_constrain (constraint,
-                                                                     window,
-                                                                     &constraint_info);
-    }
-
-  return constraint_satisfied;
+  held_window = g_object_ref (window);
+  priv = meta_window_get_instance_private (held_window);
+  return gr8_external_constraints_apply (&priv->external_constraints,
+                                         &context, operation, is_current,
+                                         external_constraint_workspace,
+                                         constrain_external_window);
 }
 
 void

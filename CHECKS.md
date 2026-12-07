@@ -944,6 +944,13 @@ inhibition, desktop or dock roles, and the Wayland buffer and XWayland
 frame gates. The native Wayland and XWayland scenarios exercise mapping
 and focus effects with live protocol clients.
 
+## External constraints
+
+The archive probe compares registration, removal and callback order for
+1,024 seeded constraint sets. Separate Rust-backed cases check that a
+superseding operation or a workspace switch stops the remaining callbacks.
+The native suite runs the existing external constraint fixture.
+
 ## Window feature policy
 
 The [source probe](checks/window-feature-policy-parity.rs) compares 16,384
