@@ -23,6 +23,9 @@ mod window_auto_maximize;
 #[path = "window-close-dialog.rs"]
 mod window_close_dialog;
 
+#[path = "window-external-constraints.rs"]
+mod window_external_constraints;
+
 #[path = "window-mapped-inhibition.rs"]
 mod window_mapped_inhibition;
 
