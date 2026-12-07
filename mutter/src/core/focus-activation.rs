@@ -27,24 +27,86 @@ enum FocusTimestamp {
     Reject,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn gr8_focus_timestamp_policy(
-    timestamp: u32,
-    last_focus_time: u32,
-    last_user_time: u32,
-) -> c_uint {
-    let decision = if timestamp == 0 {
-        FocusTimestamp::Roundtrip
-    } else if xserver_time_is_before(timestamp.into(), last_focus_time.into()) {
-        if xserver_time_is_before(timestamp.into(), last_user_time.into()) {
-            FocusTimestamp::Reject
-        } else {
-            FocusTimestamp::ClampToFocus
+// Inline storage in MetaDisplayPrivate. The focus request clock and the
+// interaction clock have independent update rules even though they start equal.
+#[repr(C)]
+struct DisplayTimestamps {
+    last_focus: u32,
+    last_user: u32,
+}
+
+const _: () = {
+    assert!(size_of::<DisplayTimestamps>() == size_of::<[u32; 2]>());
+    assert!(align_of::<DisplayTimestamps>() == align_of::<[u32; 2]>());
+};
+
+impl DisplayTimestamps {
+    fn new(timestamp: u32) -> Self {
+        Self {
+            last_focus: timestamp,
+            last_user: timestamp,
         }
-    } else {
-        FocusTimestamp::Accept
-    };
-    decision as c_uint
+    }
+
+    fn note_user_time(&mut self, timestamp: u32) {
+        if xserver_time_is_before(self.last_user.into(), timestamp.into()) {
+            self.last_user = timestamp;
+        }
+    }
+
+    fn focus_policy(&self, timestamp: &mut u32) -> FocusTimestamp {
+        if *timestamp == 0 {
+            FocusTimestamp::Roundtrip
+        } else if xserver_time_is_before((*timestamp).into(), self.last_focus.into()) {
+            if xserver_time_is_before((*timestamp).into(), self.last_user.into()) {
+                FocusTimestamp::Reject
+            } else {
+                *timestamp = self.last_focus;
+                FocusTimestamp::ClampToFocus
+            }
+        } else {
+            FocusTimestamp::Accept
+        }
+    }
+}
+
+// The display provides aligned inline storage for the owning GObject's
+// lifetime. Each borrowed call is a main-thread leaf, with no callbacks.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_display_timestamps_init(times: *mut DisplayTimestamps, timestamp: u32) {
+    // SAFETY: The caller owns the inline storage. Reinitializing this plain
+    // value after the startup roundtrip has no destructor to run.
+    unsafe { times.write(DisplayTimestamps::new(timestamp)) };
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_display_timestamps_last_focus(times: &DisplayTimestamps) -> u32 {
+    times.last_focus
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_display_timestamps_last_user(times: &DisplayTimestamps) -> u32 {
+    times.last_user
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_display_timestamps_set_focus(times: &mut DisplayTimestamps, timestamp: u32) {
+    times.last_focus = timestamp;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_display_timestamps_set_user(times: &mut DisplayTimestamps, timestamp: u32) {
+    times.last_user = timestamp;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_display_timestamps_note_user(times: &mut DisplayTimestamps, timestamp: u32) {
+    times.note_user_time(timestamp);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gr8_focus_timestamp_policy(times: &DisplayTimestamps, timestamp: &mut u32) -> c_uint {
+    times.focus_policy(timestamp) as c_uint
 }
 
 #[repr(u32)]
@@ -102,6 +164,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn display_timestamps_keep_focus_and_interaction_independent() {
+        let mut times = DisplayTimestamps::new(u32::MAX - 2);
+        assert_eq!(times.last_focus, u32::MAX - 2);
+        assert_eq!(times.last_user, u32::MAX - 2);
+
+        times.note_user_time(2);
+        times.note_user_time(u32::MAX);
+        times.note_user_time(0);
+        assert_eq!(times.last_user, 2);
+        assert_eq!(times.last_focus, u32::MAX - 2);
+
+        times.last_focus = 17;
+        let mut timestamp = 2;
+        assert!(matches!(
+            times.focus_policy(&mut timestamp),
+            FocusTimestamp::ClampToFocus
+        ));
+        assert_eq!(timestamp, 17);
+        assert_eq!(times.last_user, 2);
+    }
+
+    #[test]
     fn xserver_time_handles_current_time_and_the_exact_cutoff() {
         for (first, second, before) in [
             (0, 0, true),
@@ -121,22 +205,25 @@ mod tests {
 
     #[test]
     fn focus_and_activation_keep_distinct_timestamp_rules() {
+        let validate_focus = |mut timestamp, last_focus, last_user| {
+            gr8_focus_timestamp_policy(
+                &DisplayTimestamps {
+                    last_focus,
+                    last_user,
+                },
+                &mut timestamp,
+            )
+        };
         assert_eq!(
-            gr8_focus_timestamp_policy(0, 10, 11),
+            validate_focus(0, 10, 11),
             FocusTimestamp::Roundtrip as c_uint
         );
         assert_eq!(
-            gr8_focus_timestamp_policy(10, 11, 10),
+            validate_focus(10, 11, 10),
             FocusTimestamp::ClampToFocus as c_uint
         );
-        assert_eq!(
-            gr8_focus_timestamp_policy(10, 11, 11),
-            FocusTimestamp::Reject as c_uint
-        );
-        assert_eq!(
-            gr8_focus_timestamp_policy(10, 10, 11),
-            FocusTimestamp::Accept as c_uint
-        );
+        assert_eq!(validate_focus(10, 11, 11), FocusTimestamp::Reject as c_uint);
+        assert_eq!(validate_focus(10, 10, 11), FocusTimestamp::Accept as c_uint);
         assert_eq!(
             gr8_activation_timestamp_policy(10, 11),
             ActivationTimestamp::DemandAttention as c_uint
