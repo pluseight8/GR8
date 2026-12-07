@@ -723,6 +723,14 @@ then sends a position-only ConfigureRequest and checks that the preceding
 size remains in effect. The [live fixture](XWAYLAND-CHECKS.md) compares
 geometry in all three stages.
 
+## Committed Wayland size hints
+
+The accepted-hints probe compares 2,048 sequences of eight commits with
+Mutter 51.1. It checks explicit zero, partial requests, resource
+availability for errors, geometry reapplication and the order of native
+minimum, maximum and feature effects. The native `wayland-xdg-shell` suite
+includes applying limits and rejecting invalid limits during initial map.
+
 ## Deferred display repaint
 
 The display repaint probe compares 1,024 seeded sequences of 48 actions

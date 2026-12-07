@@ -629,8 +629,16 @@ while the property updates size constraints. X11 diagnostics compose
 their temporary `XSizeHints` records from the existing normalized hints
 and the Rust rectangle.
 
-These process-local counters have separate lifetimes from the Wayland
-configure serial. Rust rebases a still-required client response against
+Rust owns the last accepted Wayland `xdg_toplevel` minimum and maximum
+in client coordinates, and validates new limits against the effective
+counterpart when only one changes. Pending requests and the normalized
+`MetaWindow` hints retain separate lifetimes. Native commit processing
+still updates geometry before applying minimum, maximum and feature
+recalculation in that order. The Rust apply path re-reads the live maximum
+after the native minimum effect.
+
+The process-local geometry counters have separate lifetimes from the
+Wayland configure serial. Rust rebases a still-required client response against
 current geometry if an external constraint supersedes the request.
 Wayland supplies the latest geometry scale at both ends of this rebase.
 The [integer-scale cases](DISPLAY-CHECKS.md) verify a real 510 × 362
@@ -784,7 +792,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 8566 | 218843 | 3.77% |
+| Mutter core and backends | 8677 | 218840 | 3.81% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -149,6 +149,13 @@
   118 Rust tests. Both builds passed 14 native cases and four ELF/GIR
   comparisons. The isolated Shell Super and workspace swipe checks
   matched the reference.
+- Rust owns accepted Wayland minimum and maximum sizes. The exact-source
+  probe matched 16,384 ordered commit operations. The workspace passed
+  121 Rust tests, including re-reading the maximum after a synchronous
+  native minimum callback. Both builds passed six native scenarios and
+  four ELF/GIR comparisons. Five integer-scale Shell geometry traces,
+  including output removal, matched the previously verified GR8 traces.
+  The isolated Shell Super and workspace swipe checks matched Mutter 51.1.
 - Open in display: native display/backend registration and teardown. Window
   geometry and workspace object retirement remain independent boundaries
   in [ROADMAP.md](ROADMAP.md).
@@ -158,15 +165,15 @@
   work-area reentry abort is tracked separately from ordinary parity checks.
   Explicit monitor relocation through reentrant callbacks still needs its
   own regression coverage.
-- Next action: move committed Wayland size hints, then continue with
-  pending hints, window suspension and the display's Wayland window index.
+- Next action: move pending Wayland size hints, then continue with window
+  suspension and the display's Wayland window index.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 3.77% |
+| Mutter core and backends | 3.81% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

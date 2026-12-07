@@ -83,7 +83,8 @@ jobs:
             checks/window-restore-ownership-parity.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
-            checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs
+            checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs \
+            checks/xdg-toplevel-size-hints-parity.rs
           rustc +stable --edition 2024 -D warnings --crate-type cdylib checks/window-config-signals.rs \
             -o "$RUNNER_TEMP/window-config-signals.so"
           rustc +stable --edition 2024 -D warnings --crate-type cdylib checks/focus-signals.rs \
@@ -197,7 +198,7 @@ jobs:
             modal-focus monitor-selection placement pointer-rest sticky-focus \
             window-state window-dispatch window-geometry window-auto-maximize window-icon-geometry window-mapped-inhibition \
             window-requested-geometry window-restore-ownership \
-            workspace-layout workspace-lifecycle; do
+            workspace-layout workspace-lifecycle xdg-toplevel-size-hints; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
           done

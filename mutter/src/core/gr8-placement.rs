@@ -43,3 +43,5 @@ mod workspace_manager_state;
 mod workspace_membership;
 #[path = "workspace-switch.rs"]
 mod workspace_switch;
+#[path = "../wayland/xdg-toplevel-size-hints.rs"]
+mod xdg_toplevel_size_hints;
