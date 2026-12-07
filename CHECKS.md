@@ -918,6 +918,12 @@ The differential probe compares 16,384 archived index operations.
 The live XWayland test replaces a synchronization counter, verifies
 alarm dispatch for both registrations and observes each retirement once.
 
+## XSync resize watchdog
+
+The archive probe compares 4,096 timer operations. Native XWayland
+checks cover timely acknowledgment, timeout, late recovery and close
+with a live timeout. A unit case covers retirement during thaw.
+
 ## Delayed X11 default focus
 
 The focus comparisons cover ICCCM activation and target replacement.

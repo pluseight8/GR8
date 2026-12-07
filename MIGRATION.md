@@ -924,6 +924,10 @@ Rust owns expected X11 unmaps, outstanding reparents and the
 focus-restoration latch. X11 still issues frame operations and applies
 focus, geometry and withdrawal effects in their original order.
 
+Rust owns the XSync watchdog and the lifetime token for each window
+or frame counter. Timeout and acknowledgment preserve the native
+thaw order. Processing stops if thaw retired the counter.
+
 Rust owns per-window struts. It publishes the complete snapshot after
 the native property read and invalidates a superseded update during
 reentry or teardown. X11 decoding and work-area notifications stay native.
@@ -956,7 +960,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 11571 | 219197 | 5.01% |
+| Mutter core and backends | 11671 | 219236 | 5.05% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

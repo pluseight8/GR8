@@ -63,6 +63,10 @@ mod server_focus;
 mod sync_alarms;
 
 #[cfg(test)]
+#[path = "../../src/x11/sync-request.rs"]
+mod sync_request;
+
+#[cfg(test)]
 #[path = "../../src/x11/delayed-focus.rs"]
 mod delayed_focus;
 

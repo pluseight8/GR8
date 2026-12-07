@@ -1693,6 +1693,11 @@ fn main() {
         return;
     }
 
+    if std::env::var_os("GR8_X11_SYNC_RESIZE_TEST").is_some() {
+        sync_alarm_client::run_resize(connection);
+        return;
+    }
+
     if std::env::var_os("GR8_XWAYLAND_SYNC_ALARM").is_some() {
         sync_alarm_client::run(&connection);
         return;

@@ -389,14 +389,19 @@
   realization. All original assertions passed. The first buffer and
   window geometry were 200 × 200 in 12 traced runs per build. Three
   more runs per build passed on the integrated tree.
-- Next action: move the XSync resize state and popup reposition receipts.
+- Rust owns XSync resize watchdog lifetime. The archive probe matched
+  4,096 operations. Six native XWayland sessions covered ack, timeout,
+  late recovery and close. Five cases per build and four ELF/GIR
+  comparisons passed. The workspace passed 160 Rust tests and the
+  isolated Shell checks matched.
+- Next action: move XSync acknowledgment state and popup reposition receipts.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 5.01% |
+| Mutter core and backends | 5.05% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
