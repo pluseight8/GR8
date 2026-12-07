@@ -59,3 +59,5 @@ mod suspend_observation;
 mod xdg_surface_geometry;
 #[path = "../wayland/popup-reposition.rs"]
 mod popup_reposition;
+#[path = "../wayland/xdg-popup-lifecycle.rs"]
+mod xdg_popup_lifecycle;
