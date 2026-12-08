@@ -120,12 +120,13 @@ typedef enum {
 } MtkRoundingStrategy;
 
 typedef struct {
-  struct {
-    gboolean has_src_rect;
-    gboolean has_dst_size;
-    struct { struct { float width, height; } size; } src_rect;
-    int dst_width, dst_height;
-  } viewport;
+  gboolean has_src_rect;
+  struct { struct { float width, height; } size; } src_rect;
+  gboolean has_dst_size;
+  int dst_width, dst_height;
+} Gr8ViewportSnapshot;
+typedef struct {
+  Gr8ViewportSnapshot viewport;
   struct { int scale; } applied_state;
   gboolean buffer_transform;
   int width, height;
@@ -141,6 +142,7 @@ static MetaContext *meta_display_get_context (MetaDisplay *display) { return &di
 static MetaWaylandCompositor *meta_context_get_wayland_compositor (MetaContext *context) { return &context->compositor; }
 static int meta_xwayland_get_effective_scale (MetaXWaylandManager *manager) { return manager->scale; }
 static MetaWaylandSurface *meta_window_get_wayland_surface (MetaWindow *window) { return window->surface; }
+static Gr8ViewportSnapshot meta_wayland_surface_get_viewport (const MetaWaylandSurface *surface) { return surface->viewport; }
 static int meta_wayland_surface_get_buffer_width (MetaWaylandSurface *surface) { return surface->width; }
 static int meta_wayland_surface_get_buffer_height (MetaWaylandSurface *surface) { return surface->height; }
 static gboolean mtk_monitor_transform_is_rotated (gboolean rotated) { return rotated; }

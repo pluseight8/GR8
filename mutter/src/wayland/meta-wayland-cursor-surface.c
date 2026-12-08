@@ -65,8 +65,9 @@ update_cursor_sprite_texture (MetaWaylandCursorSurface *cursor_surface)
     {
       float hotspot_scale_x;
       float hotspot_scale_y;
+      Gr8ViewportSnapshot viewport = meta_wayland_surface_get_viewport (surface);
 
-      if (surface->viewport.has_dst_size)
+      if (viewport.has_dst_size)
         {
           int dst_width;
           int dst_height;
@@ -75,8 +76,8 @@ update_cursor_sprite_texture (MetaWaylandCursorSurface *cursor_surface)
 
           tex_width = meta_multi_texture_get_width (texture);
           tex_height = meta_multi_texture_get_height (texture);
-          dst_width = surface->viewport.dst_width;
-          dst_height = surface->viewport.dst_height;
+          dst_width = viewport.dst_width;
+          dst_height = viewport.dst_height;
           hotspot_scale_x = (float) tex_width / dst_width;
           hotspot_scale_y = (float) tex_height / dst_height;
         }

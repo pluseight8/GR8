@@ -340,14 +340,11 @@ surface_process_damage (MetaWaylandSurface *surface,
 
       /* The damage region must be in the same coordinate space as the buffer,
        * i.e. scaled with surface->applied_state.scale. */
-      if (surface->viewport.has_src_rect)
+      Gr8ViewportSnapshot viewport = meta_wayland_surface_get_viewport (surface);
+
+      if (viewport.has_src_rect)
         {
-          src_rect = (graphene_rect_t) {
-            .origin.x = surface->viewport.src_rect.origin.x,
-            .origin.y = surface->viewport.src_rect.origin.y,
-            .size.width = surface->viewport.src_rect.size.width,
-            .size.height = surface->viewport.src_rect.size.height
-          };
+          src_rect = viewport.src_rect;
         }
       else
         {
@@ -447,8 +444,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
   gr8_pending_size_hints_reset (&state->pending_size_hints);
 
   state->has_new_buffer_transform = FALSE;
-  state->has_new_viewport_src_rect = FALSE;
-  state->has_new_viewport_dst_size = FALSE;
+  gr8_pending_viewport_reset (&state->viewport);
 
   state->subsurface_placement_ops = NULL;
 
@@ -589,21 +585,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
       to->has_new_buffer_transform = TRUE;
     }
 
-  if (from->has_new_viewport_src_rect)
-    {
-      to->viewport_src_rect.origin.x = from->viewport_src_rect.origin.x;
-      to->viewport_src_rect.origin.y = from->viewport_src_rect.origin.y;
-      to->viewport_src_rect.size.width = from->viewport_src_rect.size.width;
-      to->viewport_src_rect.size.height = from->viewport_src_rect.size.height;
-      to->has_new_viewport_src_rect = TRUE;
-    }
-
-  if (from->has_new_viewport_dst_size)
-    {
-      to->viewport_dst_width = from->viewport_dst_width;
-      to->viewport_dst_height = from->viewport_dst_height;
-      to->has_new_viewport_dst_size = TRUE;
-    }
+  gr8_pending_viewport_merge (&from->viewport, &to->viewport);
 
   if (from->subsurface_placement_ops != NULL)
     {
@@ -685,6 +667,7 @@ meta_wayland_surface_state_init (MetaWaylandSurfaceState *state)
 {
   gr8_pending_xdg_geometry_init (&state->xdg_geometry);
   gr8_pending_popup_reposition_init (&state->popup_reposition);
+  gr8_pending_viewport_init (&state->viewport);
   meta_wayland_surface_state_set_default (state);
 }
 
@@ -776,26 +759,9 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
 
   window = meta_wayland_surface_get_window (surface);
   if (window && meta_wayland_surface_is_xwayland (surface))
-    {
-      gboolean has_dst_size = state->viewport_dst_width > 0;
-      int scale = surface->applied_state.scale;
-
-      /* Compensate for rootless Xwayland always calculating viewport based on
-       * buffer scale 1
-       */
-      state->viewport_src_rect.origin.x /= scale;
-      state->viewport_src_rect.origin.y /= scale;
-      state->viewport_src_rect.size.width /= scale;
-      state->viewport_src_rect.size.height /= scale;
-      state->viewport_dst_width /= scale;
-      state->viewport_dst_height /= scale;
-
-      if (has_dst_size != surface->viewport.has_dst_size ||
-          (has_dst_size &&
-           (state->viewport_dst_width != surface->viewport.dst_width ||
-            state->viewport_dst_height != surface->viewport.dst_height)))
-        update_xwayland = TRUE;
-    }
+    update_xwayland = gr8_viewport_normalize_xwayland (&state->viewport,
+                                                       &surface->viewport.geometry,
+                                                       surface->applied_state.scale);
 
   if (update_xwayland)
     {
@@ -819,21 +785,7 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
     }
 #endif
 
-  if (state->has_new_viewport_src_rect)
-    {
-      surface->viewport.src_rect.origin.x = state->viewport_src_rect.origin.x;
-      surface->viewport.src_rect.origin.y = state->viewport_src_rect.origin.y;
-      surface->viewport.src_rect.size.width = state->viewport_src_rect.size.width;
-      surface->viewport.src_rect.size.height = state->viewport_src_rect.size.height;
-      surface->viewport.has_src_rect = surface->viewport.src_rect.size.width > 0;
-    }
-
-  if (state->has_new_viewport_dst_size)
-    {
-      surface->viewport.dst_width = state->viewport_dst_width;
-      surface->viewport.dst_height = state->viewport_dst_height;
-      surface->viewport.has_dst_size = surface->viewport.dst_width > 0;
-    }
+  gr8_viewport_apply (&state->viewport, &surface->viewport.geometry);
 
 #ifdef HAVE_XWAYLAND
   if (update_xwayland)
@@ -945,8 +897,7 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
       surface->applied_state.scale = state->scale;
     }
 
-  if (state->has_new_viewport_src_rect ||
-      state->has_new_viewport_dst_size)
+  if (gr8_pending_viewport_has_updates (&state->viewport))
     meta_wayland_surface_apply_viewport (surface, state);
 
   if (surface->resource)
@@ -2049,6 +2000,7 @@ meta_wayland_surface_init (MetaWaylandSurface *surface)
 {
   gr8_fractional_scale_init (surface->fractional_scale);
   gr8_viewport_init (surface->viewport.binding);
+  gr8_applied_viewport_init (&surface->viewport.geometry);
   surface->pending_state = meta_wayland_surface_state_new ();
 
   surface->applied_state.subsurface_branch_node = g_node_new (surface);
@@ -2480,19 +2432,32 @@ meta_wayland_surface_notify_geometry_changed (MetaWaylandSurface *surface)
   g_signal_emit (surface, surface_signals[SURFACE_GEOMETRY_CHANGED], 0);
 }
 
+G_STATIC_ASSERT (sizeof (Gr8ViewportSnapshot) == 8 * sizeof (uint32_t));
+G_STATIC_ASSERT (_Alignof (Gr8ViewportSnapshot) == _Alignof (uint32_t));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8ViewportSnapshot, src_rect) == sizeof (uint32_t));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8ViewportSnapshot, has_dst_size) == 5 * sizeof (uint32_t));
+
+Gr8ViewportSnapshot
+meta_wayland_surface_get_viewport (const MetaWaylandSurface *surface)
+{
+  return gr8_applied_viewport_snapshot (&surface->viewport.geometry);
+}
+
 int
 meta_wayland_surface_get_width (MetaWaylandSurface *surface)
 {
   if (!surface->buffer)
     return 0;
 
-  if (surface->viewport.has_dst_size)
+  Gr8ViewportSnapshot viewport = meta_wayland_surface_get_viewport (surface);
+
+  if (viewport.has_dst_size)
     {
-      return surface->viewport.dst_width;
+      return viewport.dst_width;
     }
-  else if (surface->viewport.has_src_rect)
+  else if (viewport.has_src_rect)
     {
-      return (int) ceilf (surface->viewport.src_rect.size.width);
+      return (int) ceilf (viewport.src_rect.size.width);
     }
   else
     {
@@ -2513,13 +2478,15 @@ meta_wayland_surface_get_height (MetaWaylandSurface *surface)
   if (!surface->buffer)
     return 0;
 
-  if (surface->viewport.has_dst_size)
+  Gr8ViewportSnapshot viewport = meta_wayland_surface_get_viewport (surface);
+
+  if (viewport.has_dst_size)
     {
-      return surface->viewport.dst_height;
+      return viewport.dst_height;
     }
-  else if (surface->viewport.has_src_rect)
+  else if (viewport.has_src_rect)
     {
-      return (int) ceilf (surface->viewport.src_rect.size.height);
+      return (int) ceilf (viewport.src_rect.size.height);
     }
   else
     {
@@ -2619,11 +2586,13 @@ meta_wayland_surface_try_acquire_scanout (MetaWaylandSurface *surface,
                            view_crtc_height,
                            &crtc_dst_rect);
 
-  if (surface->viewport.has_src_rect)
+  Gr8ViewportSnapshot viewport = meta_wayland_surface_get_viewport (surface);
+
+  if (viewport.has_src_rect)
     {
       int buffer_scale = surface->applied_state.scale;
 
-      src_rect = surface->viewport.src_rect;
+      src_rect = viewport.src_rect;
 
       /* Convert to buffer coordinates */
       src_rect.origin.x *= buffer_scale;

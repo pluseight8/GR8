@@ -43,7 +43,9 @@ jobs:
                 src/tests/meta-test-utils.c src/tests/native-kms-cursor-hotplug.c \
                 src/tests/test-client.c src/tests/test-runner.c \
                 src/tests/wayland-xdg-shell-tests.c \
-                src/wayland/meta-wayland-activation.c src/wayland/meta-wayland-fractional-scale.c \
+                src/wayland/meta-cursor-wayland.c src/wayland/meta-wayland-activation.c \
+                src/wayland/meta-wayland-actor-surface.c src/wayland/meta-wayland-cursor-surface.c \
+                src/wayland/meta-wayland-fractional-scale.c \
                 src/wayland/meta-wayland-gtk-shell.c \
                 src/wayland/meta-wayland-idle-inhibit.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-shell-surface.c \
@@ -342,7 +344,7 @@ jobs:
               client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale \
               wayland-xdg-foreign wayland-xdg-toplevel-tag \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding wayland-idle-inhibit \
-              wayland-xdg-shell wayland-subsurface viewport-tests wayland-x11-interop xwayland || status=1
+              wayland-xdg-shell wayland-subsurface viewport-tests wayland-cursor wayland-x11-interop xwayland || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase geometry-map-after-headless map-after-headless || status=1
             meson test --no-rebuild -C "build/$tree" --print-errorlogs \

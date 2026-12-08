@@ -688,12 +688,15 @@ publication. The affected Mutter 51.1 paths match the maintained
 `gnome-51` tip `a9b9d117e9`.
 
 Rust owns the `wp_viewport` resource binding and its destroy handler,
-sharing the same owner with fractional-scale bindings. Rust validates
-source and destination requests, preserves the 24.8 conversion and error
-priority, then stages updates via the native pending-state adapter. The
-native surface commit still applies the stored geometry. Hence destroying
-the viewport clears the pending viewport for the next `wl_surface.commit`.
-The pinned handlers match maintained `gnome-51` at `a9b9d117e9`.
+using the same type as fractional-scale bindings. It also owns pending and
+applied viewport geometry. Requests keep the 24.8 conversion and native
+error priority. Transaction merge selects the latest source and destination
+independently, and viewport destruction stages both unsets for the next
+commit. Reset clears update flags and retains the raw pending payloads.
+XWayland checks destination presence before normalization and preserves the
+native old-coordinate reads, Rust publication and new-coordinate effects
+in that order. Geometry readers take copied snapshots. The scoped paths
+match maintained `gnome-51` at `a9b9d117e9`.
 
 Rust converts XWayland points and extents between stage and protocol
 coordinates. The native bridge provides the effective scale and an
@@ -1265,7 +1268,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 17466 | 219940 | 7.36% |
+| Mutter core and backends | 17594 | 219916 | 7.41% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
