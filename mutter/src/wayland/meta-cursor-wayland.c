@@ -74,6 +74,7 @@ meta_cursor_wayland_prepare_at (ClutterCursor *cursor,
     {
       int surface_scale;
       float scale;
+      Gr8ViewportSnapshot viewport;
 #ifdef HAVE_XWAYLAND
       MetaXWaylandManager *xwayland_manager =
         &surface->compositor->xwayland_manager;
@@ -84,7 +85,8 @@ meta_cursor_wayland_prepare_at (ClutterCursor *cursor,
 #endif /* HAVE_XWAYLAND */
         surface_scale = surface->applied_state.scale;
 
-      if (surface->viewport.has_dst_size)
+      viewport = meta_wayland_surface_get_viewport (surface);
+      if (viewport.has_dst_size)
         scale = 1.0f;
       else if (meta_backend_is_stage_views_scaled (backend))
         scale = 1.0f / surface_scale;
@@ -95,33 +97,35 @@ meta_cursor_wayland_prepare_at (ClutterCursor *cursor,
       clutter_cursor_set_scale (cursor, scale);
       clutter_cursor_set_transform (cursor, surface->buffer_transform);
 
-      if (surface->viewport.has_src_rect)
+      viewport = meta_wayland_surface_get_viewport (surface);
+      if (viewport.has_src_rect)
         {
           clutter_cursor_set_viewport_src_rect (cursor,
-                                                &surface->viewport.src_rect);
+                                                &viewport.src_rect);
         }
       else
         {
           clutter_cursor_reset_viewport_src_rect (cursor);
         }
 
-      if (surface->viewport.has_dst_size)
+      viewport = meta_wayland_surface_get_viewport (surface);
+      if (viewport.has_dst_size)
         {
           int dst_width;
           int dst_height;
 
           if (meta_backend_is_stage_views_scaled (backend))
             {
-              dst_width = surface->viewport.dst_width;
-              dst_height = surface->viewport.dst_height;
+              dst_width = viewport.dst_width;
+              dst_height = viewport.dst_height;
             }
           else
             {
               float monitor_scale =
                 meta_logical_monitor_get_scale (logical_monitor);
 
-              dst_width = (int) (surface->viewport.dst_width * monitor_scale);
-              dst_height = (int) (surface->viewport.dst_height * monitor_scale);
+              dst_width = (int) (viewport.dst_width * monitor_scale);
+              dst_height = (int) (viewport.dst_height * monitor_scale);
             }
 
           clutter_cursor_set_viewport_dst_size (cursor,

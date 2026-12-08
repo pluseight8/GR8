@@ -534,15 +534,17 @@
   references. Native code still emits the protocol events for each resource.
 - Rust owns xdg-foreign exports and the shared v1/v2 identifier registry.
   Native protocol adapters still notify importers and manage child surfaces.
-- Next action: move committed viewport geometry and its pending updates
-  into Rust while keeping compositor geometry and protocol adapters live.
+- Rust owns pending and applied viewport geometry. The actor, cursor,
+  scanout and XWayland bridge read copies during their native effects.
+- Next action: move Wayland output registry and resource membership into
+  Rust and verify updates, hotplug and output protocol ordering.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.36% |
+| Mutter core and backends | 7.41% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
