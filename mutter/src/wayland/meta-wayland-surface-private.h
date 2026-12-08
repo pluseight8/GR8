@@ -358,17 +358,46 @@ void meta_wayland_surface_state_set_region_resource (MetaWaylandSurfaceState *st
                                                      struct wl_resource      *resource);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  uintptr_t storage[6];
+} Gr8PendingAttachment;
+
+typedef struct
+{
+  int32_t dx;
+  int32_t dy;
+} Gr8PendingAttachmentOffset;
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_attachment_reset (Gr8PendingAttachment *state);
+gboolean gr8_pending_attachment_attached (const Gr8PendingAttachment *state);
+MetaWaylandBuffer * gr8_pending_attachment_buffer (const Gr8PendingAttachment *state);
+Gr8PendingAttachmentOffset gr8_pending_attachment_offset (const Gr8PendingAttachment *state);
+void gr8_pending_attachment_set_offset (Gr8PendingAttachment *state,
+                                        int32_t               dx,
+                                        int32_t               dy);
+void gr8_pending_attachment_unobserve (Gr8PendingAttachment *state);
+void gr8_pending_attachment_clear_buffer (Gr8PendingAttachment *state);
+void gr8_pending_attachment_attach (Gr8PendingAttachment *state,
+                                    MetaWaylandBuffer     *buffer,
+                                    gboolean               has_legacy_offset,
+                                    int32_t                dx,
+                                    int32_t                dy);
+void gr8_pending_attachment_set_texture (Gr8PendingAttachment *state,
+                                         MetaMultiTexture      *texture);
+MetaMultiTexture * gr8_pending_attachment_take_texture (Gr8PendingAttachment *state);
+void gr8_pending_attachment_merge (Gr8PendingAttachment *from,
+                                   Gr8PendingAttachment *to,
+                                   void (*release_buffer) (MetaWaylandBuffer *));
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
 
-  /* wl_surface.attach */
-  gboolean newly_attached;
-  MetaWaylandBuffer *buffer;
-  MetaMultiTexture *texture;
-  gulong buffer_destroy_handler_id;
-  int32_t dx;
-  int32_t dy;
+  /* Rust owns the live attachment; the inline storage has a stable address. */
+  Gr8PendingAttachment attachment;
 
   Gr8PendingBufferMapping buffer_mapping;
 

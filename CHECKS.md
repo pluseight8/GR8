@@ -905,6 +905,18 @@ retirement callback sees the complete pair and can update the live
 slot during merge or clear. The fixture uses synthetic timelines and
 does not exercise physical DRM syncobj submission or signaling.
 
+## Pending Wayland attachments
+
+The [attachment probe](checks/wayland-pending-attachment-parity.rs)
+compares 256 deterministic sequences with the archived Mutter 51.1
+request and state paths. Real GObject signals and weak notifications
+report resource destruction and finalization. The trace covers legacy
+attach and modern offset requests, same-buffer reattachment, an invalid
+offset, resource destruction before and after commit, a null attachment,
+offset-only merges, superseded use counts and texture transfer.
+The fixture uses stand-ins for native import and uses bounded offsets
+within the defined range of the original C arithmetic.
+
 ## Wayland transaction buffer source readiness
 
 The [buffer source probe](checks/wayland-transaction-buffer-sources-parity.rs)

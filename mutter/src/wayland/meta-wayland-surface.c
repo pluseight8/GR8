@@ -409,14 +409,6 @@ meta_wayland_surface_get_buffer (MetaWaylandSurface *surface)
   return surface->buffer;
 }
 
-static void
-pending_buffer_resource_destroyed (MetaWaylandBuffer       *buffer,
-                                   MetaWaylandSurfaceState *pending)
-{
-  g_clear_signal_handler (&pending->buffer_destroy_handler_id, buffer);
-  g_clear_object (&pending->buffer);
-}
-
 static const Gr8SurfaceRegionOps surface_region_ops =
 {
   .create = mtk_region_create,
@@ -432,12 +424,7 @@ static const Gr8SurfaceRegionOps surface_region_ops =
 static void
 meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
 {
-  state->newly_attached = FALSE;
-  g_clear_object (&state->buffer);
-  state->texture = NULL;
-  state->buffer_destroy_handler_id = 0;
-  state->dx = 0;
-  state->dy = 0;
+  gr8_pending_attachment_reset (&state->attachment);
   gr8_pending_buffer_mapping_reset (&state->buffer_mapping);
 
   gr8_pending_surface_regions_init (&state->regions, &surface_region_ops);
@@ -481,15 +468,14 @@ meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
 {
   MetaWaylandFrameCallback *cb, *next;
 
-  g_clear_object (&state->texture);
+  gr8_pending_attachment_set_texture (&state->attachment, NULL);
   gr8_pending_sync_points_clear (&state->sync_points);
   g_clear_object (&state->color_state);
 
   gr8_pending_surface_regions_clear (&state->regions);
   gr8_pending_popup_reposition_clear (&state->popup_reposition);
 
-  g_clear_signal_handler (&state->buffer_destroy_handler_id, state->buffer);
-  g_clear_object (&state->buffer);
+  gr8_pending_attachment_clear_buffer (&state->attachment);
 
   wl_list_for_each_safe (cb, next, &state->frame_callback_list, link)
     wl_resource_destroy (cb->resource);
@@ -512,24 +498,8 @@ void
 meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
                                        MetaWaylandSurfaceState *to)
 {
-  if (from->newly_attached)
-    {
-      if (to->buffer)
-        {
-          g_warn_if_fail (to->buffer_destroy_handler_id == 0);
-          meta_wayland_buffer_dec_use_count (to->buffer);
-          g_object_unref (to->buffer);
-        }
-
-      to->newly_attached = TRUE;
-      to->buffer = g_steal_pointer (&from->buffer);
-
-      g_clear_object (&to->texture);
-      to->texture = g_steal_pointer (&from->texture);
-    }
-
-  to->dx += from->dx;
-  to->dy += from->dy;
+  gr8_pending_attachment_merge (&from->attachment, &to->attachment,
+                                 meta_wayland_buffer_dec_use_count);
 
   wl_list_insert_list (&to->frame_callback_list, &from->frame_callback_list);
   wl_list_init (&from->frame_callback_list);
@@ -779,6 +749,7 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
   MtkRegion *buffer_damage;
   gboolean had_damage = FALSE;
   int old_width, old_height;
+  Gr8PendingAttachmentOffset offset;
 
   old_width = meta_wayland_surface_get_width (surface);
   old_height = meta_wayland_surface_get_height (surface);
@@ -793,15 +764,18 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
     }
   else
     {
-      if (state->newly_attached && surface->unassigned.buffer)
+      if (gr8_pending_attachment_attached (&state->attachment) &&
+          surface->unassigned.buffer)
         {
           meta_wayland_buffer_dec_use_count (surface->unassigned.buffer);
           g_clear_object (&surface->unassigned.buffer);
         }
     }
 
-  if (state->newly_attached)
+  if (gr8_pending_attachment_attached (&state->attachment))
     {
+      MetaWaylandBuffer *buffer;
+
       /* Always release any previously held buffer. If the buffer held is same
        * as the newly attached buffer, we still need to release it here, because
        * wl_surface.attach+commit and wl_buffer.release on the attached buffer
@@ -810,19 +784,22 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
       if (surface->buffer_held)
         meta_wayland_buffer_dec_use_count (surface->buffer);
 
-      g_set_object (&surface->buffer, state->buffer);
+      buffer = gr8_pending_attachment_buffer (&state->attachment);
+      g_set_object (&surface->buffer, buffer);
       g_clear_object (&surface->applied_state.texture);
-      surface->applied_state.texture = g_steal_pointer (&state->texture);
+      surface->applied_state.texture =
+        gr8_pending_attachment_take_texture (&state->attachment);
 
       /* If the newly attached buffer is going to be accessed directly without
        * making a copy, such as an EGL buffer, mark it as in-use don't release
        * it until is replaced by a subsequent wl_surface.commit or when the
        * wl_surface is destroyed.
        */
+      buffer = gr8_pending_attachment_buffer (&state->attachment);
       surface->buffer_held =
-        (state->buffer &&
-         (state->buffer->type != META_WAYLAND_BUFFER_TYPE_SHM &&
-          state->buffer->type != META_WAYLAND_BUFFER_TYPE_SINGLE_PIXEL));
+        (buffer &&
+         (buffer->type != META_WAYLAND_BUFFER_TYPE_SHM &&
+          buffer->type != META_WAYLAND_BUFFER_TYPE_SINGLE_PIXEL));
     }
 
   if (gr8_pending_schedule_fifo (&state->schedule) & GR8_PENDING_FIFO_BARRIER)
@@ -889,8 +866,9 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
       had_damage = TRUE;
     }
 
-  surface->offset_x += state->dx;
-  surface->offset_y += state->dy;
+  offset = gr8_pending_attachment_offset (&state->attachment);
+  surface->offset_x += offset.dx;
+  surface->offset_y += offset.dy;
 
   gr8_pending_surface_regions_apply (&state->regions,
                                      &surface->opaque_region,
@@ -923,17 +901,20 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
     }
   else
     {
+      MetaWaylandBuffer *buffer;
+
       wl_list_insert_list (surface->unassigned.pending_frame_callback_list.prev,
                            &state->frame_callback_list);
       wl_list_init (&state->frame_callback_list);
 
-      if (state->buffer)
+      buffer = gr8_pending_attachment_buffer (&state->attachment);
+      if (buffer)
         {
           /* The need to keep the wl_buffer from being released depends on what
            * role the surface is given. That means we need to also keep a use
            * count for wl_buffer's that are used by unassigned wl_surface's.
            */
-          surface->unassigned.buffer = g_object_ref (state->buffer);
+          surface->unassigned.buffer = g_object_ref (buffer);
           meta_wayland_buffer_inc_use_count (surface->unassigned.buffer);
         }
     }
@@ -945,8 +926,8 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
    * state, to prevent meta_wayland_transaction_entry_destroy from decreasing
    * the use count.
    */
-  if (state->newly_attached && surface->buffer_held)
-    g_clear_object (&state->buffer);
+  if (gr8_pending_attachment_attached (&state->attachment) && surface->buffer_held)
+    gr8_pending_attachment_clear_buffer (&state->attachment);
 
   g_signal_emit (state,
                  surface_state_signals[SURFACE_STATE_SIGNAL_APPLIED],
@@ -991,7 +972,7 @@ static void
 meta_wayland_surface_commit (MetaWaylandSurface *surface)
 {
   MetaWaylandSurfaceState *pending = surface->pending_state;
-  MetaWaylandBuffer *buffer = pending->buffer;
+  MetaWaylandBuffer *buffer = gr8_pending_attachment_buffer (&pending->attachment);
   MetaWaylandTransaction *transaction;
   MetaWaylandSurface *subsurface_surface;
   MetaWaylandSyncPoint *release_point =
@@ -1011,8 +992,7 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
     {
       g_autoptr (GError) error = NULL;
 
-      g_clear_signal_handler (&pending->buffer_destroy_handler_id,
-                              buffer);
+      gr8_pending_attachment_unobserve (&pending->attachment);
 
       if (!meta_wayland_buffer_is_realized (buffer))
         meta_wayland_buffer_realize (buffer);
@@ -1030,14 +1010,15 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
           return;
         }
 
-      pending->texture = g_object_ref (surface->committed_state.texture);
+      gr8_pending_attachment_set_texture (&pending->attachment,
+                                          surface->committed_state.texture);
 
       if (release_point)
         g_ptr_array_add (buffer->release_points, g_object_ref (release_point));
 
       meta_wayland_buffer_inc_use_count (buffer);
     }
-  else if (pending->newly_attached)
+  else if (gr8_pending_attachment_attached (&pending->attachment))
     {
       g_clear_object (&surface->committed_state.texture);
     }
@@ -1147,45 +1128,27 @@ wl_surface_attach (struct wl_client   *client,
   MetaWaylandCompositor *compositor = surface->compositor;
   MetaWaylandSurfaceState *pending = surface->pending_state;
   MetaWaylandBuffer *buffer;
+  gboolean has_legacy_offset;
 
   if (buffer_resource)
     buffer = meta_wayland_buffer_from_resource (compositor, buffer_resource);
   else
     buffer = NULL;
 
-  if (surface->pending_state->buffer)
+  gr8_pending_attachment_unobserve (&pending->attachment);
+
+  has_legacy_offset = wl_resource_get_version (surface_resource) <
+                      WL_SURFACE_OFFSET_SINCE_VERSION;
+  if (!has_legacy_offset && (dx != 0 || dy != 0))
     {
-      g_clear_signal_handler (&pending->buffer_destroy_handler_id,
-                              pending->buffer);
+      wl_resource_post_error (surface_resource,
+                              WL_SURFACE_ERROR_INVALID_OFFSET,
+                              "Attaching with an offset is no longer allowed");
+      return;
     }
 
-  if (wl_resource_get_version (surface_resource) >=
-      WL_SURFACE_OFFSET_SINCE_VERSION)
-    {
-      if (dx != 0 || dy != 0)
-        {
-          wl_resource_post_error (surface_resource,
-                                  WL_SURFACE_ERROR_INVALID_OFFSET,
-                                  "Attaching with an offset is no longer allowed");
-          return;
-        }
-    }
-  else
-    {
-      pending->dx = dx;
-      pending->dy = dy;
-    }
-
-  pending->newly_attached = TRUE;
-  g_set_object (&pending->buffer, buffer);
-
-  if (buffer)
-    {
-      pending->buffer_destroy_handler_id =
-        g_signal_connect (buffer, "resource-destroyed",
-                          G_CALLBACK (pending_buffer_resource_destroyed),
-                          pending);
-    }
+  gr8_pending_attachment_attach (&pending->attachment, buffer,
+                                  has_legacy_offset, dx, dy);
 }
 
 static void
@@ -1377,8 +1340,7 @@ wl_surface_offset (struct wl_client   *client,
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
   MetaWaylandSurfaceState *pending = surface->pending_state;
 
-  pending->dx = dx;
-  pending->dy = dy;
+  gr8_pending_attachment_set_offset (&pending->attachment, dx, dy);
 }
 
 static const struct wl_surface_interface meta_wayland_wl_surface_interface = {

@@ -99,7 +99,7 @@ fn operations(actor: &str, cursor: &str, port: bool) -> String {
         ("actor_emit", actor, "meta_wayland_actor_surface_emit_frame_callbacks", "  while (!wl_list_empty", "  gr8_wayland_frame_callbacks_drain", ""),
         ("actor_dispose", actor, "meta_wayland_actor_surface_dispose", "  wl_list_for_each_safe", "  gr8_wayland_frame_callbacks_drain", "\n\n  G_OBJECT_CLASS"),
         ("cursor_assign", cursor, "meta_wayland_cursor_surface_assigned", "  wl_list_insert_list", "  gr8_wayland_frame_callbacks_take", ""),
-        ("cursor_queue", cursor, "meta_wayland_cursor_surface_apply_state", "  if (!wl_list_empty (&pending->frame_callback_list))", "  if (gr8_wayland_frame_callbacks_take", "\n\n  if (pending->newly_attached"),
+        ("cursor_queue", cursor, "meta_wayland_cursor_surface_apply_state", "  if (!wl_list_empty (&pending->frame_callback_list))", "  if (gr8_wayland_frame_callbacks_take", "\n\n  if ("),
         ("cursor_emit", cursor, "on_cursor_painted", "  while (!wl_list_empty", "  gr8_wayland_frame_callbacks_drain", "\n\n  meta_wayland_presentation_time"),
         ("cursor_dispose", cursor, "meta_wayland_cursor_surface_dispose", "  wl_list_for_each_safe", "  gr8_wayland_frame_callbacks_drain", "\n\n  meta_wayland_cursor_surface_set_renderer"),
     ]

@@ -31,6 +31,8 @@ mod gtk_shell_resources;
 mod wayland_output_bindings;
 #[path = "../wayland/output-index.rs"]
 mod wayland_output_index;
+#[path = "../wayland/pending-attachment.rs"]
+mod pending_attachment;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
 #[path = "../wayland/pending-sync-points.rs"]

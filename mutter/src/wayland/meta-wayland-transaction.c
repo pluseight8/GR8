@@ -415,7 +415,8 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
     {
       if (entry && entry->state)
         {
-          MetaWaylandBuffer *buffer = entry->state->buffer;
+          MetaWaylandBuffer *buffer =
+            gr8_pending_attachment_buffer (&entry->state->attachment);
           MetaWaylandSyncPoint *acquire_point =
             gr8_pending_sync_points_snapshot (&entry->state->sync_points).acquire;
           int64_t target_time_us;
@@ -508,8 +509,11 @@ meta_wayland_transaction_entry_free (MetaWaylandTransactionEntry *entry)
 {
   if (entry->state)
     {
-      if (entry->state->buffer)
-        meta_wayland_buffer_dec_use_count (entry->state->buffer);
+      MetaWaylandBuffer *buffer =
+        gr8_pending_attachment_buffer (&entry->state->attachment);
+
+      if (buffer)
+        meta_wayland_buffer_dec_use_count (buffer);
 
       g_clear_object (&entry->state);
     }

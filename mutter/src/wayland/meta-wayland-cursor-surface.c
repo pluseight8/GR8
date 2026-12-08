@@ -125,7 +125,7 @@ meta_wayland_cursor_surface_pre_apply_state (MetaWaylandSurfaceRole  *surface_ro
   MetaWaylandCursorSurfacePrivate *priv =
     meta_wayland_cursor_surface_get_instance_private (cursor_surface);
 
-  if (pending->newly_attached && priv->buffer)
+  if (gr8_pending_attachment_attached (&pending->attachment) && priv->buffer)
     {
       meta_wayland_buffer_dec_use_count (priv->buffer);
       g_clear_object (&priv->buffer);
@@ -169,9 +169,12 @@ meta_wayland_cursor_surface_apply_state (MetaWaylandSurfaceRole  *surface_role,
   MetaWaylandCursorSurfacePrivate *priv =
     meta_wayland_cursor_surface_get_instance_private (cursor_surface);
 
-  if (pending->buffer)
+  MetaWaylandBuffer *buffer = gr8_pending_attachment_buffer (&pending->attachment);
+  Gr8PendingAttachmentOffset offset;
+
+  if (buffer)
     {
-      priv->buffer = g_object_ref (pending->buffer);
+      priv->buffer = g_object_ref (buffer);
       meta_wayland_buffer_inc_use_count (priv->buffer);
     }
 
@@ -180,14 +183,15 @@ meta_wayland_cursor_surface_apply_state (MetaWaylandSurfaceRole  *surface_role,
                                         TRUE) == GR8_FRAME_CALLBACKS_FIRST)
     meta_wayland_cursor_schedule_update (surface_role);
 
-  if (pending->newly_attached &&
+  if (gr8_pending_attachment_attached (&pending->attachment) &&
       (gr8_pending_surface_regions_get_damage (&pending->regions, NULL, NULL) ||
        !priv->buffer))
     update_cursor_sprite_texture (META_WAYLAND_CURSOR_SURFACE (surface_role));
 
+  offset = gr8_pending_attachment_offset (&pending->attachment);
   meta_wayland_cursor_surface_set_hotspot (META_WAYLAND_CURSOR_SURFACE (surface_role),
-                                           priv->hot_x - pending->dx,
-                                           priv->hot_y - pending->dy);
+                                           priv->hot_x - offset.dx,
+                                           priv->hot_y - offset.dy);
 }
 
 static gboolean

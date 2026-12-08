@@ -587,6 +587,9 @@
   source probe is registered in CI. It uses pinned Mtk for both paths and
   compares native default-region diagnostics. The compositor still applies
   renderer damage and owns the applied region fields.
+- Rust owns pending Wayland buffer attachment references, destruction
+  observation, texture transfer and offsets. Native buffer import and
+  use-count actions remain at the protocol and transaction boundary.
 - Continue pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
@@ -594,7 +597,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.60% |
+| Mutter core and backends | 8.70% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

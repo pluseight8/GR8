@@ -834,6 +834,19 @@ discarded frames. That path needs the maintained Clutter/Cogl
 frame-discarded signal, which is absent from the pinned renderer. The
 scheduled queue uses Mutter 51.1's original behavior.
 
+Rust owns each pending surface attachment, including the strong buffer
+and texture references, the exact buffer resource destroy observer, and
+the pending offset. Reset disconnects before releasing the buffer, and
+commit disconnects before importing it. An attachment to a null or
+destroyed resource still replaces the queued buffer. A synchronized merge
+transfers the incoming references and releases the superseded committed
+use before dropping the old references. Native code still validates the
+protocol requests, imports and applies textures, and accounts for buffer
+use and release. The attachment paths include the ownership correction
+from `a164c54e63` in both the Mutter 51.1 pin and maintained
+`gnome-51` at `a9b9d117e9`. Rust defines the pending offset merge as
+32-bit wrapping when the sum exceeds the signed range.
+
 Rust owns the pending buffer scale and transform and the surface's applied
 mapping and committed client scale. Synchronized transactions merge scale
 and transform independently. The committed scale is recorded before
@@ -1448,7 +1461,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20708 | 220028 | 8.60% |
+| Mutter core and backends | 20974 | 220036 | 8.70% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
