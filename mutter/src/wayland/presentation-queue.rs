@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Mutter 51.1 scheduled presentation feedback. See meta-wayland-presentation-time.c.
 
+use super::wayland_frame_callback_surfaces::ReadySurfaces;
 use std::cell::Cell;
 use std::ffi::{c_int, c_uint, c_void};
 use std::mem::MaybeUninit;
@@ -14,6 +15,7 @@ type Hash = unsafe extern "C" fn(*const c_void) -> c_uint;
 type Equal = unsafe extern "C" fn(*const c_void, *const c_void) -> c_int;
 type Notify = unsafe extern "C" fn(Handle);
 type Present = unsafe extern "C" fn(Handle, Handle);
+type FeedbackForView = unsafe extern "C" fn(Handle, Handle) -> *mut List;
 
 // GLib specifies these storage fields in ghash.h and initializes them itself.
 #[repr(C)]
@@ -54,6 +56,7 @@ unsafe extern "C" {
 struct PresentationQueue {
     views: Cell<Handle>,
     epoch: Cell<u64>,
+    surfaces: ReadySurfaces,
     discard: Notify,
 }
 
@@ -122,8 +125,58 @@ unsafe extern "C" fn gr8_presentation_queue_new(discard: Notify) -> *mut Present
     Box::into_raw(Box::new(PresentationQueue {
         views: Cell::new(new_views()),
         epoch: Cell::new(0),
+        surfaces: ReadySurfaces::default(),
         discard,
     }))
+}
+
+/// # Safety
+/// The live surface unregisters before disposal on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_queue_add_surface(
+    queue: &PresentationQueue,
+    surface: Handle,
+) {
+    queue.surfaces.add(surface);
+}
+
+/// # Safety
+/// The compositor lends its live queue on the owning thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_queue_remove_surface(
+    queue: &PresentationQueue,
+    surface: Handle,
+) {
+    queue.surfaces.remove(surface);
+}
+
+/// # Safety
+/// The caller pins the compositor and stage view until this paint returns.
+/// The callback returns an exclusive pending list borrowed from its pinned
+/// surface, or null when the view is ineligible.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_queue_after_paint(
+    queue: &PresentationQueue,
+    view: Handle,
+    counter: i64,
+    pending_for_view: FeedbackForView,
+) {
+    let epoch = queue.epoch.get();
+    // SAFETY: Create the inherited empty frame before testing surfaces. The
+    // dispatcher pins each surface and revalidates its membership before splice.
+    unsafe {
+        gr8_presentation_queue_take(queue, view, counter, ptr::null_mut());
+        queue.surfaces.dispatch(
+            |surface| {
+                if queue.epoch.get() != epoch {
+                    return None;
+                }
+                let pending = pending_for_view(surface, view);
+                (queue.epoch.get() == epoch && !pending.is_null()).then_some(pending)
+            },
+            |_, pending| gr8_presentation_queue_take(queue, view, counter, pending),
+        );
+    }
 }
 
 /// # Safety
