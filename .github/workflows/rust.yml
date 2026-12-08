@@ -43,7 +43,7 @@ jobs:
                 src/tests/test-client.c src/tests/test-runner.c \
                 src/tests/wayland-xdg-shell-tests.c \
                 src/wayland/meta-wayland-activation.c src/wayland/meta-wayland-gtk-shell.c \
-                src/wayland/meta-wayland-pointer-constraints.c \
+                src/wayland/meta-wayland-idle-inhibit.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-shell-surface.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-xdg-shell.c \
@@ -95,6 +95,7 @@ jobs:
             checks/gtk-shell-startup-parity.rs mutter/src/wayland/gtk-shell-startup.rs \
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
             checks/wayland-suspend-observation-parity.rs \
+            checks/wayland-idle-inhibition-parity.rs mutter/src/wayland/idle-inhibition.rs \
             checks/window-dispatch-parity.rs \
             checks/startup-sequence-parity.rs checks/startup-sequence-state-parity.rs \
             checks/sticky-focus-parity.rs \
@@ -253,7 +254,8 @@ jobs:
             display-wayland-window display-window-queue display-window-stamp drag-tile-preview \
             focus-activation focus-appearance focus-selection gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition startup-sequence sticky-focus \
-            wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
+            wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-configure-queue wayland-configure-snapshots \
+            wayland-idle-inhibition wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
@@ -328,7 +330,7 @@ jobs:
               strut-changes strut-monitor-changes unfullscreen-strut-change drag-workarea-invalidation \
               xwayland-resize-work-area restore-cross-monitor \
               client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale wayland-xdg-toplevel-tag \
-              wayland-fullscreen wayland-fractional-scale wayland-stable-rounding \
+              wayland-fullscreen wayland-fractional-scale wayland-stable-rounding wayland-idle-inhibit \
               wayland-xdg-shell wayland-subsurface viewport-tests wayland-x11-interop xwayland || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase geometry-map-after-headless map-after-headless || status=1

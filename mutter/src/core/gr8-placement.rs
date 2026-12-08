@@ -67,6 +67,8 @@ mod workspace_switch;
 mod xdg_toplevel_size_hints;
 #[path = "../wayland/activation-dispatch.rs"]
 mod wayland_activation_dispatch;
+#[path = "../wayland/idle-inhibition.rs"]
+mod wayland_idle_inhibition;
 #[path = "../wayland/gtk-shell-startup.rs"]
 mod gtk_shell_startup;
 #[path = "../wayland/window-geometry-scale.rs"]

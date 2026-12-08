@@ -769,6 +769,17 @@ or empty IDs, Latin-1 bytes and both workaround preference values. The
 paired XWayland group session also checks the actual leader ID, the legacy
 client-supplied ID and a leader without an ID through Mutter's X11 logs.
 
+## Wayland idle inhibition
+
+The [archived-source probe](checks/wayland-idle-inhibition-parity.rs) compares
+1,024 seeded sequences and four directed cases. It checks actor visibility,
+resource teardown during proxy creation and inhibition, pending visibility
+changes, full-width cookies, and cancelled proxy creation. The native
+adapters share the fixture's asynchronous service model and GVariant
+payloads. A weak GObject observation separately verifies that successful
+retirement releases GR8's session proxy. The paired `wayland-idle-inhibit`
+suite runs Mutter's instant-destroy client against both compositors.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the
