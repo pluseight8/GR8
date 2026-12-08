@@ -741,6 +741,14 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
 #endif
 }
 
+static gboolean
+surface_has_fifo_frame_clock (MetaWaylandSurface *surface)
+{
+  MetaSurfaceActor *actor = meta_wayland_surface_get_actor (surface);
+
+  return actor && clutter_actor_pick_frame_clock (CLUTTER_ACTOR (actor), NULL);
+}
+
 void
 meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
                                   MetaWaylandSurfaceState *state)
@@ -802,7 +810,8 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
           buffer->type != META_WAYLAND_BUFFER_TYPE_SINGLE_PIXEL));
     }
 
-  if (gr8_pending_schedule_fifo (&state->schedule) & GR8_PENDING_FIFO_BARRIER)
+  if (gr8_pending_schedule_arm_barrier (&state->schedule, surface,
+                                       surface_has_fifo_frame_clock))
     {
       surface->fifo_barrier = TRUE;
       meta_wayland_compositor_add_barrier_surface (surface->compositor,

@@ -50,6 +50,19 @@ fn compile_fixture() -> CString {
         "{HEADER}\nstatic void ref_reset (MetaWaylandSurfaceState *state) {{\n  state->has_target_time = FALSE;\n  state->fifo_wait = FALSE;{reset}\n}}\n\
          static void ref_merge (MetaWaylandSurfaceState *from, MetaWaylandSurfaceState *to) {{\n{UPSTREAM_TARGET_MERGE}\n  if (from->fifo_wait){merge}\n}}\n"
     );
+    let frame_clock = block(
+        &port,
+        "static gboolean\nsurface_has_fifo_frame_clock (",
+        "\n}\n",
+    );
+    let arm = block(&port, "  if (gr8_pending_schedule_arm_barrier ", "\n    }");
+    let ref_arm = block(&surface, "  if (state->fifo_barrier)", "\n    }");
+    let params = "MetaWaylandSurfaceState *state, MetaWaylandSurface *surface";
+    code.push_str(&format!(
+        "static gboolean surface_has_fifo_frame_clock ({frame_clock}\n}}\n\
+         static void ref_arm ({params}) {{\n  if (state->fifo_barrier){ref_arm}\n    }}\n}}\n\
+         static void port_arm ({params}) {{\n  if (gr8_pending_schedule_arm_barrier {arm}\n    }}\n}}\n"
+    ));
     for (prefix, reference) in [("ref_", true), ("port_", false)] {
         for (file, names) in [
             ("fifo", &["set_barrier", "wait_barrier"][..]),
@@ -136,6 +149,7 @@ fn compile_fixture() -> CString {
 
 fn main() {
     type Run = unsafe extern "C" fn(c_int, u32, u32, u32, u32) -> c_int;
+    type Arm = unsafe extern "C" fn(c_int, c_int, c_int) -> c_int;
     let library = compile_fixture();
     // SAFETY: The library was just built, and probe_step has the signature above.
     unsafe {
@@ -144,6 +158,21 @@ fn main() {
         let symbol = dlsym(handle, c"probe_step".as_ptr());
         assert!(!symbol.is_null());
         let run = std::mem::transmute::<*mut c_void, Run>(symbol);
+        let arm = dlsym(handle, c"probe_arm_barrier".as_ptr());
+        assert!(!arm.is_null());
+        let arm = std::mem::transmute::<*mut c_void, Arm>(arm);
+        for requested in [0, 1] {
+            for actor in [0, 1] {
+                for clock in [0, 1] {
+                    // The pinned implementation publishes whenever requested.
+                    // Maintained Mutter also requires an actor and a frame clock.
+                    assert_eq!(
+                        arm(requested, actor, clock),
+                        requested | ((requested & actor & clock) << 1),
+                    );
+                }
+            }
+        }
 
         assert_eq!(run(0, 0, 0, 0, 0), 0);
         assert_eq!(run(6, 0, 0, 0, 0), 0, "timestamp zero");
@@ -215,10 +244,12 @@ const UPSTREAM_TARGET_MERGE: &str = r#"
 // Extracted inherited C is executed against the real Rust object.
 const HEADER: &str = r#"
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 #define FALSE 0
 #define TRUE 1
 #define g_assert_not_reached() assert(0)
+typedef int gboolean;
 typedef struct { uint64_t storage[2]; } Gr8PendingSchedule;
 enum { GR8_PENDING_FIFO_BARRIER = 1, GR8_PENDING_FIFO_WAIT = 2 };
 enum { GR8_PENDING_TARGET_ACCEPTED, GR8_PENDING_TARGET_EXISTS, GR8_PENDING_TARGET_INVALID };
@@ -230,7 +261,12 @@ typedef struct {
   int64_t target_time_us;
   Gr8PendingSchedule schedule;
 } MetaWaylandSurfaceState;
-typedef MetaWaylandSurfaceState MetaWaylandSurface;
+typedef struct {
+  MetaWaylandSurfaceState *pending;
+  unsigned *compositor;
+  int has_actor, has_clock, fifo_barrier;
+} MetaWaylandSurface;
+typedef MetaWaylandSurface MetaSurfaceActor;
 typedef struct { MetaWaylandSurface *surface; } MetaWaylandFifoSurface, MetaWaylandCommitTimerSurface;
 struct wl_client;
 struct wl_resource { void *data; unsigned error; };
@@ -240,18 +276,43 @@ extern void gr8_pending_schedule_reset (Gr8PendingSchedule *);
 extern void gr8_pending_schedule_merge (const Gr8PendingSchedule *, Gr8PendingSchedule *);
 extern void gr8_pending_schedule_update_fifo (Gr8PendingSchedule *, unsigned, unsigned);
 extern unsigned gr8_pending_schedule_fifo (const Gr8PendingSchedule *);
+extern int gr8_pending_schedule_arm_barrier (const Gr8PendingSchedule *,
+                                             MetaWaylandSurface *,
+                                             int (*) (MetaWaylandSurface *));
 extern int gr8_pending_schedule_set_target (Gr8PendingSchedule *, uint32_t, uint32_t, uint32_t);
 extern int gr8_pending_schedule_target (const Gr8PendingSchedule *, int64_t *);
 #define wl_resource_get_user_data(resource) ((resource)->data)
 #define wl_resource_post_error(resource, code, message) ((void) ((resource)->error = (code)))
-#define meta_wayland_surface_get_pending_state(surface) (surface)
+#define meta_wayland_surface_get_pending_state(surface) ((surface)->pending)
+#define CLUTTER_ACTOR(actor) (actor)
+#define meta_wayland_surface_get_actor(surface) ((surface)->has_actor ? (surface) : NULL)
+#define clutter_actor_pick_frame_clock(actor, hint) ((actor)->has_clock ? (actor) : NULL)
+#define meta_wayland_compositor_add_barrier_surface(compositor, surface) (++*(compositor))
 "#;
 
 const DRIVER: &str = r#"
+int probe_arm_barrier (int requested, int has_actor, int has_clock)
+{
+  unsigned publications[2] = { 0 };
+  MetaWaylandSurface reference = { NULL, &publications[0], has_actor, has_clock, 0 };
+  MetaWaylandSurface port = { NULL, &publications[1], has_actor, has_clock, 0 };
+  MetaWaylandSurfaceState state = { .fifo_barrier = requested };
+  gr8_pending_schedule_init (&state.schedule);
+  if (requested)
+    gr8_pending_schedule_update_fifo (&state.schedule, GR8_PENDING_FIFO_BARRIER, 0);
+  ref_arm (&state, &reference);
+  port_arm (&state, &port);
+  assert (publications[0] == (unsigned) reference.fifo_barrier);
+  assert (publications[1] == (unsigned) port.fifo_barrier);
+  return reference.fifo_barrier | (port.fifo_barrier << 1);
+}
+
 int probe_step (int operation, uint32_t index, uint32_t hi, uint32_t lo, uint32_t ns)
 {
   static MetaWaylandSurfaceState reference[2], port[2];
-  MetaWaylandFifoSurface ref_target = { &reference[index] }, port_target = { &port[index] };
+  MetaWaylandSurface ref_surface = { .pending = &reference[index] };
+  MetaWaylandSurface port_surface = { .pending = &port[index] };
+  MetaWaylandFifoSurface ref_target = { &ref_surface }, port_target = { &port_surface };
   struct wl_resource ref_resource = { &ref_target, 0 }, port_resource = { &port_target, 0 };
   if (operation == 0)
     for (unsigned i = 0; i < 2; i++)

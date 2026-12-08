@@ -275,6 +275,9 @@ void gr8_pending_schedule_update_fifo (Gr8PendingSchedule *schedule,
                                        unsigned int       set,
                                        unsigned int       clear);
 unsigned int gr8_pending_schedule_fifo (const Gr8PendingSchedule *schedule);
+gboolean gr8_pending_schedule_arm_barrier (const Gr8PendingSchedule *schedule,
+                                           MetaWaylandSurface       *surface,
+                                           gboolean (*has_frame_clock) (MetaWaylandSurface *));
 int gr8_pending_schedule_set_target (Gr8PendingSchedule *schedule,
                                     uint32_t            seconds_hi,
                                     uint32_t            seconds_lo,

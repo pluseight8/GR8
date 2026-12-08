@@ -2,10 +2,10 @@
 
 ## Current checkpoint
 
-- Previous hosted-green checkpoint: `bd9b504418207e03e6016f88035aa6e8c4eaf8f5`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48052655114)
-  passed both jobs for committed surface chains, buffer sources,
-  transaction retirement and native readiness dispatch.
+- Previous hosted-green checkpoint: `f3cb51970b8baaa81ec829b0d2c8f750f3c88c05`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48057630129)
+  passed both jobs for pending timing, synchronization, regions and
+  attachment ownership.
 - Display State Ownership is the active stage. Window and workspace
   lifecycle work continues at the display, compositor and shell boundaries.
 - Completed: workspace manager layout and three generations, work-area cache
@@ -578,6 +578,9 @@
   exact registrations around native readiness and application effects.
 - Rust owns pending Wayland FIFO and commit timestamps, including
   request validation and the maintained timestamp reset and merge fix.
+- FIFO publication requires a current actor frame clock, matching the
+  maintained guard. A headless comparative fixture checks the guard
+  independently of the visible presentation tests.
 - Pending Wayland acquire and release points now belong to one Rust
   owner. The archived ownership comparison and the native test matrix
   are configured in CI. Physical DRM synchronization still needs
@@ -597,7 +600,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.70% |
+| Mutter core and backends | 8.71% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

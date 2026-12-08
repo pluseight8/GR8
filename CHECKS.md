@@ -893,6 +893,9 @@ Directed cases cover duplicate and invalid timestamps, destroyed surfaces,
 zero, timestamp wrapping, reset followed by a new timestamp and merges
 between timed and untimed states. The live timed transaction probe above
 checks the common presentation order on both builds.
+The same probe compares all combinations of a FIFO request, actor and
+frame clock with the 51.1 publication block. It asserts the intentional
+publication difference from maintained commit `f4154ec260` separately.
 
 ## Pending Wayland explicit synchronization
 

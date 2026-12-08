@@ -733,6 +733,9 @@ Maintained `gnome-51` commit `55b4d95a85` is ported separately from
 ownership. Reset clears the explicit target, and merging cached states
 keeps the later of two explicit timestamps. The unpatched 51.1
 reference retains a target on reset and ignores source targets on merge.
+Maintained commit `f4154ec260` also limits FIFO publication to surfaces
+with an actor frame clock. Rust applies the guard at the publication
+point, and the native adapter queries the surface's current actor.
 
 Rust owns the ordered committed transaction chain for each surface. A
 transaction pins its entry surfaces while the queue stores borrowed
@@ -1461,7 +1464,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20974 | 220036 | 8.70% |
+| Mutter core and backends | 20988 | 220046 | 8.71% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

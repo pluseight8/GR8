@@ -2,7 +2,7 @@
 // Pending surface FIFO and commit timing state from Mutter 51.1.
 // Upstream notices remain in the native Wayland protocol adapters.
 
-use core::ffi::{c_int, c_uint};
+use core::ffi::{c_int, c_uint, c_void};
 
 const BARRIER: u64 = 1;
 const WAIT: u64 = 2;
@@ -64,6 +64,21 @@ unsafe extern "C" fn gr8_pending_schedule_update_fifo(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_pending_schedule_fifo(schedule: &PendingSchedule) -> c_uint {
     (schedule.flags & FIFO) as c_uint
+}
+
+/// # Safety
+/// Both objects are live on the compositor thread. The adapter borrows
+/// the surface while checking its actor's frame clock.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_schedule_arm_barrier(
+    schedule: *const PendingSchedule,
+    surface: *mut c_void,
+    has_frame_clock: unsafe extern "C" fn(*mut c_void) -> c_int,
+) -> c_int {
+    // SAFETY: The compositor lends this initialized pending schedule.
+    let requested = unsafe { (*schedule).flags & BARRIER != 0 };
+    // SAFETY: The surface is live and no borrow of the schedule spans the call.
+    c_int::from(requested && unsafe { has_frame_clock(surface) != 0 })
 }
 
 /// # Safety
