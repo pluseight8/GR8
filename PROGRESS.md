@@ -523,6 +523,8 @@
   publication order.
 - Rust owns viewport bindings and request validation. The native commit
   applies pending source and destination geometry in its original phase.
+- Rust owns idle inhibition request phases, the session proxy reference
+  and the cookie. Native code still provides the GIO and Wayland effects.
 - Next action: move the activation token commit state and native observer
   lifetime into Rust with the existing Wayland resource adapters.
 
@@ -531,7 +533,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.09% |
+| Mutter core and backends | 7.16% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
