@@ -543,6 +543,8 @@
   and v2. Native code still performs role checks and transient effects.
 - Rust owns presentation frame sequences and wire metadata. The archive
   and paired wire fixtures cover versioned feedback and output events.
+- Rust owns ready Wayland frame callback queues on actor and cursor
+  roles. Native pending lists hand off their existing intrusive nodes.
 - Next action: move the Wayland output index and its hotplug retirement
   into Rust.
 
@@ -551,7 +553,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.63% |
+| Mutter core and backends | 7.69% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

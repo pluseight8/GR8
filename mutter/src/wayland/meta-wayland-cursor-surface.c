@@ -27,6 +27,7 @@
 #include "core/boxes-private.h"
 #include "wayland/meta-cursor-wayland.h"
 #include "wayland/meta-wayland-buffer.h"
+#include "wayland/meta-wayland-frame-callbacks-private.h"
 #include "wayland/meta-wayland-presentation-time-private.h"
 #include "wayland/meta-wayland-private.h"
 
@@ -39,7 +40,7 @@ struct _MetaWaylandCursorSurfacePrivate
   MetaCursorWayland *cursor_sprite;
   MetaCursorRenderer *cursor_renderer;
   MetaWaylandBuffer *buffer;
-  struct wl_list frame_callbacks;
+  Gr8WaylandFrameCallbacks frame_callbacks;
   gulong cursor_painted_handler_id;
 };
 
@@ -110,9 +111,9 @@ meta_wayland_cursor_surface_assigned (MetaWaylandSurfaceRole *surface_role)
   MetaWaylandCursorSurfacePrivate *priv =
     meta_wayland_cursor_surface_get_instance_private (cursor_surface);
 
-  wl_list_insert_list (&priv->frame_callbacks,
-                       &surface->unassigned.pending_frame_callback_list);
-  wl_list_init (&surface->unassigned.pending_frame_callback_list);
+  gr8_wayland_frame_callbacks_take (&priv->frame_callbacks,
+                                    &surface->unassigned.pending_frame_callback_list,
+                                    TRUE);
 }
 
 static void
@@ -174,17 +175,10 @@ meta_wayland_cursor_surface_apply_state (MetaWaylandSurfaceRole  *surface_role,
       meta_wayland_buffer_inc_use_count (priv->buffer);
     }
 
-  if (!wl_list_empty (&pending->frame_callback_list))
-    {
-      gboolean was_empty = wl_list_empty (&priv->frame_callbacks);
-
-      wl_list_insert_list (&priv->frame_callbacks,
-                           &pending->frame_callback_list);
-      wl_list_init (&pending->frame_callback_list);
-
-      if (was_empty)
-        meta_wayland_cursor_schedule_update (surface_role);
-    }
+  if (gr8_wayland_frame_callbacks_take (&priv->frame_callbacks,
+                                        &pending->frame_callback_list,
+                                        TRUE) == GR8_FRAME_CALLBACKS_FIRST)
+    meta_wayland_cursor_schedule_update (surface_role);
 
   if (pending->newly_attached &&
       ((!mtk_region_is_empty (pending->surface_damage) ||
@@ -266,10 +260,10 @@ meta_wayland_cursor_surface_dispose (GObject *object)
     META_WAYLAND_CURSOR_SURFACE (object);
   MetaWaylandCursorSurfacePrivate *priv =
     meta_wayland_cursor_surface_get_instance_private (cursor_surface);
-  MetaWaylandFrameCallback *cb, *next;
 
-  wl_list_for_each_safe (cb, next, &priv->frame_callbacks, link)
-    wl_resource_destroy (cb->resource);
+  gr8_wayland_frame_callbacks_drain (&priv->frame_callbacks, 0, NULL,
+                                     wl_resource_add_destroy_listener,
+                                     wl_resource_destroy);
 
   meta_wayland_cursor_surface_set_renderer (cursor_surface, NULL);
   g_clear_object (&priv->cursor_sprite);
@@ -322,7 +316,7 @@ meta_wayland_cursor_surface_init (MetaWaylandCursorSurface *role)
   MetaWaylandCursorSurfacePrivate *priv =
     meta_wayland_cursor_surface_get_instance_private (role);
 
-  wl_list_init (&priv->frame_callbacks);
+  gr8_wayland_frame_callbacks_init (&priv->frame_callbacks);
 }
 
 static void
@@ -393,19 +387,18 @@ on_cursor_painted (MetaCursorRenderer       *renderer,
   if (displayed_cursor != CLUTTER_CURSOR (priv->cursor_sprite))
     return;
 
-  while (!wl_list_empty (&priv->frame_callbacks))
-    {
-      MetaWaylandFrameCallback *callback =
-        wl_container_of (priv->frame_callbacks.next, callback, link);
+  g_autoptr (MetaWaylandCursorSurface) held_role = g_object_ref (cursor_surface);
+  g_autoptr (MetaWaylandSurface) held_surface = g_object_ref (surface);
 
-      wl_callback_send_done (callback->resource, time);
-      wl_resource_destroy (callback->resource);
-    }
+  gr8_wayland_frame_callbacks_drain (&priv->frame_callbacks, time,
+                                     wl_callback_send_done,
+                                     wl_resource_add_destroy_listener,
+                                     wl_resource_destroy);
 
   meta_wayland_presentation_time_cursor_painted (&compositor->presentation_time,
                                                  stage_view,
                                                  view_frame_counter,
-                                                 cursor_surface);
+                                                 held_role);
 }
 
 static void

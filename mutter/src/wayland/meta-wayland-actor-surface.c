@@ -26,12 +26,16 @@
 #include "compositor/meta-surface-actor-wayland.h"
 #include "compositor/meta-window-actor-wayland.h"
 #include "wayland/meta-wayland-buffer.h"
+#include "wayland/meta-wayland-frame-callbacks-private.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-window-wayland.h"
 
 #ifdef HAVE_XWAYLAND
 #include "wayland/meta-xwayland-surface.h"
 #endif
+
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWaylandFrameCallback, link) == 0);
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWaylandFrameCallback, resource) == sizeof (struct wl_list));
 
 typedef struct _MetaWaylandActorSurfacePrivate MetaWaylandActorSurfacePrivate;
 
@@ -41,7 +45,7 @@ struct _MetaWaylandActorSurfacePrivate
 
   gulong actor_destroyed_handler_id;
 
-  struct wl_list frame_callback_list;
+  Gr8WaylandFrameCallbacks frame_callback_list;
 };
 
 G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE (MetaWaylandActorSurface,
@@ -77,7 +81,6 @@ meta_wayland_actor_surface_dispose (GObject *object)
   MetaWaylandActorSurface *actor_surface = META_WAYLAND_ACTOR_SURFACE (object);
   MetaWaylandActorSurfacePrivate *priv =
     meta_wayland_actor_surface_get_instance_private (actor_surface);
-  MetaWaylandFrameCallback *cb, *next;
 
   if (priv->actor)
     {
@@ -85,8 +88,9 @@ meta_wayland_actor_surface_dispose (GObject *object)
       clear_surface_actor (actor_surface);
     }
 
-  wl_list_for_each_safe (cb, next, &priv->frame_callback_list, link)
-    wl_resource_destroy (cb->resource);
+  gr8_wayland_frame_callbacks_drain (&priv->frame_callback_list, 0, NULL,
+                                     wl_resource_add_destroy_listener,
+                                     wl_resource_destroy);
 
   G_OBJECT_CLASS (meta_wayland_actor_surface_parent_class)->dispose (object);
 }
@@ -103,12 +107,10 @@ meta_wayland_actor_surface_assigned (MetaWaylandSurfaceRole *surface_role)
 
   meta_wayland_actor_surface_reset_actor (actor_surface);
 
-  if (wl_list_empty (&surface->unassigned.pending_frame_callback_list))
+  if (gr8_wayland_frame_callbacks_take (&priv->frame_callback_list,
+                                        &surface->unassigned.pending_frame_callback_list,
+                                        FALSE) == GR8_FRAME_CALLBACKS_NONE)
     return;
-
-  wl_list_insert_list (priv->frame_callback_list.prev,
-                       &surface->unassigned.pending_frame_callback_list);
-  wl_list_init (&surface->unassigned.pending_frame_callback_list);
 
   meta_wayland_compositor_add_frame_callback_surface (surface->compositor,
                                                       surface);
@@ -125,12 +127,10 @@ meta_wayland_actor_surface_queue_frame_callbacks (MetaWaylandActorSurface *actor
   MetaWaylandSurface *surface =
     meta_wayland_surface_role_get_surface (surface_role);
 
-  if (wl_list_empty (&pending->frame_callback_list))
+  if (gr8_wayland_frame_callbacks_take (&priv->frame_callback_list,
+                                        &pending->frame_callback_list,
+                                        FALSE) == GR8_FRAME_CALLBACKS_NONE)
     return;
-
-  wl_list_insert_list (priv->frame_callback_list.prev,
-                       &pending->frame_callback_list);
-  wl_list_init (&pending->frame_callback_list);
 
   meta_wayland_compositor_add_frame_callback_surface (surface->compositor,
                                                       surface);
@@ -140,17 +140,14 @@ void
 meta_wayland_actor_surface_emit_frame_callbacks (MetaWaylandActorSurface *actor_surface,
                                                  uint32_t                 timestamp_ms)
 {
+  g_autoptr (MetaWaylandActorSurface) held_surface = g_object_ref (actor_surface);
   MetaWaylandActorSurfacePrivate *priv =
-    meta_wayland_actor_surface_get_instance_private (actor_surface);
+    meta_wayland_actor_surface_get_instance_private (held_surface);
 
-  while (!wl_list_empty (&priv->frame_callback_list))
-    {
-      MetaWaylandFrameCallback *callback =
-        wl_container_of (priv->frame_callback_list.next, callback, link);
-
-      wl_callback_send_done (callback->resource, timestamp_ms);
-      wl_resource_destroy (callback->resource);
-    }
+  gr8_wayland_frame_callbacks_drain (&priv->frame_callback_list, timestamp_ms,
+                                     wl_callback_send_done,
+                                     wl_resource_add_destroy_listener,
+                                     wl_resource_destroy);
 }
 
 int
@@ -402,7 +399,7 @@ meta_wayland_actor_surface_init (MetaWaylandActorSurface *actor_surface)
   MetaWaylandActorSurfacePrivate *priv =
     meta_wayland_actor_surface_get_instance_private (actor_surface);
 
-  wl_list_init (&priv->frame_callback_list);
+  gr8_wayland_frame_callbacks_init (&priv->frame_callback_list);
 }
 
 static void

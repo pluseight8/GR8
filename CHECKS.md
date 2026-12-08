@@ -803,6 +803,17 @@ assert a single user-data clear for each resource. The paired
 `wayland-xdg-foreign` suite exercises v1 and v2 transient chains and
 imported child destruction.
 
+## Wayland frame callbacks
+
+The [archived-source probe](checks/wayland-frame-callbacks-parity.rs) compares
+512 seeded traces and one directed sequence using the pinned and current
+actor and cursor adapters. It exercises assigned and pending transfers,
+queue order, redraw scheduling, native callback cancellation, timestamp
+width and disposal. Two additional GR8-only transport cases use a mocked
+send to retire the current or next resource and check listener cleanup.
+The paired `wayland-xdg-shell`, `wayland-subsurface` and `wayland-cursor`
+suites exercise the role paths in the running compositor.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the

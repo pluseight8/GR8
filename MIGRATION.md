@@ -669,6 +669,17 @@ immediately so the outer retirement can finish using the current state.
 The pinned Mutter 51.1 and maintained `gnome-51` revision `5d5d68da8a`
 have the same foreign surface implementation.
 
+Rust owns the ready frame-callback queues of the Wayland actor and cursor
+roles. Pending and roleless lists transfer their intrusive nodes in place.
+Actor transfers append and cursor transfers prepend while preserving order
+inside each batch. Rust detaches each callback before sending `done` and
+uses a scoped destroy listener to acknowledge retirement during the send.
+Disposal destroys queued resources without sending `done`. Native code
+retains resource creation and destruction hooks, scheduling, timestamps
+and presentation feedback. The maintained `gnome-51` revision
+`5d5d68da8a` preserves these queues and changes the separate actor
+stage-view/FIFO callbacks.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1288,7 +1299,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 18176 | 219929 | 7.63% |
+| Mutter core and backends | 18330 | 219956 | 7.69% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
