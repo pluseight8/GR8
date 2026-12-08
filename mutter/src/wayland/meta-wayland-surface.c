@@ -58,6 +58,22 @@
 #include "wayland/meta-xwayland-private.h"
 #endif
 
+#pragma GCC visibility push(hidden)
+void gr8_wl_surface_resource_init (Gr8WlSurfaceResource *binding);
+struct wl_resource * gr8_wl_surface_resource_get (const Gr8WlSurfaceResource *binding);
+void gr8_wl_surface_resource_attach (Gr8WlSurfaceResource *binding,
+                                     struct wl_resource   *resource,
+                                     const void           *implementation,
+                                     MetaWaylandSurface   *surface,
+                                     wl_resource_destroy_func_t destroy,
+                                     void (*install) (struct wl_resource *,
+                                                      const void *,
+                                                      void *,
+                                                      wl_resource_destroy_func_t));
+void gr8_wl_surface_resource_detach (Gr8WlSurfaceResource *binding,
+                                     void (*set_user_data) (struct wl_resource *, void *));
+#pragma GCC visibility pop
+
 enum
 {
   SURFACE_STATE_SIGNAL_APPLIED,
@@ -773,11 +789,11 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
   if (gr8_pending_viewport_has_updates (&state->viewport))
     meta_wayland_surface_apply_viewport (surface, state);
 
-  if (surface->resource)
+  if (meta_wayland_surface_get_resource (surface))
     {
       meta_topic (META_DEBUG_WAYLAND,
                   "Applying wl_surface#%u state, size=%dx%d, type=%s",
-                  wl_resource_get_id (surface->resource),
+                  wl_resource_get_id (meta_wayland_surface_get_resource (surface)),
                   meta_wayland_surface_get_width (surface),
                   meta_wayland_surface_get_height (surface),
                   g_type_name_from_instance ((GTypeInstance *) surface->role));
@@ -925,9 +941,9 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
         {
           g_warning ("Could not import pending buffer: %s", error->message);
 
-          wl_resource_post_error (surface->resource, WL_DISPLAY_ERROR_NO_MEMORY,
+          wl_resource_post_error (meta_wayland_surface_get_resource (surface), WL_DISPLAY_ERROR_NO_MEMORY,
                                   "Failed to attach buffer to surface %i: %s",
-                                  wl_resource_get_id (surface->resource),
+                                  wl_resource_get_id (meta_wayland_surface_get_resource (surface)),
                                   error->message);
           return;
         }
@@ -956,7 +972,7 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
         {
           if (surface->role && !META_IS_WAYLAND_CURSOR_SURFACE (surface->role))
             {
-              wl_resource_post_error (surface->resource, WL_SURFACE_ERROR_INVALID_SIZE,
+              wl_resource_post_error (meta_wayland_surface_get_resource (surface), WL_SURFACE_ERROR_INVALID_SIZE,
                                       "Buffer size (%dx%d) must be an integer multiple "
                                       "of the buffer_scale (%d).",
                                       meta_multi_texture_get_width (committed_texture),
@@ -966,7 +982,7 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
             }
           else
             {
-              struct wl_resource *resource = surface->resource;
+              struct wl_resource *resource = meta_wayland_surface_get_resource (surface);
               pid_t pid;
 
               wl_client_get_credentials (wl_resource_get_client (resource), &pid, NULL,
@@ -1286,12 +1302,12 @@ handle_output_bound (MetaWaylandOutput  *wayland_output,
                      struct wl_resource *output_resource,
                      MetaWaylandSurface *surface)
 {
-  if (!surface->resource)
+  if (!meta_wayland_surface_get_resource (surface))
     return;
 
   if (wl_resource_get_client (output_resource) ==
-      wl_resource_get_client (surface->resource))
-    wl_surface_send_enter (surface->resource, output_resource);
+      wl_resource_get_client (meta_wayland_surface_get_resource (surface)))
+    wl_surface_send_enter (meta_wayland_surface_get_resource (surface), output_resource);
 }
 
 static void
@@ -1302,7 +1318,7 @@ surface_entered_output (MetaWaylandSurface *surface,
                     G_CALLBACK (handle_output_destroyed),
                     surface);
 
-  if (surface->resource)
+  if (meta_wayland_surface_get_resource (surface))
     {
       const GList *l;
 
@@ -1311,10 +1327,10 @@ surface_entered_output (MetaWaylandSurface *surface,
           struct wl_resource *resource = l->data;
 
           if (wl_resource_get_client (resource) !=
-              wl_resource_get_client (surface->resource))
+              wl_resource_get_client (meta_wayland_surface_get_resource (surface)))
             continue;
 
-          wl_surface_send_enter (surface->resource, resource);
+          wl_surface_send_enter (meta_wayland_surface_get_resource (surface), resource);
         }
     }
 
@@ -1337,7 +1353,7 @@ surface_left_output (MetaWaylandSurface *surface,
                                         G_CALLBACK (handle_output_bound),
                                         surface);
 
-  if (!surface->resource)
+  if (!meta_wayland_surface_get_resource (surface))
     return;
 
   for (l = meta_wayland_output_get_resources (wayland_output); l; l = l->next)
@@ -1345,10 +1361,10 @@ surface_left_output (MetaWaylandSurface *surface,
       struct wl_resource *resource = l->data;
 
       if (wl_resource_get_client (resource) !=
-          wl_resource_get_client (surface->resource))
+          wl_resource_get_client (meta_wayland_surface_get_resource (surface)))
         continue;
 
-      wl_surface_send_leave (surface->resource, resource);
+      wl_surface_send_leave (meta_wayland_surface_get_resource (surface), resource);
     }
 }
 
@@ -1549,6 +1565,13 @@ meta_wayland_surface_finalize (GObject *object)
 }
 
 static void
+meta_wayland_surface_detach_resource (MetaWaylandSurface *surface)
+{
+  gr8_wl_surface_resource_detach (&surface->protocol_resource,
+                                   wl_resource_set_user_data);
+}
+
+static void
 wl_surface_destructor (struct wl_resource *resource)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
@@ -1562,8 +1585,7 @@ wl_surface_destructor (struct wl_resource *resource)
   if (cached_commit)
     meta_wayland_transaction_free (cached_commit);
 
-  if (surface->resource)
-    wl_resource_set_user_data (g_steal_pointer (&surface->resource), NULL);
+  meta_wayland_surface_detach_resource (surface);
 
   META_WAYLAND_SURFACE_FOREACH_SUBSURFACE (&surface->committed_state,
                                            subsurface_surface)
@@ -1589,6 +1611,7 @@ meta_wayland_surface_create (MetaWaylandCompositor *compositor,
                              guint32                id)
 {
   MetaWaylandSurface *surface = g_object_new (META_TYPE_WAYLAND_SURFACE, NULL);
+  struct wl_resource *resource;
   int surface_version;
 
   g_set_object (&surface->client, meta_get_wayland_client (client));
@@ -1596,14 +1619,13 @@ meta_wayland_surface_create (MetaWaylandCompositor *compositor,
   gr8_surface_buffer_mapping_init (&surface->buffer_mapping);
 
   surface_version = wl_resource_get_version (compositor_resource);
-  surface->resource = wl_resource_create (client,
-                                          &wl_surface_interface,
-                                          surface_version,
-                                          id);
-  wl_resource_set_implementation (surface->resource,
-                                  &meta_wayland_wl_surface_interface,
-                                  surface,
-                                  wl_surface_destructor);
+  resource = wl_resource_create (client, &wl_surface_interface, surface_version, id);
+  gr8_wl_surface_resource_attach (&surface->protocol_resource,
+                                   resource,
+                                   &meta_wayland_wl_surface_interface,
+                                   surface,
+                                   wl_surface_destructor,
+                                   wl_resource_set_implementation);
 
   gr8_wayland_frame_callbacks_init (&surface->unassigned.pending_frame_callback_list);
 
@@ -1816,6 +1838,7 @@ G_GNUC_INTERNAL void gr8_presentation_sequence_init (gpointer state);
 static void
 meta_wayland_surface_init (MetaWaylandSurface *surface)
 {
+  gr8_wl_surface_resource_init (&surface->protocol_resource);
   gr8_fractional_scale_init (surface->fractional_scale);
   gr8_viewport_init (surface->viewport.binding);
   gr8_applied_viewport_init (&surface->viewport.geometry);
@@ -2471,7 +2494,7 @@ meta_wayland_surface_get_geometry_scale (MetaWaylandSurface *surface)
 struct wl_resource *
 meta_wayland_surface_get_resource (MetaWaylandSurface *surface)
 {
-  return surface->resource;
+  return gr8_wl_surface_resource_get (&surface->protocol_resource);
 }
 
 MetaWaylandCompositor *
@@ -2487,8 +2510,8 @@ meta_wayland_surface_is_xwayland (MetaWaylandSurface *surface)
   MetaWaylandCompositor *compositor = surface->compositor;
   MetaXWaylandManager *manager = &compositor->xwayland_manager;
 
-  return surface->resource != NULL &&
-         wl_resource_get_client (surface->resource) == manager->client;
+  return meta_wayland_surface_get_resource (surface) != NULL &&
+         wl_resource_get_client (meta_wayland_surface_get_resource (surface)) == manager->client;
 #else
   return FALSE;
 #endif
@@ -2502,7 +2525,7 @@ committed_state_handle_preferred_scale_monitor (MetaWaylandSurface *surface)
   double scale;
 
   /* Nothing to do if the client already destroyed the wl_surface */
-  if (!surface->resource)
+  if (!meta_wayland_surface_get_resource (surface))
     return;
 
   logical_monitor = meta_wayland_surface_get_preferred_scale_monitor (surface);
@@ -2512,7 +2535,7 @@ committed_state_handle_preferred_scale_monitor (MetaWaylandSurface *surface)
   scale = meta_logical_monitor_get_scale (logical_monitor);
   meta_wayland_fractional_scale_maybe_send_preferred_scale (surface, scale);
 
-  if (wl_resource_get_version (surface->resource) >=
+  if (wl_resource_get_version (meta_wayland_surface_get_resource (surface)) >=
       WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION)
     {
       int ceiled_scale;
@@ -2521,14 +2544,14 @@ committed_state_handle_preferred_scale_monitor (MetaWaylandSurface *surface)
       ceiled_scale = (int) ceil (scale);
       if (ceiled_scale > 0 && ceiled_scale != surface->preferred_scale)
         {
-          wl_surface_send_preferred_buffer_scale (surface->resource, ceiled_scale);
+          wl_surface_send_preferred_buffer_scale (meta_wayland_surface_get_resource (surface), ceiled_scale);
           surface->preferred_scale = ceiled_scale;
         }
 
       transform = meta_wayland_surface_get_output_transform (surface);
       if (transform != surface->preferred_transform)
         {
-          wl_surface_send_preferred_buffer_transform (surface->resource, transform);
+          wl_surface_send_preferred_buffer_transform (meta_wayland_surface_get_resource (surface), transform);
           surface->preferred_transform = transform;
         }
     }

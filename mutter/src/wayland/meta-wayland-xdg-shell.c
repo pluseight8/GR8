@@ -938,7 +938,7 @@ meta_wayland_xdg_toplevel_send_configure (MetaWaylandXdgToplevel         *xdg_to
                               "Configuring xdg_toplevel#%u (wl_surface#%u): "
                               "serial=%u ",
                               wl_resource_get_id (xdg_toplevel->resource),
-                              wl_resource_get_id (surface->resource),
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)),
                               configuration->serial);
 
       append_state_string (&states, string);
@@ -1218,7 +1218,7 @@ meta_wayland_xdg_toplevel_configure (MetaWaylandShellSurface        *shell_surfa
   if (!xdg_toplevel->resource)
     return;
 
-  if (!surface->resource)
+  if (!meta_wayland_surface_get_resource (surface))
     return;
 
   meta_wayland_xdg_toplevel_send_configure (xdg_toplevel, configuration);
@@ -1682,7 +1682,7 @@ meta_wayland_xdg_popup_configure (MetaWaylandShellSurface        *shell_surface,
   if (!xdg_popup->resource)
     return;
 
-  if (!surface->resource)
+  if (!meta_wayland_surface_get_resource (surface))
     return;
 
   /* If the parent surface was destroyed, its window will be destroyed
@@ -1702,7 +1702,7 @@ meta_wayland_xdg_popup_configure (MetaWaylandShellSurface        *shell_surface,
                   "Configuring xdg_popup#%u (wl_surface#%u): "
                   "serial=%u, size=%dx%d, rel-position=%d,%d, repositioned=%s",
                   wl_resource_get_id (xdg_popup->resource),
-                  wl_resource_get_id (surface->resource),
+                  wl_resource_get_id (meta_wayland_surface_get_resource (surface)),
                   configuration->serial,
                   configuration->width, configuration->height,
                   configuration->rel_x, configuration->rel_y,
@@ -1948,7 +1948,7 @@ xdg_surface_get_toplevel (struct wl_client   *client,
 
   wl_resource_post_error (xdg_wm_base_resource, XDG_WM_BASE_ERROR_ROLE,
                           "wl_surface@%d already has a role assigned",
-                          wl_resource_get_id (surface->resource));
+                          wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
 }
 
 static void
@@ -1966,7 +1966,7 @@ xdg_surface_get_popup (struct wl_client   *client,
   wl_resource_post_error (priv->shell_client->resource,
                           XDG_WM_BASE_ERROR_ROLE,
                           "wl_surface@%d already has a role assigned",
-                          wl_resource_get_id (surface->resource));
+                          wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
 }
 
 static void
@@ -2155,7 +2155,7 @@ meta_wayland_xdg_surface_assigned (MetaWaylandSurfaceRole *surface_role)
       wl_resource_post_error (xdg_wm_base_resource,
                               XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
                               "wl_surface@%d already has a buffer committed",
-                              wl_resource_get_id (surface->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
       return;
     }
 
@@ -2348,7 +2348,7 @@ xdg_surface_constructor_get_toplevel (struct wl_client   *client,
     {
       wl_resource_post_error (resource, XDG_WM_BASE_ERROR_ROLE,
                               "wl_surface@%d already has a different role",
-                              wl_resource_get_id (surface->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
       return;
     }
 
@@ -2423,7 +2423,7 @@ xdg_surface_constructor_get_popup (struct wl_client   *client,
     {
       wl_resource_post_error (xdg_wm_base_resource, XDG_WM_BASE_ERROR_ROLE,
                               "wl_surface@%d already has a different role",
-                              wl_resource_get_id (surface->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
       return;
     }
 
@@ -2840,7 +2840,7 @@ xdg_wm_base_get_xdg_surface (struct wl_client   *client,
     {
       wl_resource_post_error (resource, XDG_WM_BASE_ERROR_ROLE,
                               "wl_surface@%d already has a different role",
-                              wl_resource_get_id (surface->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
       return;
     }
 
@@ -2858,7 +2858,7 @@ xdg_wm_base_get_xdg_surface (struct wl_client   *client,
       wl_resource_post_error (resource,
                               XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
                               "wl_surface@%d already has a buffer committed",
-                              wl_resource_get_id (surface->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
       return;
     }
 

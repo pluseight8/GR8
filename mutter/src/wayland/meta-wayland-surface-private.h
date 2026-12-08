@@ -521,12 +521,17 @@ gboolean gr8_subsurface_commit_flush (Gr8SubsurfaceCommit *state,
                                       void (*commit) (MetaWaylandTransaction *));
 #pragma GCC visibility pop
 
+typedef struct
+{
+  gpointer storage;
+} Gr8WlSurfaceResource;
+
 struct _MetaWaylandSurface
 {
   GObject parent;
 
   /* Generic stuff */
-  struct wl_resource *resource;
+  Gr8WlSurfaceResource protocol_resource;
   MetaWaylandClient *client;
   MetaWaylandCompositor *compositor;
   MetaWaylandSurfaceRole *role;

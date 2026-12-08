@@ -683,7 +683,7 @@ broadcast_focus (MetaWaylandKeyboard *keyboard,
                  struct wl_resource  *resource)
 {
   wl_keyboard_send_enter (resource, keyboard->focus_serial,
-                          keyboard->focus_surface->resource,
+                          meta_wayland_surface_get_resource (keyboard->focus_surface),
                           &keyboard->pressed_keys);
 
   keyboard_send_modifiers (keyboard, resource, keyboard->focus_serial);
@@ -710,7 +710,7 @@ meta_wayland_keyboard_set_focus (MetaWaylandKeyboard *keyboard,
           wl_resource_for_each (resource, &keyboard->focus_resource_list)
             {
               wl_keyboard_send_leave (resource, serial,
-                                      keyboard->focus_surface->resource);
+                                      meta_wayland_surface_get_resource (keyboard->focus_surface));
             }
 
           move_resources (&keyboard->resource_list,
@@ -718,8 +718,8 @@ meta_wayland_keyboard_set_focus (MetaWaylandKeyboard *keyboard,
         }
 
       if (!surface ||
-          wl_resource_get_client (keyboard->focus_surface->resource) !=
-          wl_resource_get_client (surface->resource))
+          wl_resource_get_client (meta_wayland_surface_get_resource (keyboard->focus_surface)) !=
+          wl_resource_get_client (meta_wayland_surface_get_resource (surface)))
         {
           g_hash_table_remove_all (keyboard->key_down_serials);
           keyboard->last_key_up_serial = 0;
@@ -734,7 +734,7 @@ meta_wayland_keyboard_set_focus (MetaWaylandKeyboard *keyboard,
       struct wl_resource *focus_surface_resource;
 
       keyboard->focus_surface = surface;
-      focus_surface_resource = keyboard->focus_surface->resource;
+      focus_surface_resource = meta_wayland_surface_get_resource (keyboard->focus_surface);
       wl_resource_add_destroy_listener (focus_surface_resource,
                                         &keyboard->focus_surface_listener);
 
@@ -788,7 +788,7 @@ meta_wayland_keyboard_create_new_resource (MetaWaylandKeyboard *keyboard,
   notify_key_repeat_for_resource (keyboard, resource);
 
   if (keyboard->focus_surface &&
-      wl_resource_get_client (keyboard->focus_surface->resource) == client)
+      wl_resource_get_client (meta_wayland_surface_get_resource (keyboard->focus_surface)) == client)
     {
       wl_list_insert (&keyboard->focus_resource_list,
                       wl_resource_get_link (resource));

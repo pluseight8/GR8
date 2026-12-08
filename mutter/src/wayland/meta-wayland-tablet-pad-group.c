@@ -401,7 +401,7 @@ meta_wayland_tablet_pad_group_sync_focus (MetaWaylandTabletPadGroup *group)
     {
       move_resources_for_client (&group->focus_resource_list,
                                  &group->resource_list,
-                                 wl_resource_get_client (group->pad->focus_surface->resource));
+                                 wl_resource_get_client (meta_wayland_surface_get_resource (group->pad->focus_surface)));
     }
 
   meta_wayland_tablet_pad_group_update_rings_focus (group);

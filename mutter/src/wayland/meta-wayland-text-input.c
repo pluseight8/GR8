@@ -565,7 +565,7 @@ meta_wayland_text_input_set_focus (MetaWaylandTextInput *text_input,
           wl_resource_for_each (resource, &text_input->focus_resource_list)
             {
               zwp_text_input_v3_send_leave (resource,
-                                            text_input->surface->resource);
+                                            meta_wayland_surface_get_resource (text_input->surface));
             }
 
           move_resources (&text_input->resource_list,
@@ -585,12 +585,12 @@ meta_wayland_text_input_set_focus (MetaWaylandTextInput *text_input,
       text_input->surrounding.anchor = 0;
     }
 
-  if (surface && surface->resource)
+  if (surface && meta_wayland_surface_get_resource (surface))
     {
       struct wl_resource *focus_surface_resource;
 
       text_input->surface = surface;
-      focus_surface_resource = text_input->surface->resource;
+      focus_surface_resource = meta_wayland_surface_get_resource (text_input->surface);
       wl_resource_add_destroy_listener (focus_surface_resource,
                                         &text_input->surface_listener);
 
@@ -604,7 +604,7 @@ meta_wayland_text_input_set_focus (MetaWaylandTextInput *text_input,
 
           wl_resource_for_each (resource, &text_input->focus_resource_list)
             {
-              zwp_text_input_v3_send_enter (resource, surface->resource);
+              zwp_text_input_v3_send_enter (resource, meta_wayland_surface_get_resource (surface));
             }
         }
     }
@@ -641,7 +641,7 @@ client_matches_focus (MetaWaylandTextInput *text_input,
   if (!text_input->surface)
     return FALSE;
 
-  return client == wl_resource_get_client (text_input->surface->resource);
+  return client == wl_resource_get_client (meta_wayland_surface_get_resource (text_input->surface));
 }
 
 static void
@@ -1095,13 +1095,13 @@ meta_wayland_text_input_create_new_resource (MetaWaylandTextInput *text_input,
                                   text_input, text_input_destructor);
 
   if (text_input->surface &&
-      wl_resource_get_client (text_input->surface->resource) == client)
+      wl_resource_get_client (meta_wayland_surface_get_resource (text_input->surface)) == client)
     {
       wl_list_insert (&text_input->focus_resource_list,
                       wl_resource_get_link (text_input_resource));
 
       zwp_text_input_v3_send_enter (text_input_resource,
-                                    text_input->surface->resource);
+                                    meta_wayland_surface_get_resource (text_input->surface));
     }
   else
     {

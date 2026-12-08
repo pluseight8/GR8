@@ -364,10 +364,10 @@ meta_wayland_drag_grab_set_focus (MetaWaylandDragGrab *drag_grab,
     return;
 
   if (!source &&
-      wl_resource_get_client (surface->resource) != drag_grab->drag_client)
+      wl_resource_get_client (meta_wayland_surface_get_resource (surface)) != drag_grab->drag_client)
     return;
 
-  client = wl_resource_get_client (surface->resource);
+  client = wl_resource_get_client (meta_wayland_surface_get_resource (surface));
 
   data_device_resource = wl_resource_find_for_client (&seat->data_device.resource_list, client);
   if (!data_device_resource)
@@ -789,7 +789,7 @@ meta_wayland_data_device_start_drag (MetaWaylandDataDevice           *data_devic
 
   drag_grab->drag_origin = surface;
   drag_grab->drag_origin_listener.notify = destroy_data_device_origin;
-  wl_resource_add_destroy_listener (surface->resource,
+  wl_resource_add_destroy_listener (meta_wayland_surface_get_resource (surface),
                                     &drag_grab->drag_origin_listener);
 
   surface_actor = meta_wayland_surface_get_actor (surface);
@@ -819,7 +819,7 @@ meta_wayland_data_device_start_drag (MetaWaylandDataDevice           *data_devic
       drag_grab->drag_surface = icon_surface;
 
       drag_grab->drag_icon_listener.notify = destroy_data_device_icon;
-      wl_resource_add_destroy_listener (icon_surface->resource,
+      wl_resource_add_destroy_listener (meta_wayland_surface_get_resource (icon_surface),
                                         &drag_grab->drag_icon_listener);
 
       drag_surface_actor =
@@ -947,7 +947,7 @@ meta_wayland_drag_dest_focus_in (MetaWaylandDataDevice *data_device,
   if (!grab->drag_focus_data_device)
     return;
 
-  client = wl_resource_get_client (surface->resource);
+  client = wl_resource_get_client (meta_wayland_surface_get_resource (surface));
   display = wl_client_get_display (client);
 
   grab->drag_focus_listener.notify = destroy_drag_focus;
@@ -972,7 +972,7 @@ meta_wayland_drag_dest_focus_in (MetaWaylandDataDevice *data_device,
 
   wl_data_device_send_enter (grab->drag_focus_data_device,
                              wl_display_next_serial (display),
-                             surface->resource,
+                             meta_wayland_surface_get_resource (surface),
                              wl_fixed_from_double (pos.x),
                              wl_fixed_from_double (pos.y),
                              resource);
@@ -1336,7 +1336,7 @@ meta_wayland_data_device_set_focus (MetaWaylandDataDevice *data_device,
   struct wl_resource *data_device_resource;
 
   if (surface)
-    focus_client = wl_resource_get_client (surface->resource);
+    focus_client = wl_resource_get_client (meta_wayland_surface_get_resource (surface));
 
   if (focus_client == data_device->focus_client)
     return;

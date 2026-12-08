@@ -279,7 +279,7 @@ meta_wayland_pointer_ensure_pointer_client (MetaWaylandPointer *pointer,
 
   if (!pointer->focus_client &&
       pointer->focus_surface &&
-      wl_resource_get_client (pointer->focus_surface->resource) == client)
+      wl_resource_get_client (meta_wayland_surface_get_resource (pointer->focus_surface)) == client)
     pointer->focus_client = pointer_client;
 
   return pointer_client;
@@ -1023,7 +1023,7 @@ meta_wayland_pointer_send_enter (MetaWaylandPointer *pointer,
   sy = wl_fixed_from_double (yf);
   wl_pointer_send_enter (pointer_resource,
                          serial,
-                         surface->resource,
+                         meta_wayland_surface_get_resource (surface),
                          sx, sy);
 }
 
@@ -1033,7 +1033,7 @@ meta_wayland_pointer_send_leave (MetaWaylandPointer *pointer,
                                  uint32_t            serial,
                                  MetaWaylandSurface *surface)
 {
-  wl_pointer_send_leave (pointer_resource, serial, surface->resource);
+  wl_pointer_send_leave (pointer_resource, serial, meta_wayland_surface_get_resource (surface));
 }
 
 static void
@@ -1134,9 +1134,9 @@ meta_wayland_pointer_set_focus (MetaWaylandPointer *pointer,
       pointer->focus_surface = NULL;
     }
 
-  if (surface != NULL && surface->resource != NULL)
+  if (surface != NULL && meta_wayland_surface_get_resource (surface) != NULL)
     {
-      struct wl_client *client = wl_resource_get_client (surface->resource);
+      struct wl_client *client = wl_resource_get_client (meta_wayland_surface_get_resource (surface));
 
       pointer->focus_surface = surface;
 
@@ -1664,7 +1664,7 @@ meta_wayland_pointer_check_focus_serial (MetaWaylandPointer *pointer,
 {
   if (pointer->focus_surface == NULL)
     return FALSE;
-  if (wl_resource_get_client (pointer->focus_surface->resource) != client)
+  if (wl_resource_get_client (meta_wayland_surface_get_resource (pointer->focus_surface)) != client)
     return FALSE;
   if (pointer->focus_serial - serial > G_MAXUINT32 / 2)
     return FALSE;

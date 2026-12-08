@@ -446,14 +446,14 @@ meta_wayland_tablet_pad_broadcast_enter (MetaWaylandTabletPad *pad,
   struct wl_resource *resource, *tablet_resource;
   struct wl_client *client;
 
-  client = wl_resource_get_client (pad->focus_surface->resource);
+  client = wl_resource_get_client (meta_wayland_surface_get_resource (pad->focus_surface));
   tablet_resource = meta_wayland_tablet_lookup_resource (tablet, client);
 
   wl_resource_for_each (resource, &pad->focus_resource_list)
     {
       zwp_tablet_pad_v2_send_enter (resource, serial,
                                     tablet_resource,
-                                    surface->resource);
+                                    meta_wayland_surface_get_resource (surface));
     }
 }
 
@@ -467,7 +467,7 @@ meta_wayland_tablet_pad_broadcast_leave (MetaWaylandTabletPad *pad,
   wl_resource_for_each (resource, &pad->focus_resource_list)
     {
       zwp_tablet_pad_v2_send_leave (resource, serial,
-                                    surface->resource);
+                                    meta_wayland_surface_get_resource (surface));
     }
 }
 
@@ -484,7 +484,7 @@ meta_wayland_tablet_pad_set_focus (MetaWaylandTabletPad *pad,
 
   if (pad->focus_surface != NULL)
     {
-      struct wl_client *client = wl_resource_get_client (pad->focus_surface->resource);
+      struct wl_client *client = wl_resource_get_client (meta_wayland_surface_get_resource (pad->focus_surface));
       struct wl_list *focus_resources = &pad->focus_resource_list;
 
       if (!wl_list_empty (focus_resources))
@@ -504,15 +504,15 @@ meta_wayland_tablet_pad_set_focus (MetaWaylandTabletPad *pad,
   tablet = meta_wayland_tablet_seat_lookup_paired_tablet (pad->tablet_seat,
                                                           pad);
 
-  if (tablet != NULL && surface != NULL && surface->resource != NULL)
+  if (tablet != NULL && surface != NULL && meta_wayland_surface_get_resource (surface) != NULL)
     {
       struct wl_client *client;
 
       pad->focus_surface = surface;
-      wl_resource_add_destroy_listener (pad->focus_surface->resource,
+      wl_resource_add_destroy_listener (meta_wayland_surface_get_resource (pad->focus_surface),
                                         &pad->focus_surface_listener);
 
-      client = wl_resource_get_client (pad->focus_surface->resource);
+      client = wl_resource_get_client (meta_wayland_surface_get_resource (pad->focus_surface));
       move_resources_for_client (&pad->focus_resource_list,
                                  &pad->resource_list, client);
 

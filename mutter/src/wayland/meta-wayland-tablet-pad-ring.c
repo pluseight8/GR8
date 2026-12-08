@@ -190,7 +190,7 @@ meta_wayland_tablet_pad_ring_sync_focus (MetaWaylandTabletPadRing *ring)
     {
       move_resources_for_client (&ring->focus_resource_list,
                                  &ring->resource_list,
-                                 wl_resource_get_client (ring->pad->focus_surface->resource));
+                                 wl_resource_get_client (meta_wayland_surface_get_resource (ring->pad->focus_surface)));
     }
 }
 

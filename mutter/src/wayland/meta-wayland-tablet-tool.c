@@ -201,7 +201,7 @@ meta_wayland_tablet_tool_set_cursor_surface (MetaWaylandTabletTool *tool,
   if (tool->cursor_surface)
     {
       meta_wayland_surface_update_outputs (tool->cursor_surface);
-      wl_resource_add_destroy_listener (tool->cursor_surface->resource,
+      wl_resource_add_destroy_listener (meta_wayland_surface_get_resource (tool->cursor_surface),
                                         &tool->cursor_surface_destroy_listener);
     }
 }
@@ -326,7 +326,7 @@ broadcast_proximity_in (MetaWaylandTabletTool *tool)
   struct wl_resource *resource, *tablet_resource;
   struct wl_client *client;
 
-  client = wl_resource_get_client (tool->focus_surface->resource);
+  client = wl_resource_get_client (meta_wayland_surface_get_resource (tool->focus_surface));
   tablet_resource = meta_wayland_tablet_lookup_resource (tool->current_tablet,
                                                          client);
 
@@ -334,7 +334,7 @@ broadcast_proximity_in (MetaWaylandTabletTool *tool)
     {
       zwp_tablet_tool_v2_send_proximity_in (resource, tool->proximity_serial,
                                             tablet_resource,
-                                            tool->focus_surface->resource);
+                                            meta_wayland_surface_get_resource (tool->focus_surface));
     }
 }
 
@@ -386,14 +386,14 @@ meta_wayland_tablet_tool_set_focus (MetaWaylandTabletTool *tool,
       tool->focus_surface = NULL;
     }
 
-  if (surface != NULL && surface->resource != NULL && tool->current_tablet)
+  if (surface != NULL && meta_wayland_surface_get_resource (surface) != NULL && tool->current_tablet)
     {
       struct wl_client *client;
       struct wl_list *l;
 
       tool->focus_surface = surface;
-      client = wl_resource_get_client (tool->focus_surface->resource);
-      wl_resource_add_destroy_listener (tool->focus_surface->resource,
+      client = wl_resource_get_client (meta_wayland_surface_get_resource (tool->focus_surface));
+      wl_resource_add_destroy_listener (meta_wayland_surface_get_resource (tool->focus_surface),
                                         &tool->focus_surface_destroy_listener);
 
       move_resources_for_client (&tool->focus_resource_list,
@@ -570,7 +570,7 @@ meta_wayland_tablet_tool_create_new_resource (MetaWaylandTabletTool *tool,
   wl_resource_set_user_data (resource, tool);
 
   if (tool->focus_surface &&
-      wl_resource_get_client (tool->focus_surface->resource) == client)
+      wl_resource_get_client (meta_wayland_surface_get_resource (tool->focus_surface)) == client)
     {
       wl_list_insert (&tool->focus_resource_list, wl_resource_get_link (resource));
     }
@@ -1118,7 +1118,7 @@ meta_wayland_tablet_tool_check_focus_serial (MetaWaylandTabletTool *tool,
     return FALSE;
   if (tool->current_tablet == NULL)
     return FALSE;
-  if (wl_resource_get_client (tool->focus_surface->resource) != client)
+  if (wl_resource_get_client (meta_wayland_surface_get_resource (tool->focus_surface)) != client)
     return FALSE;
   if (tool->proximity_serial - serial > G_MAXUINT32 / 2)
     return FALSE;

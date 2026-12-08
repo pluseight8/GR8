@@ -1169,7 +1169,7 @@ meta_xwayland_dnd_handle_xfixes_selection_notify (MetaWaylandCompositor *composi
                                                dnd->source);
 
       meta_wayland_data_device_start_drag (data_device,
-                                           wl_resource_get_client (candidate.focus->resource),
+                                           wl_resource_get_client (meta_wayland_surface_get_resource (candidate.focus)),
                                            &xdnd_event_interface,
                                            candidate.focus, dnd->source,
                                            NULL,

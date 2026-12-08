@@ -126,7 +126,7 @@ meta_wayland_popup_surface_get_surface (MetaWaylandPopupSurface *popup_surface)
 static gboolean
 popup_surface_has_resource (MetaWaylandSurface *surface)
 {
-  return surface->resource != NULL;
+  return meta_wayland_surface_get_resource (surface) != NULL;
 }
 
 static MetaWaylandSurface *

@@ -95,10 +95,10 @@ meta_xwayland_associate_window_with_surface (MetaWindow          *window,
                                          META_TYPE_XWAYLAND_SURFACE,
                                          NULL))
     {
-      wl_resource_post_error (surface->resource,
+      wl_resource_post_error (meta_wayland_surface_get_resource (surface),
                               WL_DISPLAY_ERROR_INVALID_OBJECT,
                               "wl_surface@%d already has a different role",
-                              wl_resource_get_id (surface->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
       return;
     }
 

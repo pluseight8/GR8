@@ -189,7 +189,7 @@ meta_wayland_tablet_pad_strip_sync_focus (MetaWaylandTabletPadStrip *strip)
     {
       move_resources_for_client (&strip->focus_resource_list,
                                  &strip->resource_list,
-                                 wl_resource_get_client (strip->pad->focus_surface->resource));
+                                 wl_resource_get_client (meta_wayland_surface_get_resource (strip->pad->focus_surface)));
     }
 }
 

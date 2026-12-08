@@ -51,7 +51,7 @@ handle_hold_begin (MetaWaylandPointer *pointer,
     {
       zwp_pointer_gesture_hold_v1_send_begin (resource, serial,
                                               clutter_event_get_time (event),
-                                              focus_surface->resource,
+                                              meta_wayland_surface_get_resource (focus_surface),
                                               fingers);
     }
 }

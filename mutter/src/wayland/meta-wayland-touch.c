@@ -174,13 +174,13 @@ touch_surface_get (MetaWaylandTouch   *touch,
   touch_surface->surface = surface;
   touch_surface->touch_count = 1;
   touch_surface->surface_destroy_listener.notify = touch_handle_surface_destroy;
-  wl_resource_add_destroy_listener (touch_surface->surface->resource,
+  wl_resource_add_destroy_listener (meta_wayland_surface_get_resource (touch_surface->surface),
                                     &touch_surface->surface_destroy_listener);
 
   wl_list_init (&touch_surface->resource_list);
   move_resources_for_client (&touch_surface->resource_list,
                              &touch->resource_list,
-                             wl_resource_get_client (touch_surface->surface->resource));
+                             wl_resource_get_client (meta_wayland_surface_get_resource (touch_surface->surface)));
 
   g_hash_table_insert (touch->touch_surfaces, surface, touch_surface);
 
@@ -294,7 +294,7 @@ meta_wayland_touch_update (MetaWaylandTouch   *touch,
       if (event_type == CLUTTER_ENTER &&
           !touch_info &&
           (clutter_event_get_flags (event) & CLUTTER_EVENT_FLAG_GRAB_NOTIFY) == 0 &&
-          surface && surface->resource)
+          surface && meta_wayland_surface_get_resource (surface))
         {
           touch_info = touch_get_info (touch, sequence, TRUE);
           touch_info->current_surface = surface;
@@ -362,7 +362,7 @@ handle_touch_begin (MetaWaylandTouch   *touch,
     {
       wl_touch_send_down (resource, touch_info->slot_serial,
                           clutter_event_get_time (event),
-                          touch_info->focus_surface->surface->resource,
+                          meta_wayland_surface_get_resource (touch_info->focus_surface->surface),
                           touch_info->slot,
                           wl_fixed_from_double (touch_info->x),
                           wl_fixed_from_double (touch_info->y));

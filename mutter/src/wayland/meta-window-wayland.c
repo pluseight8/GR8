@@ -284,9 +284,9 @@ meta_window_wayland_kill (MetaWindow *window)
   /* Send the client an unrecoverable error to kill the client. */
 
   surface = meta_window_get_wayland_surface (window);
-  if (surface->resource)
+  if (meta_wayland_surface_get_resource (surface))
     {
-      wl_resource_post_error (surface->resource,
+      wl_resource_post_error (meta_wayland_surface_get_resource (surface),
                               WL_DISPLAY_ERROR_NO_MEMORY,
                               "User requested that we kill you. Sorry. "
                               "Don't take it too personally.");
@@ -1735,7 +1735,7 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
       string = g_string_new ("");
       g_string_append_printf (string,
                               "Applying window state for wl_surface#%u: ",
-                              wl_resource_get_id (surface->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
       g_string_append_printf (string, "size=%dx%d",
                               new_geom.width, new_geom.height);
       if (acked_configuration)
@@ -1756,8 +1756,8 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
       g_warning ("Window %s (wl_surface#%u) size %dx%d exceeds "
                  "allowed maximum size %dx%d",
                  window->desc,
-                 surface->resource
-                   ? wl_resource_get_id (surface->resource)
+                 meta_wayland_surface_get_resource (surface)
+                   ? wl_resource_get_id (meta_wayland_surface_get_resource (surface))
                    : 0,
                  new_geom.width / geometry_scale,
                  new_geom.height / geometry_scale,

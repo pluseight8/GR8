@@ -174,7 +174,7 @@ meta_wayland_tablet_pad_dial_sync_focus (MetaWaylandTabletPadDial *dial)
     {
       move_resources_for_client (&dial->focus_resource_list,
                                  &dial->resource_list,
-                                 wl_resource_get_client (dial->pad->focus_surface->resource));
+                                 wl_resource_get_client (meta_wayland_surface_get_resource (dial->pad->focus_surface)));
     }
 }
 

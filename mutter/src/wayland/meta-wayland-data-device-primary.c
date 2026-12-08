@@ -349,7 +349,7 @@ meta_wayland_data_device_primary_set_focus (MetaWaylandDataDevicePrimary *data_d
   struct wl_resource *data_device_resource;
 
   if (surface)
-    focus_client = wl_resource_get_client (surface->resource);
+    focus_client = wl_resource_get_client (meta_wayland_surface_get_resource (surface));
 
   if (focus_client == data_device->focus_client)
     return;

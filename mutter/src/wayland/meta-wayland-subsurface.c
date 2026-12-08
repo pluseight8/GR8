@@ -376,7 +376,7 @@ subsurface_place (struct wl_client               *client,
                               "not a valid parent or sibling",
                               placement == META_WAYLAND_SUBSURFACE_PLACEMENT_ABOVE ?
                               "above" : "below",
-                              wl_resource_get_id (sibling->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (sibling)));
       return;
     }
 
@@ -534,8 +534,8 @@ wl_subcompositor_get_subsurface (struct wl_client   *client,
       wl_resource_post_error (resource, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE,
                               "Circular relationship between wl_surface@%d "
                               "and parent surface wl_surface@%d",
-                              wl_resource_get_id (surface->resource),
-                              wl_resource_get_id (parent->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)),
+                              wl_resource_get_id (meta_wayland_surface_get_resource (parent)));
       return;
     }
 
@@ -545,7 +545,7 @@ wl_subcompositor_get_subsurface (struct wl_client   *client,
     {
       wl_resource_post_error (resource, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE,
                               "wl_surface@%d already has a different role",
-                              wl_resource_get_id (surface->resource));
+                              wl_resource_get_id (meta_wayland_surface_get_resource (surface)));
       return;
     }
 
