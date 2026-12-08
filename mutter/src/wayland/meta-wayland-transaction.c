@@ -38,6 +38,12 @@ MetaWaylandTransaction * gr8_surface_transactions_advance (Gr8SurfaceTransaction
                                                             MetaWaylandTransaction *expected);
 void gr8_surface_transactions_withdraw (Gr8SurfaceTransactions *owner,
                                         MetaWaylandTransaction *transaction);
+void gr8_committed_transactions_add (Gr8CommittedTransactions *owner,
+                                     MetaWaylandTransaction   *transaction);
+gboolean gr8_committed_transactions_remove (Gr8CommittedTransactions *owner,
+                                            MetaWaylandTransaction   *transaction);
+void gr8_committed_transactions_drain (Gr8CommittedTransactions *owner,
+                                       void (* retire) (MetaWaylandTransaction *));
 #pragma GCC visibility pop
 
 static void free_transaction (MetaWaylandTransaction *transaction,
@@ -63,8 +69,8 @@ void gr8_transaction_buffer_sources_free (Gr8BufferSources *sources);
 
 struct _MetaWaylandTransaction
 {
-  GList node;
   MetaWaylandCompositor *compositor;
+  Gr8CommittedTransactions *committed_owner;
   MetaWaylandTransaction *next_candidate;
   uint64_t committed_sequence;
 
@@ -418,7 +424,6 @@ void
 meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
 {
   static uint64_t committed_sequence;
-  GQueue *committed_queue;
   gboolean maybe_apply = TRUE;
   GHashTableIter iter;
   MetaWaylandSurface *surface;
@@ -481,11 +486,9 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
         frame_clock = clutter_actor_pick_frame_clock (CLUTTER_ACTOR (actor), NULL);
     }
   transaction->committed_sequence = ++committed_sequence;
-  transaction->node.data = transaction;
-
-  committed_queue =
+  transaction->committed_owner =
     meta_wayland_compositor_get_committed_transactions (transaction->compositor);
-  g_queue_push_tail_link (committed_queue, &transaction->node);
+  gr8_committed_transactions_add (transaction->committed_owner, transaction);
 
   g_hash_table_iter_init (&iter, transaction->entries);
   while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
@@ -675,32 +678,47 @@ meta_wayland_transaction_new (MetaWaylandCompositor *compositor)
 }
 
 static void
-free_transaction (MetaWaylandTransaction *transaction,
-                  gboolean                withdraw_surface_links)
+free_transaction_storage (MetaWaylandTransaction *transaction)
 {
-  if (transaction->node.data)
-    {
-      GQueue *committed_queue =
-        meta_wayland_compositor_get_committed_transactions (transaction->compositor);
-
-      if (withdraw_surface_links)
-        {
-          GHashTableIter iter;
-          MetaWaylandSurface *surface;
-
-          g_hash_table_iter_init (&iter, transaction->entries);
-          while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
-            gr8_surface_transactions_withdraw (surface->transaction_queue, transaction);
-        }
-
-      meta_wayland_compositor_remove_timed_transaction (transaction->compositor,
-                                                        transaction);
-      g_queue_unlink (committed_queue, &transaction->node);
-    }
-
   g_clear_pointer (&transaction->buf_sources, gr8_transaction_buffer_sources_free);
   g_hash_table_destroy (transaction->entries);
   g_free (transaction);
+}
+
+static void
+free_detached_committed_transaction (MetaWaylandTransaction *transaction,
+                                     gboolean                withdraw_surface_links)
+{
+  transaction->committed_owner = NULL;
+  if (withdraw_surface_links)
+    {
+      GHashTableIter iter;
+      MetaWaylandSurface *surface;
+
+      g_hash_table_iter_init (&iter, transaction->entries);
+      while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
+        gr8_surface_transactions_withdraw (surface->transaction_queue, transaction);
+    }
+
+  meta_wayland_compositor_remove_timed_transaction (transaction->compositor,
+                                                    transaction);
+  free_transaction_storage (transaction);
+}
+
+static void
+free_transaction (MetaWaylandTransaction *transaction,
+                  gboolean                withdraw_surface_links)
+{
+  if (transaction->committed_owner)
+    {
+      gr8_committed_transactions_remove (transaction->committed_owner,
+                                          transaction);
+      free_detached_committed_transaction (transaction, withdraw_surface_links);
+    }
+  else
+    {
+      free_transaction_storage (transaction);
+    }
 }
 
 void
@@ -709,29 +727,16 @@ meta_wayland_transaction_free (MetaWaylandTransaction *transaction)
   free_transaction (transaction, TRUE);
 }
 
-void
-meta_wayland_transaction_finalize (MetaWaylandCompositor *compositor)
+static void
+retire_drained_transaction (MetaWaylandTransaction *transaction)
 {
-  GQueue *transactions;
-  GList *node;
-
-  transactions = meta_wayland_compositor_get_committed_transactions (compositor);
-
-  while ((node = g_queue_pop_head_link (transactions)))
-    {
-      MetaWaylandTransaction *transaction = node->data;
-
-      g_assert (node == &transaction->node);
-
-      meta_wayland_transaction_free (transaction);
-    }
+  free_detached_committed_transaction (transaction, TRUE);
 }
 
 void
-meta_wayland_transaction_init (MetaWaylandCompositor *compositor)
+meta_wayland_transaction_finalize (MetaWaylandCompositor *compositor)
 {
-  GQueue *transactions;
-
-  transactions = meta_wayland_compositor_get_committed_transactions (compositor);
-  g_queue_init (transactions);
+  gr8_committed_transactions_drain (
+    meta_wayland_compositor_get_committed_transactions (compositor),
+    retire_drained_transaction);
 }

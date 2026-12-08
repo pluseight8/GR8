@@ -572,15 +572,17 @@
   still applies the state and orders the successor dispatch.
 - Rust owns per-transaction Wayland buffer source membership, attachment
   and cancellation. The native adapters provide fence readiness.
-- The next slice is compositor-wide committed transaction membership
-  and dispatch across dependent surfaces.
+- Rust owns compositor-wide committed Wayland transaction membership
+  and FIFO shutdown. Shutdown detaches each entry before native retirement.
+- The next slice is the transaction handoff between a surface and its
+  dependents.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.34% |
+| Mutter core and backends | 8.38% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

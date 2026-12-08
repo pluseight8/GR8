@@ -70,7 +70,8 @@ void                    meta_wayland_compositor_add_barrier_surface (MetaWayland
 void                    meta_wayland_compositor_remove_barrier_surface (MetaWaylandCompositor *compositor,
                                                                         MetaWaylandSurface    *surface);
 
-GQueue                 *meta_wayland_compositor_get_committed_transactions (MetaWaylandCompositor *compositor);
+typedef struct _Gr8CommittedTransactions Gr8CommittedTransactions;
+Gr8CommittedTransactions *meta_wayland_compositor_get_committed_transactions (MetaWaylandCompositor *compositor);
 
 META_EXPORT_TEST
 const char             *meta_wayland_get_wayland_display_name   (MetaWaylandCompositor *compositor);
