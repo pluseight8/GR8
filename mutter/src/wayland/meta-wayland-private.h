@@ -80,6 +80,12 @@ struct _MetaXWaylandManager
   double highest_monitor_scale;
 };
 
+/* Read-only native view of the prefix of the Rust index object. */
+struct _Gr8OutputIndex
+{
+  GHashTable *active;
+};
+
 struct _MetaWaylandCompositor
 {
   GObject parent;
@@ -91,7 +97,7 @@ struct _MetaWaylandCompositor
   GSource *source;
   struct wl_listener client_created_listener;
 
-  GHashTable *outputs;
+  struct _Gr8OutputIndex *output_index;
   GList *frame_callback_surfaces;
 
 #ifdef HAVE_XWAYLAND
