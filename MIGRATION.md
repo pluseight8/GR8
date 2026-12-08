@@ -668,6 +668,16 @@ sending and clears the binding before detaching its native user data, so
 nested publication cannot restore a stale scale or address a retired
 resource. The pinned source matches maintained `gnome-51` at `a9b9d117e9`.
 
+Rust owns the prior Wayland output publication snapshot, including the
+borrowed monitor, both strong mode references, layout, transform and the
+two scale values. The native adapters keep the output index, resource
+lists, wire event order and version-specific done events. Hotplug clears
+the borrowed monitor after `output-destroyed` before making resources
+inert. GR8 installs the new snapshot before releasing former mode
+references, so a mode finalization callback observes the complete new
+publication. The affected Mutter 51.1 paths match the maintained
+`gnome-51` tip `a9b9d117e9`.
+
 Rust owns the `wp_viewport` resource binding and its destroy handler,
 sharing the same owner with fractional-scale bindings. Rust validates
 source and destination requests, preserves the 24.8 conversion and error
@@ -1246,7 +1256,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 17236 | 219964 | 7.27% |
+| Mutter core and backends | 17339 | 219978 | 7.31% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

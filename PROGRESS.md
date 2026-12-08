@@ -2,10 +2,10 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `99e73fefbb065aceffecb061db41c06578822abf`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47962345062)
-  passed both jobs for Wayland activation request ownership, including
-  the paired native activation and GTK shell protocol tests.
+- Latest hosted-green revision: `ae041d4de5e85729a665d621bbe7ef07f460de5a`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47965697915)
+  passed both jobs for XWayland coordinate conversion, including the
+  archived conversion and paired native geometry tests.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -530,6 +530,8 @@
   Wayland code still validates the serial and emits protocol events.
 - Rust converts XWayland points and sizes. Native code supplies the
   effective scale and an optional viewport and buffer snapshot.
+- Rust owns the prior Wayland output publication snapshot and both mode
+  references. Native code still emits the protocol events for each resource.
 - Next action: move committed viewport geometry and its pending updates
   into Rust while keeping compositor geometry and protocol adapters live.
 
@@ -538,7 +540,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.27% |
+| Mutter core and backends | 7.31% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

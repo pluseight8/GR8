@@ -51,6 +51,31 @@ enum
 
 static guint signals[LAST_SIGNAL];
 
+typedef struct
+{
+  MtkRectangle layout;
+  guint transform;
+  MetaMonitorMode *mode;
+  MetaMonitorMode *preferred_mode;
+  float scale;
+  int xwayland_scale;
+  MetaMonitor *monitor;
+} Gr8OutputSnapshot;
+
+typedef struct
+{
+  Gr8OutputSnapshot storage;
+} Gr8OutputSnapshotState;
+
+#pragma GCC visibility push(hidden)
+void gr8_wayland_output_snapshot_init (Gr8OutputSnapshotState *state);
+Gr8OutputSnapshot gr8_wayland_output_snapshot_get (const Gr8OutputSnapshotState *state);
+void gr8_wayland_output_snapshot_commit (const Gr8OutputSnapshotState *state,
+                                         Gr8OutputSnapshot            next);
+void gr8_wayland_output_snapshot_clear_monitor (const Gr8OutputSnapshotState *state);
+void gr8_wayland_output_snapshot_finalize (const Gr8OutputSnapshotState *state);
+#pragma GCC visibility pop
+
 struct _MetaWaylandOutput
 {
   GObject parent;
@@ -61,18 +86,7 @@ struct _MetaWaylandOutput
   GList *resources;
   GList *xdg_output_resources;
 
-  /* Protocol state */
-  MtkRectangle layout;
-  MtkMonitorTransform transform;
-  MetaMonitorMode *mode;
-  MetaMonitorMode *preferred_mode;
-  float scale;
-
-  MetaMonitor *monitor;
-
-#ifdef HAVE_XWAYLAND
-  int xwayland_scale;
-#endif
+  Gr8OutputSnapshotState snapshot;
 };
 
 G_DEFINE_TYPE (MetaWaylandOutput, meta_wayland_output, G_TYPE_OBJECT)
@@ -93,13 +107,13 @@ meta_wayland_output_get_resources (MetaWaylandOutput *wayland_output)
 MetaMonitor *
 meta_wayland_output_get_monitor (MetaWaylandOutput *wayland_output)
 {
-  return wayland_output->monitor;
+  return gr8_wayland_output_snapshot_get (&wayland_output->snapshot).monitor;
 }
 
 MetaMonitorMode *
 meta_wayland_output_get_monitor_mode (MetaWaylandOutput *wayland_output)
 {
-  return wayland_output->mode;
+  return gr8_wayland_output_snapshot_get (&wayland_output->snapshot).mode;
 }
 
 static void
@@ -194,7 +208,7 @@ xwayland_scale_changed (MetaWaylandOutput  *wayland_output,
       MetaXWaylandManager *xwayland_manager =
         &wayland_output->compositor->xwayland_manager;
 
-      return wayland_output->xwayland_scale !=
+      return gr8_wayland_output_snapshot_get (&wayland_output->snapshot).xwayland_scale !=
              meta_xwayland_get_effective_scale (xwayland_manager);
     }
 #endif
@@ -232,6 +246,8 @@ send_output_events (struct wl_resource *resource,
   MetaLogicalMonitor *logical_monitor =
     meta_monitor_get_logical_monitor (monitor);
   int version = wl_resource_get_version (resource);
+  Gr8OutputSnapshot previous =
+    gr8_wayland_output_snapshot_get (&wayland_output->snapshot);
   MtkRectangle layout;
   MtkRectangle old_layout;
   MtkMonitorTransform transform;
@@ -251,16 +267,16 @@ send_output_events (struct wl_resource *resource,
   gboolean need_done = FALSE;
 
   layout = meta_logical_monitor_get_layout (logical_monitor);
-  old_layout = wayland_output->layout;
+  old_layout = previous.layout;
 
   transform = meta_logical_monitor_get_transform (logical_monitor);
-  old_transform = wayland_output->transform;
+  old_transform = previous.transform;
 
   mode = meta_monitor_get_current_mode (monitor);
-  old_mode = wayland_output->mode;
+  old_mode = previous.mode;
 
   preferred_mode = meta_monitor_get_preferred_mode (monitor);
-  old_preferred_mode = wayland_output->preferred_mode;
+  old_preferred_mode = previous.preferred_mode;
 
   mode_flags = WL_OUTPUT_MODE_CURRENT;
   if (mode == preferred_mode)
@@ -276,7 +292,7 @@ send_output_events (struct wl_resource *resource,
     (int32_t) (meta_monitor_mode_get_refresh_rate (old_mode) * 1000);
 
   scale_int = (int) ceilf (meta_logical_monitor_get_scale (logical_monitor));
-  old_scale_int = (int) ceilf (wayland_output->scale);
+  old_scale_int = (int) ceilf (previous.scale);
 
   meta_monitor_mode_get_resolution (mode, &mode_width, &mode_height);
   meta_monitor_mode_get_resolution (old_mode,
@@ -384,11 +400,12 @@ bind_output (struct wl_client *client,
 #ifdef WITH_VERBOSE_MODE
   MetaLogicalMonitor *logical_monitor;
   int mode_width, mode_height;
+  Gr8OutputSnapshot snapshot;
 #endif
 
   resource = wl_resource_create (client, &wl_output_interface, version, id);
 
-  monitor = wayland_output->monitor;
+  monitor = meta_wayland_output_get_monitor (wayland_output);
   if (!monitor)
     {
       wl_resource_set_implementation (resource,
@@ -405,16 +422,17 @@ bind_output (struct wl_client *client,
                                   output_resource_destroy);
 
 #ifdef WITH_VERBOSE_MODE
+  snapshot = gr8_wayland_output_snapshot_get (&wayland_output->snapshot);
   logical_monitor = meta_monitor_get_logical_monitor (monitor);
-  meta_monitor_mode_get_resolution (wayland_output->mode, &mode_width, &mode_height);
+  meta_monitor_mode_get_resolution (snapshot.mode, &mode_width, &mode_height);
 
   meta_topic (META_DEBUG_WAYLAND,
               "Binding monitor %p/%s (%u, %u, %u, %u) x %f",
               logical_monitor,
               meta_monitor_get_product (monitor),
-              wayland_output->layout.x, wayland_output->layout.y,
+              snapshot.layout.x, snapshot.layout.y,
               mode_width, mode_height,
-              meta_monitor_mode_get_refresh_rate (wayland_output->mode));
+              meta_monitor_mode_get_refresh_rate (snapshot.mode));
 #endif
 
   send_output_events (resource, wayland_output, monitor, TRUE, NULL);
@@ -423,37 +441,30 @@ bind_output (struct wl_client *client,
 }
 
 static void
-meta_wayland_output_update_xwayland_effective_scale (MetaWaylandOutput *wayland_output)
-{
-#ifdef HAVE_XWAYLAND
-  MetaXWaylandManager *xwayland_manager =
-    &wayland_output->compositor->xwayland_manager;
-
-  if (xwayland_manager->compositor)
-    {
-      wayland_output->xwayland_scale =
-        meta_xwayland_get_effective_scale (xwayland_manager);
-    }
-#endif
-}
-
-static void
 meta_wayland_output_set_monitor (MetaWaylandOutput *wayland_output,
                                  MetaMonitor       *monitor)
 {
-  MetaLogicalMonitor *logical_monitor;
+  MetaLogicalMonitor *logical_monitor =
+    meta_monitor_get_logical_monitor (monitor);
+  Gr8OutputSnapshot next =
+    gr8_wayland_output_snapshot_get (&wayland_output->snapshot);
+#ifdef HAVE_XWAYLAND
+  MetaXWaylandManager *xwayland_manager =
+    &wayland_output->compositor->xwayland_manager;
+#endif
 
-  wayland_output->monitor = monitor;
+  next.monitor = monitor;
+  next.layout = meta_logical_monitor_get_layout (logical_monitor);
+  next.transform = meta_logical_monitor_get_transform (logical_monitor);
+  next.mode = meta_monitor_get_current_mode (monitor);
+  next.preferred_mode = meta_monitor_get_preferred_mode (monitor);
+  next.scale = meta_logical_monitor_get_scale (logical_monitor);
+#ifdef HAVE_XWAYLAND
+  if (xwayland_manager->compositor)
+    next.xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
+#endif
 
-  logical_monitor = meta_monitor_get_logical_monitor (monitor);
-  wayland_output->layout = meta_logical_monitor_get_layout (logical_monitor);
-  wayland_output->transform =
-    meta_logical_monitor_get_transform (logical_monitor);
-  g_set_object (&wayland_output->mode, meta_monitor_get_current_mode (monitor));
-  g_set_object (&wayland_output->preferred_mode,
-                meta_monitor_get_preferred_mode (monitor));
-  wayland_output->scale = meta_logical_monitor_get_scale (logical_monitor);
-  meta_wayland_output_update_xwayland_effective_scale (wayland_output);
+  gr8_wayland_output_snapshot_commit (&wayland_output->snapshot, next);
 }
 
 static void
@@ -553,7 +564,7 @@ make_output_inert (gpointer key,
 
   g_signal_emit (wayland_output, signals[OUTPUT_DESTROYED], 0);
 
-  wayland_output->monitor = NULL;
+  gr8_wayland_output_snapshot_clear_monitor (&wayland_output->snapshot);
   make_output_resources_inert (wayland_output);
 }
 
@@ -623,6 +634,7 @@ on_monitors_changing (MetaMonitorManager    *monitors,
 static void
 meta_wayland_output_init (MetaWaylandOutput *wayland_output)
 {
+  gr8_wayland_output_snapshot_init (&wayland_output->snapshot);
 }
 
 static void
@@ -633,8 +645,7 @@ meta_wayland_output_finalize (GObject *object)
   g_warn_if_fail (!wayland_output->resources);
   g_warn_if_fail (!wayland_output->xdg_output_resources);
 
-  g_clear_object (&wayland_output->mode);
-  g_clear_object (&wayland_output->preferred_mode);
+  gr8_wayland_output_snapshot_finalize (&wayland_output->snapshot);
 
   wl_global_destroy (wayland_output->global);
 
@@ -704,7 +715,7 @@ send_xdg_output_events (struct wl_resource *resource,
   gboolean need_done = FALSE;
 
   layout = meta_logical_monitor_get_layout (logical_monitor);
-  old_layout = wayland_output->layout;
+  old_layout = gr8_wayland_output_snapshot_get (&wayland_output->snapshot).layout;
 
   if (need_all_events ||
       old_layout.x != layout.x || old_layout.y != layout.y ||
@@ -754,6 +765,7 @@ meta_xdg_output_manager_get_xdg_output (struct wl_client   *client,
 {
   struct wl_resource *xdg_output_resource;
   MetaWaylandOutput *wayland_output;
+  MetaMonitor *monitor;
   int xdg_output_version;
   int wl_output_version;
 
@@ -773,12 +785,13 @@ meta_xdg_output_manager_get_xdg_output (struct wl_client   *client,
   wayland_output->xdg_output_resources =
     g_list_prepend (wayland_output->xdg_output_resources, xdg_output_resource);
 
-  if (!wayland_output->monitor)
+  monitor = meta_wayland_output_get_monitor (wayland_output);
+  if (!monitor)
     goto done;
 
   send_xdg_output_events (xdg_output_resource,
                           wayland_output,
-                          wayland_output->monitor,
+                          monitor,
                           TRUE, NULL);
 
 done:
