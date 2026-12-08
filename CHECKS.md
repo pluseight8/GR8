@@ -867,6 +867,16 @@ can release the transaction first and that FIFO and fence blockers
 survive fallback release. A separate GR8 live run omits the independent
 redraw and compares the resulting presentation events.
 
+## Wayland transaction buffer source readiness
+
+The [buffer source probe](checks/wayland-transaction-buffer-sources-parity.rs)
+compares 256 seeded sequences of 96 source admissions, deliveries and
+cancellations with the archived Mutter 51.1 transaction adapters. It mocks
+implicit and explicit fence readiness on a real private GLib context.
+The trace includes duplicate suppression, the remaining blocker state
+during reconsideration and cancellation from a running callback. Directed
+GR8 cases check stale dispatch identity and cancellation after failed attachment.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the
