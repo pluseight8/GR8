@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Port of Mutter 51.1's compositor frame callback surface dispatch.
+// Port of Mutter 51.1's compositor callback and presentation surface dispatch.
 // Upstream notices remain in meta-wayland.c.
 
 use std::cell::{Cell, RefCell};
@@ -19,21 +19,79 @@ unsafe extern "C" {
 }
 
 #[derive(Default)]
-struct FrameCallbackSurfaces {
+pub(super) struct ReadySurfaces {
     pending: RefCell<HashMap<Object, u64>>,
     next_id: Cell<u64>,
 }
 
+impl ReadySurfaces {
+    pub(super) fn add(&self, surface: Object) {
+        if let Entry::Vacant(slot) = self.pending.borrow_mut().entry(surface) {
+            let identity = self.next_id.get();
+            self.next_id.set(identity.wrapping_add(1));
+            slot.insert(identity);
+        }
+    }
+
+    pub(super) fn remove(&self, surface: Object) {
+        self.pending.borrow_mut().remove(&surface);
+    }
+
+    /// # Safety
+    /// Registered addresses are live GObjects on the compositor thread.
+    /// Both effects receive a pinned surface and may reenter the registry.
+    pub(super) unsafe fn dispatch<T>(
+        &self,
+        mut ready: impl FnMut(Object) -> Option<T>,
+        mut consume: impl FnMut(Object, T),
+    ) {
+        let mut batch: Vec<_> = self
+            .pending
+            .borrow()
+            .iter()
+            .map(|(&surface, &identity)| (surface, identity))
+            .collect();
+        batch.sort_unstable_by_key(|&(_, identity)| Reverse(identity));
+        for (surface, identity) in batch {
+            if self.pending.borrow().get(&surface) != Some(&identity) {
+                continue;
+            }
+
+            // SAFETY: The live registration guarantees a GObject. Keep no
+            // registry borrow through a reference operation or native effect.
+            let pinned = unsafe { g_object_ref(surface) };
+            let current = self.pending.borrow().get(&surface) == Some(&identity);
+            if let Some(value) = current.then(|| ready(pinned)).flatten() {
+                let removed = {
+                    let mut pending = self.pending.borrow_mut();
+                    match pending.entry(surface) {
+                        Entry::Occupied(entry) if *entry.get() == identity => {
+                            entry.remove();
+                            true
+                        }
+                        _ => false,
+                    }
+                };
+                if removed {
+                    consume(pinned, value);
+                }
+            }
+            // SAFETY: Release the reference taken above with no registry borrow.
+            unsafe { g_object_unref(pinned) };
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
-extern "C" fn gr8_frame_callback_surfaces_new() -> *const FrameCallbackSurfaces {
-    Rc::into_raw(Rc::new(FrameCallbackSurfaces::default()))
+extern "C" fn gr8_frame_callback_surfaces_new() -> *const ReadySurfaces {
+    Rc::into_raw(Rc::new(ReadySurfaces::default()))
 }
 
 /// # Safety
 /// Consume the one native owner handle. The owner calls this on the compositor
 /// thread after disconnecting dispatch sources.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_frame_callback_surfaces_free(surfaces: *const FrameCallbackSurfaces) {
+unsafe extern "C" fn gr8_frame_callback_surfaces_free(surfaces: *const ReadySurfaces) {
     // SAFETY: Take the exact reference transferred to C by new.
     let owner = unsafe { Rc::from_raw(surfaces) };
     owner.pending.borrow_mut().clear();
@@ -44,16 +102,11 @@ unsafe extern "C" fn gr8_frame_callback_surfaces_free(surfaces: *const FrameCall
 /// disposal. All changes happen on the same thread.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_frame_callback_surfaces_add(
-    surfaces: *const FrameCallbackSurfaces,
+    surfaces: *const ReadySurfaces,
     surface: Object,
 ) {
     // SAFETY: The caller owns a live registry. Registration itself has no effects.
-    let owner = unsafe { &*surfaces };
-    if let Entry::Vacant(slot) = owner.pending.borrow_mut().entry(surface) {
-        let identity = owner.next_id.get();
-        owner.next_id.set(identity.wrapping_add(1));
-        slot.insert(identity);
-    }
+    unsafe { &*surfaces }.add(surface);
 }
 
 /// # Safety
@@ -61,11 +114,11 @@ unsafe extern "C" fn gr8_frame_callback_surfaces_add(
 /// need not be dereferenced.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_frame_callback_surfaces_remove(
-    surfaces: *const FrameCallbackSurfaces,
+    surfaces: *const ReadySurfaces,
     surface: Object,
 ) {
     // SAFETY: The caller owns a live registry. Removal itself has no effects.
-    unsafe { &*surfaces }.pending.borrow_mut().remove(&surface);
+    unsafe { &*surfaces }.remove(surface);
 }
 
 /// # Safety
@@ -74,7 +127,7 @@ unsafe extern "C" fn gr8_frame_callback_surfaces_remove(
 /// native adapters accept pinned surfaces and may reenter the registry.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_frame_callback_surfaces_emit(
-    surfaces: *const FrameCallbackSurfaces,
+    surfaces: *const ReadySurfaces,
     stage_view: Object,
     timestamp_ms: u32,
     is_ready: IsReady,
@@ -85,42 +138,12 @@ unsafe extern "C" fn gr8_frame_callback_surfaces_emit(
         Rc::increment_strong_count(surfaces);
         Rc::from_raw(surfaces)
     };
-    let mut batch: Vec<_> = owner
-        .pending
-        .borrow()
-        .iter()
-        .map(|(&surface, &identity)| (surface, identity))
-        .collect();
-    batch.sort_unstable_by_key(|&(_, identity)| Reverse(identity));
-    for (surface, identity) in batch {
-        if owner.pending.borrow().get(&surface) != Some(&identity) {
-            continue;
-        }
-
-        // SAFETY: The live registration guarantees a GObject on this thread.
-        // Pin it before calling either native adapter. Keep no registry borrow
-        // through a reference operation or a native effect.
-        let pinned = unsafe { g_object_ref(surface) };
-        let current = owner.pending.borrow().get(&surface) == Some(&identity);
-        // SAFETY: Both objects are pinned, and current identifies this request.
-        if current && unsafe { is_ready(pinned, stage_view) } != 0 {
-            let removed = {
-                let mut pending = owner.pending.borrow_mut();
-                match pending.entry(surface) {
-                    Entry::Occupied(entry) if *entry.get() == identity => {
-                        entry.remove();
-                        true
-                    }
-                    _ => false,
-                }
-            };
-            if removed {
-                // SAFETY: The current registration was detached. Reentrant
-                // removal or re-registration cannot change this delivery.
-                unsafe { emit(pinned, timestamp_ms) };
-            }
-        }
-        // SAFETY: Release the reference taken above with no registry borrow.
-        unsafe { g_object_unref(pinned) };
+    // SAFETY: The dispatcher pins each surface and validates its registration
+    // before native delivery. The caller pins the view for the full dispatch.
+    unsafe {
+        owner.dispatch(
+            |surface| (is_ready(surface, stage_view) != 0).then_some(()),
+            |surface, ()| emit(surface, timestamp_ms),
+        );
     }
 }

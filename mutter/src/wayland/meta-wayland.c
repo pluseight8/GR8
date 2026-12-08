@@ -626,19 +626,16 @@ void
 meta_wayland_compositor_add_presentation_feedback_surface (MetaWaylandCompositor *compositor,
                                                            MetaWaylandSurface    *surface)
 {
-  if (g_list_find (compositor->presentation_time.feedback_surfaces, surface))
-    return;
-
-  compositor->presentation_time.feedback_surfaces =
-    g_list_prepend (compositor->presentation_time.feedback_surfaces, surface);
+  if (compositor->presentation_time.queue)
+    gr8_presentation_queue_add_surface (compositor->presentation_time.queue, surface);
 }
 
 void
 meta_wayland_compositor_remove_presentation_feedback_surface (MetaWaylandCompositor *compositor,
                                                               MetaWaylandSurface    *surface)
 {
-  compositor->presentation_time.feedback_surfaces =
-    g_list_remove (compositor->presentation_time.feedback_surfaces, surface);
+  if (compositor->presentation_time.queue)
+    gr8_presentation_queue_remove_surface (compositor->presentation_time.queue, surface);
 }
 
 static int

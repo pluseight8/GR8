@@ -8,7 +8,7 @@ use std::{fs, path::Path, process::Command};
 const PIN: &str = "9134e3a5869ce232bf95b77519005865747ba603";
 const SOURCE: &str = "src/wayland/meta-wayland-presentation-time.c";
 const STEPS: usize = 96;
-const EVENTS: usize = STEPS * 2 + 32;
+const EVENTS: usize = STEPS * 7 + 32;
 const REQUEST: u32 = 0;
 const SCHEDULE: u32 = 1;
 const EMPTY_PAINT: u32 = 2;
@@ -16,9 +16,16 @@ const PRESENT: u32 = 3;
 const RESET: u32 = 4;
 const CLIENT_DESTROY: u32 = 5;
 const RESET_ON_PRESENT: u32 = 6;
+const ADD_SURFACE: u32 = 7;
+const REMOVE_SURFACE: u32 = 8;
+const SET_PRIMARY_VIEW: u32 = 9;
+const AFTER_PAINT: u32 = 10;
+const REPLACE_ON_QUERY: u32 = 11;
+const RESET_ON_QUERY: u32 = 12;
 const DISCARD: u32 = 1;
 const SHOWN: u32 = 2;
 const LOOKUP: u32 = 4;
+const QUERY: u32 = 5;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -55,21 +62,33 @@ fn function<'a>(source: &'a str, signature: &str) -> &'a str {
     &tail[..tail.find("\n}\n").expect("function end") + 3]
 }
 
-fn original() -> String {
+fn archive(file: &str) -> String {
     let output = Command::new("git")
-        .args(["show", &format!("{PIN}:{SOURCE}")])
+        .args(["show", &format!("{PIN}:{file}")])
         .output()
         .expect("read archived Mutter");
     assert!(output.status.success());
-    let source = String::from_utf8(output.stdout).expect("UTF-8 archive");
+    String::from_utf8(output.stdout).expect("UTF-8 archive")
+}
+
+fn original() -> String {
+    let source = archive(SOURCE);
+    let compositor = archive("src/wayland/meta-wayland.c");
     let mut extracted = String::new();
     for signature in [
         "static void\ndestroy_feedback_list (",
         "static struct wl_list *\nmeta_wayland_presentation_time_ensure_feedbacks (",
         "static void\non_monitors_changed (",
+        "static void\non_after_paint (",
         "void\nmeta_wayland_presentation_time_present_feedbacks (",
     ] {
         extracted.push_str(function(&source, signature));
+    }
+    for signature in [
+        "void\nmeta_wayland_compositor_add_presentation_feedback_surface (",
+        "void\nmeta_wayland_compositor_remove_presentation_feedback_surface (",
+    ] {
+        extracted.push_str(function(&compositor, signature));
     }
     extracted.push_str(ORIGINAL);
     extracted
@@ -80,7 +99,14 @@ fn fixture(name: &str, native: &str, port: bool) -> CString {
     fs::create_dir_all(directory).expect("fixture directory");
     let source = directory.join(format!("{name}.c"));
     let library = directory.join(format!("{name}.so"));
-    fs::write(&source, format!("{NATIVE}\n{native}\n{DRIVER}")).expect("write fixture");
+    fs::write(
+        &source,
+        format!(
+            "#define PORT {}\n{NATIVE}\n{native}\n{DRIVER}",
+            u8::from(port)
+        ),
+    )
+    .expect("write fixture");
     let flags = Command::new("pkg-config")
         .args(["--cflags", "--libs", "gobject-2.0", "wayland-server"])
         .output()
@@ -253,6 +279,80 @@ fn reset_during_presentation(candidate: &Library) {
     assert_eq!(terminal, [(1, DISCARD, 5), (2, SHOWN, 5), (3, DISCARD, 5)]);
 }
 
+fn waiting_membership(original: &Library, candidate: &Library) {
+    let operations = [
+        step(REQUEST, 0, 0, 1, 0),
+        step(ADD_SURFACE, 0, 0, 0, 0),
+        step(SET_PRIMARY_VIEW, 1, 0, 0, 0),
+        step(REQUEST, 1, 0, 2, 0),
+        step(ADD_SURFACE, 1, 0, 0, 0),
+        step(SET_PRIMARY_VIEW, 2, 1, 0, 0),
+        step(REQUEST, 2, 0, 3, 0),
+        step(ADD_SURFACE, 2, 0, 0, 0),
+        step(REQUEST, 4, 0, 4, 0),
+        step(ADD_SURFACE, 4, 0, 0, 0),
+        step(ADD_SURFACE, 3, 0, 0, 0),
+        step(ADD_SURFACE, 0, 0, 0, 0),
+        step(AFTER_PAINT, 0, 0, 0, 10),
+        step(PRESENT, 0, 0, 0, 10),
+        step(AFTER_PAINT, 0, 0, 0, 11),
+        step(PRESENT, 0, 0, 0, 11),
+        step(AFTER_PAINT, 0, 1, 0, 12),
+        step(PRESENT, 0, 1, 0, 12),
+        step(SET_PRIMARY_VIEW, 4, 0, 0, 0),
+        step(AFTER_PAINT, 0, 0, 0, 13),
+        step(PRESENT, 0, 0, 0, 13),
+        step(ADD_SURFACE, 1, 0, 0, 0),
+    ];
+    let actual = candidate.replay(&operations);
+    assert_eq!(actual, original.replay(&operations));
+    let queries: Vec<_> = actual
+        .iter()
+        .filter(|event| event.outcome == QUERY)
+        .map(|event| (event.step, event.feedback))
+        .collect();
+    assert_eq!(
+        queries,
+        [
+            (12, 3),
+            (12, 4),
+            (12, 2),
+            (12, 1),
+            (12, 0),
+            (14, 4),
+            (14, 2),
+            (16, 4),
+            (16, 2),
+            (19, 4),
+        ]
+    );
+    let shown: Vec<_> = actual
+        .iter()
+        .filter(|event| event.outcome == SHOWN)
+        .map(|event| (event.feedback, event.frame))
+        .collect();
+    assert_eq!(shown, [(1, 10), (2, 10), (3, 12), (4, 13)]);
+}
+
+fn obsolete_view_query(candidate: &Library) {
+    for reenter in [REPLACE_ON_QUERY, RESET_ON_QUERY] {
+        let actual = candidate.replay(&[
+            step(REQUEST, 0, 0, 1, 0),
+            step(ADD_SURFACE, 0, 0, 0, 0),
+            step(reenter, 0, 0, 0, 10),
+            step(PRESENT, 0, 0, 0, 10),
+            step(AFTER_PAINT, 0, 0, 0, 11),
+            step(PRESENT, 0, 0, 0, 11),
+        ]);
+        let terminal: Vec<_> = actual
+            .iter()
+            .filter(|event| matches!(event.outcome, SHOWN | DISCARD))
+            .map(|event| (event.feedback, event.outcome, event.frame))
+            .collect();
+        assert_eq!(terminal, [(1, SHOWN, 11)], "reentry operation {reenter}");
+    }
+}
+
 fn main() {
     let original = Library::open(&fixture("original", &original(), false));
     let candidate = Library::open(&fixture("rust", CANDIDATE, true));
@@ -264,6 +364,29 @@ fn main() {
             "queue seed {seed}"
         );
     }
+    for seed in 0..256 {
+        let mut scenario = generated(seed);
+        for (index, operation) in scenario.iter_mut().enumerate() {
+            operation.kind = match operation.kind {
+                SCHEDULE if index % 4 == 0 => AFTER_PAINT,
+                SCHEDULE => ADD_SURFACE,
+                EMPTY_PAINT => AFTER_PAINT,
+                CLIENT_DESTROY if index % 2 == 0 => REMOVE_SURFACE,
+                CLIENT_DESTROY => SET_PRIMARY_VIEW,
+                kind => kind,
+            };
+        }
+        assert_eq!(
+            candidate.replay(&scenario),
+            original.replay(&scenario),
+            "waiting seed {seed}"
+        );
+    }
+    waiting_membership(&original, &candidate);
+    obsolete_view_query(&candidate);
+    println!(
+        "256 waiting-surface traces matched Mutter 51.1; replacement and monitor reset during paint passed"
+    );
     dropped_before_next_present(&original, &candidate);
     reset_during_presentation(&candidate);
     println!(
@@ -272,12 +395,13 @@ fn main() {
 }
 
 const NATIVE: &str = r#"
-#include <glib.h>
+#include <glib-object.h>
 #include <stdint.h>
 #include <wayland-util.h>
 
-enum { REQUEST, SCHEDULE, EMPTY_PAINT, PRESENT, RESET, CLIENT_DESTROY, RESET_ON_PRESENT };
-enum { DISCARD = 1, SHOWN, CLIENT_DESTROYED, LOOKUP };
+enum { REQUEST, SCHEDULE, EMPTY_PAINT, PRESENT, RESET, CLIENT_DESTROY, RESET_ON_PRESENT,
+       ADD_SURFACE, REMOVE_SURFACE, SET_PRIMARY_VIEW, AFTER_PAINT, REPLACE_ON_QUERY, RESET_ON_QUERY };
+enum { DISCARD = 1, SHOWN, CLIENT_DESTROYED, LOOKUP, QUERY };
 enum { SURFACES = 5, FEEDBACKS = 97, VIEWS = 3 };
 
 typedef struct {
@@ -290,10 +414,20 @@ typedef struct {
   int64_t frame;
 } Event;
 
+typedef void ClutterStage;
 typedef void ClutterStageView;
 typedef void MetaMonitorManager;
 typedef void MetaWaylandOutput;
 typedef struct { int64_t view_frame_counter; } ClutterFrameInfo;
+typedef struct { int64_t frame_count; } ClutterFrame;
+
+typedef struct {
+  GObject parent;
+  struct { struct wl_list feedback_list; } presentation_time;
+  ClutterStageView *primary_view;
+  guint slot;
+} MetaWaylandSurface;
+typedef MetaWaylandSurface MetaSurfaceActor;
 
 typedef struct {
   struct wl_list link;
@@ -304,7 +438,7 @@ typedef struct {
 } MetaWaylandPresentationFeedback;
 
 typedef struct {
-  struct { GHashTable *feedbacks; } presentation_time;
+  struct { GHashTable *feedbacks; GList *feedback_surfaces; } presentation_time;
 } MetaWaylandCompositor;
 #define MetaWaylandPresentationTime __typeof__ (((MetaWaylandCompositor *) NULL)->presentation_time)
 
@@ -317,9 +451,32 @@ typedef struct {
 
 static Trace trace;
 
+static GType surface_type (void) {
+  static GType type;
+  if (!type)
+    type = g_type_register_static_simple (G_TYPE_OBJECT,
+      PORT ? "Gr8CandidateFeedbackSurface" : "Gr8ArchivedFeedbackSurface",
+      sizeof (GObjectClass), NULL, sizeof (MetaWaylandSurface), NULL, 0);
+  return type;
+}
+
+static void on_surface_finalized (gpointer data, GObject *unused) {
+  (*((guint *) data))--;
+}
+
 static void record (guint outcome, guint feedback, int64_t frame) {
   g_assert_cmpuint (trace.count, <, trace.capacity);
   trace.buffer[trace.count++] = (Event) { trace.step, outcome, feedback, trace.view, frame };
+}
+
+static MetaSurfaceActor *meta_wayland_surface_get_actor (MetaWaylandSurface *surface) {
+  record (QUERY, surface->slot, 0);
+  return surface->primary_view ? surface : NULL;
+}
+
+static gboolean meta_surface_actor_wayland_is_view_primary (MetaSurfaceActor *actor,
+                                                            ClutterStageView *view) {
+  return view == actor->primary_view;
 }
 
 static void retire (guint outcome, MetaWaylandPresentationFeedback *feedback, int64_t frame) {
@@ -359,6 +516,7 @@ static void init (Queue *queue) {
 
 static void fini (Queue *queue) {
   g_hash_table_destroy (queue->presentation_time.feedbacks);
+  g_list_free (queue->presentation_time.feedback_surfaces);
 }
 
 static void reset (Queue *queue) {
@@ -379,6 +537,20 @@ static void present (Queue *queue, ClutterStageView *view, int64_t frame, gboole
   g_assert_false (reset_on_present);
   meta_wayland_presentation_time_present_feedbacks (queue, view, &info);
 }
+
+static void add_surface (Queue *queue, MetaWaylandSurface *surface) {
+  meta_wayland_compositor_add_presentation_feedback_surface (queue, surface);
+}
+
+static void remove_surface (Queue *queue, MetaWaylandSurface *surface) {
+  meta_wayland_compositor_remove_presentation_feedback_surface (queue, surface);
+}
+
+static void after_paint (Queue *queue, ClutterStageView *view, int64_t frame, guint kind) {
+  ClutterFrame painted = { frame };
+  g_assert_cmpuint (kind, ==, AFTER_PAINT);
+  on_after_paint (NULL, view, &painted, queue);
+}
 "#;
 
 const CANDIDATE: &str = r#"
@@ -391,6 +563,10 @@ extern void gr8_presentation_queue_present (Gr8PresentationQueue *, ClutterStage
                                             void (*present) (gpointer, MetaWaylandPresentationFeedback *));
 extern void gr8_presentation_queue_clear (Gr8PresentationQueue *);
 extern void gr8_presentation_queue_free (Gr8PresentationQueue *);
+extern void gr8_presentation_queue_add_surface (Gr8PresentationQueue *, MetaWaylandSurface *);
+extern void gr8_presentation_queue_remove_surface (Gr8PresentationQueue *, MetaWaylandSurface *);
+extern void gr8_presentation_queue_after_paint (Gr8PresentationQueue *, ClutterStageView *, int64_t,
+                                                struct wl_list *(*pending_for_view) (MetaWaylandSurface *, ClutterStageView *));
 
 static void init (Queue *queue) {
   *queue = gr8_presentation_queue_new (meta_wayland_presentation_feedback_discard);
@@ -434,21 +610,62 @@ static void present (Queue *queue, ClutterStageView *view, int64_t frame, gboole
   Presentation p = { .queue = queue, .view = view, .info = { frame }, .reset_on_present = reset_on_present };
   gr8_presentation_queue_present (*queue, view, frame, &p, prepare, send_presented);
 }
+
+static void add_surface (Queue *queue, MetaWaylandSurface *surface) {
+  gr8_presentation_queue_add_surface (*queue, surface);
+}
+
+static void remove_surface (Queue *queue, MetaWaylandSurface *surface) {
+  gr8_presentation_queue_remove_surface (*queue, surface);
+}
+
+static Queue *query_queue;
+static guint query_reentry;
+
+static struct wl_list *pending_for_view (MetaWaylandSurface *surface, ClutterStageView *view) {
+  MetaSurfaceActor *actor = meta_wayland_surface_get_actor (surface);
+  if (!actor || !meta_surface_actor_wayland_is_view_primary (actor, view))
+    return NULL;
+
+  if (query_reentry == REPLACE_ON_QUERY) {
+    remove_surface (query_queue, surface);
+    add_surface (query_queue, surface);
+  } else if (query_reentry == RESET_ON_QUERY) {
+    reset (query_queue);
+  }
+  query_reentry = AFTER_PAINT;
+  return &surface->presentation_time.feedback_list;
+}
+
+static void after_paint (Queue *queue, ClutterStageView *view, int64_t frame, guint kind) {
+  query_queue = queue;
+  query_reentry = kind;
+  gr8_presentation_queue_after_paint (*queue, view, frame, pending_for_view);
+  query_queue = NULL;
+}
 "#;
 
 const DRIVER: &str = r#"
 size_t replay (const Step *steps, size_t count, Event *events, size_t capacity) {
   Queue queue = { 0 };
-  struct wl_list pending[SURFACES];
+  MetaWaylandSurface *surfaces[SURFACES];
+  guint live_surfaces = SURFACES;
   MetaWaylandPresentationFeedback feedbacks[FEEDBACKS] = { 0 };
 
   trace = (Trace) { .buffer = events, .capacity = capacity };
-  for (unsigned int i = 0; i < SURFACES; i++)
-    wl_list_init (&pending[i]);
+  for (unsigned int i = 0; i < SURFACES; i++) {
+    MetaWaylandSurface *surface = g_object_new (surface_type (), NULL);
+    surfaces[i] = surface;
+    surface->slot = i;
+    surface->primary_view = i == SURFACES - 1 ? NULL : (ClutterStageView *) (uintptr_t) (i % VIEWS + 1);
+    wl_list_init (&surface->presentation_time.feedback_list);
+    g_object_weak_ref (G_OBJECT (surface), on_surface_finalized, &live_surfaces);
+  }
   init (&queue);
   for (size_t i = 0; i < count; i++) {
     const Step *step = &steps[i];
-    struct wl_list *surface = &pending[step->surface];
+    MetaWaylandSurface *surface = surfaces[step->surface];
+    struct wl_list *pending = &surface->presentation_time.feedback_list;
     MetaWaylandPresentationFeedback *feedback = &feedbacks[step->feedback];
     ClutterStageView *view = (ClutterStageView *) (uintptr_t) (step->view + 1);
     trace.step = i;
@@ -459,10 +676,11 @@ size_t replay (const Step *steps, size_t count, Event *events, size_t capacity) 
       g_assert_false (feedback->live);
       feedback->id = step->feedback;
       feedback->live = TRUE;
-      wl_list_insert (surface, &feedback->link);
+      feedback->surface = surface;
+      wl_list_insert (pending, &feedback->link);
       break;
     case SCHEDULE:
-      schedule (&queue, view, step->frame, surface);
+      schedule (&queue, view, step->frame, pending);
       break;
     case EMPTY_PAINT:
       schedule (&queue, view, step->frame, NULL);
@@ -478,6 +696,20 @@ size_t replay (const Step *steps, size_t count, Event *events, size_t capacity) 
       if (feedback->live)
         retire (CLIENT_DESTROYED, feedback, 0);
       break;
+    case ADD_SURFACE:
+      add_surface (&queue, surface);
+      break;
+    case REMOVE_SURFACE:
+      remove_surface (&queue, surface);
+      break;
+    case SET_PRIMARY_VIEW:
+      surface->primary_view = view;
+      break;
+    case AFTER_PAINT:
+    case REPLACE_ON_QUERY:
+    case RESET_ON_QUERY:
+      after_paint (&queue, view, step->frame, step->kind);
+      break;
     default:
       g_assert_not_reached ();
     }
@@ -486,12 +718,14 @@ size_t replay (const Step *steps, size_t count, Event *events, size_t capacity) 
   trace.view = VIEWS;
   fini (&queue);
   for (unsigned int i = 0; i < SURFACES; i++) {
-    struct wl_list *head = &pending[i];
+    struct wl_list *head = &surfaces[i]->presentation_time.feedback_list;
     while (!wl_list_empty (head)) {
       MetaWaylandPresentationFeedback *feedback = wl_container_of (head->next, feedback, link);
       meta_wayland_presentation_feedback_discard (feedback);
     }
+    g_object_unref (surfaces[i]);
   }
+  g_assert_cmpuint (live_surfaces, ==, 0);
   for (unsigned int i = 0; i < FEEDBACKS; i++)
     g_assert_false (feedbacks[i].live);
   return trace.count;

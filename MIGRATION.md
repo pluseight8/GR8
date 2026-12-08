@@ -745,11 +745,14 @@ older frames on presentation. A monitor change replaces the view table
 before retiring old records, and any detached delivery stops presenting
 after a nested reset. GR8 disconnects the paint observer from its actual
 stage before retirement and handles empty output lists as absent outputs.
-Native code still owns waiting surface membership, actor view selection
-and protocol resource effects. Upstream `2db9c8996f` also migrates
-feedback from explicitly discarded frames. That path needs the maintained
-Clutter/Cogl frame-discarded signal, which is absent from the pinned
-renderer. The scheduled queue uses Mutter 51.1's original behavior.
+Rust also owns the pre-paint waiting surface collection. It shares the
+frame callback dispatcher's ordered membership and verifies the current
+registration and view generation before moving feedback. Native code
+still selects the actor's primary view and performs protocol resource
+effects. Upstream `2db9c8996f` also migrates feedback from explicitly
+discarded frames. That path needs the maintained Clutter/Cogl
+frame-discarded signal, which is absent from the pinned renderer. The
+scheduled queue uses Mutter 51.1's original behavior.
 
 Rust owns the pending buffer scale and transform and the surface's applied
 mapping and committed client scale. Synchronized transactions merge scale
@@ -1342,7 +1345,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 19081 | 220013 | 7.98% |
+| Mutter core and backends | 19151 | 220012 | 8.01% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
