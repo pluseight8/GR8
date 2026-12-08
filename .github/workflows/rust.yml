@@ -43,7 +43,7 @@ jobs:
                 src/tests/meta-test-utils.c src/tests/monitor-tests-common.c src/tests/native-kms-cursor-hotplug.c \
                 src/tests/test-client.c src/tests/test-runner.c \
                 src/tests/wayland-xdg-shell-tests.c \
-                src/wayland/meta-cursor-wayland.c src/wayland/meta-wayland-activation.c \
+                src/wayland/meta-cursor-wayland.c src/wayland/meta-pointer-lock-wayland.c src/wayland/meta-wayland-activation.c \
                 src/wayland/meta-wayland-actor-surface.c src/wayland/meta-wayland-color-management.c src/wayland/meta-wayland-cursor-surface.c \
                 src/wayland/meta-wayland-fractional-scale.c src/wayland/meta-wayland-frame-callbacks-private.h \
                 src/wayland/meta-wayland-gtk-shell.c \
@@ -59,6 +59,7 @@ jobs:
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
                 src/wayland/meta-window-xwayland.c \
                 src/wayland/meta-xwayland-dnd.c src/wayland/meta-xwayland-grab-keyboard.c \
+                src/wayland/meta-xwayland-surface.c \
                 src/x11/events.c src/x11/events.h src/x11/group-props.c src/x11/meta-sync-counter.c src/x11/meta-sync-counter.h \
                 src/x11/meta-x11-display-private.h src/x11/meta-x11-display.c \
                 src/x11/meta-x11-frame.c src/x11/meta-x11-group-private.h src/x11/meta-x11-group.c \
@@ -98,6 +99,7 @@ jobs:
             checks/wayland-output-index-parity.rs mutter/src/wayland/output-index.rs \
             checks/viewport-parity.rs mutter/src/wayland/surface-resource.rs mutter/src/wayland/viewport.rs \
             checks/presentation-feedback-parity.rs mutter/src/wayland/presentation-sequence.rs \
+            checks/buffer-mapping-parity.rs mutter/src/wayland/buffer-mapping.rs \
             checks/launch-context-parity.rs \
             checks/modal-focus-parity.rs \
             checks/config-ownership-parity.rs checks/tile-partner-signals.rs \
@@ -271,7 +273,7 @@ jobs:
           GSETTINGS_BACKEND: memory
         run: |
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
-          for probe in click-focus constraint constraint-geometry display-event-state display-ping display-repaint-laters \
+          for probe in buffer-mapping click-focus constraint constraint-geometry display-event-state display-ping display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp drag-tile-preview \
             focus-activation focus-appearance focus-selection fractional-scale gtk-shell-resources gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition presentation-feedback startup-sequence sticky-focus viewport \
@@ -354,6 +356,8 @@ jobs:
               wayland-xdg-foreign wayland-xdg-toplevel-tag \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding wayland-idle-inhibit \
               wayland-xdg-shell wayland-subsurface viewport-tests wayland-cursor wayland-x11-interop xwayland || status=1
+            meson test --no-rebuild -C "build/$tree" --print-errorlogs \
+              --logbase wayland-buffer-transform --test-args="-p /wayland/buffer/transform" wayland-buffer || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase geometry-map-after-headless map-after-headless || status=1
             meson test --no-rebuild -C "build/$tree" --print-errorlogs \

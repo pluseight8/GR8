@@ -935,6 +935,15 @@ The paired Wayland wire probe checks two visible commits with simultaneous
 version 1 and 2 feedback resources, both with and without XWayland enabled.
 Virtual outputs do not exercise hardware variable refresh rate.
 
+## Wayland buffer scale and transform
+
+The [source probe](checks/buffer-mapping-parity.rs) compares 1,024
+sequences with Mutter 51.1. It checks request validation, transaction reset
+and merge, commit-time scale and later application. The XWayland provider
+also records the transform visible at its scale lookup. Paired native CI
+runs the upstream eight-transform rendering fixture, cursor scaling,
+subsurfaces and the existing XWayland geometry tests.
+
 ## Wayland viewport requests
 
 The [source probe](checks/viewport-parity.rs) compares 2,136 `set_source`
