@@ -33,6 +33,8 @@ mod wayland_output_bindings;
 mod wayland_output_index;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
+#[path = "../wayland/pending-sync-points.rs"]
+mod pending_sync_points;
 #[path = "../wayland/presentation-queue.rs"]
 mod presentation_queue;
 #[path = "../wayland/timed-transactions.rs"]

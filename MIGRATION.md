@@ -844,6 +844,18 @@ effective XWayland scale. Native protocol validation and rendering effects
 keep their original order. The scoped source matches Mutter 51.1 and the
 maintained `gnome-51` tip `a9b9d117e9`.
 
+Rust owns both pending explicit synchronization points as an inline pair.
+The protocol adapter creates the native GObject point when Rust first
+needs the slot and updates its timeline and value on repeated requests.
+Merge moves the incoming references and clears a previous point when the
+new commit omits it. Reset detaches both slots before releasing the old
+references. Merge also publishes both incoming slots before releasing
+the old destination points, so retirement callbacks see the full pair
+and can publish a later request. The native adapters retain validation
+and protocol errors, DRM timeline operations, and the buffer release
+and transaction readiness effects. The pinned ownership and validation
+paths match maintained `gnome-51` at `a9b9d117e9`.
+
 Rust owns the `wp_viewport` resource binding and its destroy handler,
 using the same type as fractional-scale bindings. It also owns pending and
 applied viewport geometry. Requests keep the 24.8 conversion and native
@@ -1425,7 +1437,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20340 | 220027 | 8.46% |
+| Mutter core and backends | 20460 | 220050 | 8.51% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

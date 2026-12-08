@@ -578,15 +578,18 @@
   exact registrations around native readiness and application effects.
 - Rust owns pending Wayland FIFO and commit timestamps, including
   request validation and the maintained timestamp reset and merge fix.
-- The next slice is the remaining pending surface payload and its
-  commit-time merge.
+- Pending Wayland acquire and release points now belong to one Rust
+  owner. The archived ownership comparison and the native test matrix
+  are configured in CI. Physical DRM synchronization still needs
+  validation on a capable device.
+- The next slice continues pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.46% |
+| Mutter core and backends | 8.51% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -453,8 +453,6 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
 
   wl_list_init (&state->presentation_feedback_list);
 
-  state->drm_syncobj.acquire = NULL;
-  state->drm_syncobj.release = NULL;
 
   state->has_new_color_state = FALSE;
   state->color_state = NULL;
@@ -480,8 +478,7 @@ meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
   MetaWaylandFrameCallback *cb, *next;
 
   g_clear_object (&state->texture);
-  g_clear_object (&state->drm_syncobj.acquire);
-  g_clear_object (&state->drm_syncobj.release);
+  gr8_pending_sync_points_clear (&state->sync_points);
   g_clear_object (&state->color_state);
 
   g_clear_pointer (&state->surface_damage, mtk_region_unref);
@@ -624,10 +621,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
 
   gr8_pending_popup_reposition_merge (&from->popup_reposition, &to->popup_reposition);
 
-  g_set_object (&to->drm_syncobj.acquire, from->drm_syncobj.acquire);
-  g_clear_object (&from->drm_syncobj.acquire);
-  g_set_object (&to->drm_syncobj.release, from->drm_syncobj.release);
-  g_clear_object (&from->drm_syncobj.release);
+  gr8_pending_sync_points_merge (&from->sync_points, &to->sync_points);
 
   if (from->has_new_color_state)
     {
@@ -655,6 +649,7 @@ meta_wayland_surface_state_init (MetaWaylandSurfaceState *state)
   gr8_pending_popup_reposition_init (&state->popup_reposition);
   gr8_pending_viewport_init (&state->viewport);
   gr8_pending_schedule_init (&state->schedule);
+  gr8_pending_sync_points_init (&state->sync_points);
   meta_wayland_surface_state_set_default (state);
 }
 
@@ -1051,7 +1046,8 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
   MetaWaylandBuffer *buffer = pending->buffer;
   MetaWaylandTransaction *transaction;
   MetaWaylandSurface *subsurface_surface;
-  MetaWaylandSyncPoint *release_point = pending->drm_syncobj.release;
+  MetaWaylandSyncPoint *release_point =
+    gr8_pending_sync_points_snapshot (&pending->sync_points).release;
 
   COGL_TRACE_BEGIN_SCOPED (MetaWaylandSurfaceCommit,
                            "Meta::WaylandSurface::commit()");

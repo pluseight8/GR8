@@ -283,6 +283,28 @@ gboolean gr8_pending_schedule_target (const Gr8PendingSchedule *schedule,
                                       int64_t                  *timestamp_us);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  gpointer storage[2];
+} Gr8PendingSyncPoints;
+
+typedef struct
+{
+  MetaWaylandSyncPoint *acquire;
+  MetaWaylandSyncPoint *release;
+} Gr8SyncPointSnapshot;
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_sync_points_init (Gr8PendingSyncPoints *owner);
+Gr8SyncPointSnapshot gr8_pending_sync_points_snapshot (const Gr8PendingSyncPoints *owner);
+MetaWaylandSyncPoint *gr8_pending_sync_points_ensure (Gr8PendingSyncPoints  *owner,
+                                                     gboolean               release,
+                                                     MetaWaylandSyncPoint *(*create) (void));
+void gr8_pending_sync_points_clear (Gr8PendingSyncPoints *owner);
+void gr8_pending_sync_points_merge (Gr8PendingSyncPoints *from,
+                                    Gr8PendingSyncPoints *to);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -333,10 +355,7 @@ struct _MetaWaylandSurfaceState
   Gr8PendingPopupReposition popup_reposition;
 
   /* Explicit Synchronization */
-  struct {
-    MetaWaylandSyncPoint *acquire;
-    MetaWaylandSyncPoint *release;
-  } drm_syncobj;
+  Gr8PendingSyncPoints sync_points;
 
   gboolean has_new_color_state;
   ClutterColorState *color_state;
