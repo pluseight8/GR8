@@ -548,6 +548,8 @@
 - Rust owns the compositor's Wayland output index and timed hotplug
   retirement. The archive comparison includes GLib source dispatch and
   cancellation. It and the paired native fixtures await hosted verification.
+- Rust owns pending buffer scale and transform, their applied snapshot,
+  and committed scale for Wayland surfaces and subsurfaces.
 - Next action: migrate adjacent Wayland output observations while keeping
   protocol and renderer interfaces stable.
 
@@ -556,7 +558,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.78% |
+| Mutter core and backends | 7.84% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

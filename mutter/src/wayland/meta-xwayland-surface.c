@@ -175,7 +175,7 @@ meta_xwayland_surface_get_relative_coordinates (MetaWaylandSurfaceRole *surface_
   MetaWaylandSurface *surface =
     meta_wayland_surface_role_get_surface (surface_role);
   MtkRectangle window_rect = { 0 };
-  int xwayland_scale = surface->applied_state.scale;
+  int xwayland_scale = meta_wayland_surface_get_buffer_scale (surface);
 
   if (xwayland_surface->window)
     meta_window_get_buffer_rect (xwayland_surface->window, &window_rect);

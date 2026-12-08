@@ -728,6 +728,16 @@ reports the one-time diagnostic and manages the feedback queue. The
 ported functions match `gnome-51` at `a9b9d117e9`. That branch has
 separate changes to feedback queue handling for dropped frames.
 
+Rust owns the pending buffer scale and transform and the surface's applied
+mapping and committed client scale. Synchronized transactions merge scale
+and transform independently. The committed scale is recorded before
+explicit synchronization validation. Surface application publishes the
+transform, then chooses the client scale or the effective XWayland scale
+before applying viewport geometry. Output changes also refresh the
+effective XWayland scale. Native protocol validation and rendering effects
+keep their original order. The scoped source matches Mutter 51.1 and the
+maintained `gnome-51` tip `a9b9d117e9`.
+
 Rust owns the `wp_viewport` resource binding and its destroy handler,
 using the same type as fractional-scale bindings. It also owns pending and
 applied viewport geometry. Requests keep the 24.8 conversion and native
@@ -1309,7 +1319,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 18564 | 219975 | 7.78% |
+| Mutter core and backends | 18710 | 220023 | 7.84% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

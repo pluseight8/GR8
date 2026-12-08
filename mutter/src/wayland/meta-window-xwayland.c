@@ -400,11 +400,13 @@ convert_window_size (MetaWindow *window,
 
   if (geometry.has_dst_size)
     {
+      Gr8SurfaceBufferSnapshot mapping = meta_wayland_surface_get_buffer_mapping (surface);
+
       viewport.has_source = geometry.has_src_rect;
-      viewport.rotated = mtk_monitor_transform_is_rotated (surface->buffer_transform);
+      viewport.rotated = mtk_monitor_transform_is_rotated (mapping.transform);
       viewport.destination[0] = geometry.dst_width;
       viewport.destination[1] = geometry.dst_height;
-      viewport.surface_scale = surface->applied_state.scale;
+      viewport.surface_scale = mapping.scale;
 
       if (viewport.has_source)
         {
