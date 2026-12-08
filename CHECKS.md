@@ -904,6 +904,15 @@ snapshot during a mode finalization callback. Hosted CI runs the existing
 paired fractional-scale, XWayland, mixed-scale resize and workspace
 hotplug fixtures.
 
+The [output index probe](checks/wayland-output-index-parity.rs) compares
+128 rebuild sequences and nested hotplug from a retirement signal with
+the exact archived rebuild and monitor-spec functions. It checks active,
+inactive and empty monitor sets, reuse with equivalent specifications,
+changed specifications, table order, lookup and retirement order. The
+fixture dispatches real GLib sources in a private thread-default context
+and advances their ready time. A GR8-only case closes the owner with
+pending timers and verifies that the output and sources are released.
+
 ## Wayland viewport requests
 
 The [source probe](checks/viewport-parity.rs) compares 2,136 `set_source`

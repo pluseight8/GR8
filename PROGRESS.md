@@ -2,10 +2,9 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `ae041d4de5e85729a665d621bbe7ef07f460de5a`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47965697915)
-  passed both jobs for XWayland coordinate conversion, including the
-  archived conversion and paired native geometry tests.
+- Latest hosted-green revision: `808f61394042b2360a3b8b35f1b66c21cbe350c3`.
+  The [xdg-foreign import run](https://github.com/pluseight8/GR8/actions/runs/48023171858)
+  passed both jobs on the exact commit before promotion to main.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -541,15 +540,18 @@
   verification.
 - Rust owns xdg-foreign import membership and child observations for v1
   and v2. Native code still performs role checks and transient effects.
-- Next action: move the Wayland output index and its hotplug retirement
-  into Rust.
+- Rust owns the compositor's Wayland output index and timed hotplug
+  retirement. The archive comparison includes GLib source dispatch and
+  cancellation. It and the paired native fixtures await hosted verification.
+- Next action: migrate adjacent Wayland output observations while keeping
+  protocol and renderer interfaces stable.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.58% |
+| Mutter core and backends | 7.67% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

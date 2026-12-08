@@ -419,8 +419,7 @@ get_output_for_stage_view (MetaWaylandCompositor *compositor,
   output = meta_crtc_get_outputs (crtc)->data;
 
   monitor = meta_output_get_monitor (output);
-  return g_hash_table_lookup (compositor->outputs,
-                              meta_monitor_get_spec (monitor));
+  return meta_wayland_outputs_lookup (compositor, meta_monitor_get_spec (monitor));
 }
 
 void

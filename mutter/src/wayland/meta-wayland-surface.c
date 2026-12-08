@@ -1637,12 +1637,14 @@ update_surface_output_state (gpointer key, gpointer value, gpointer user_data)
 void
 meta_wayland_surface_update_outputs (MetaWaylandSurface *surface)
 {
+  GHashTable *outputs;
+
   if (!surface->compositor || !surface->role)
     return;
 
-  g_hash_table_foreach (surface->compositor->outputs,
-                        update_surface_output_state,
-                        surface);
+  outputs = meta_wayland_outputs_peek (surface->compositor);
+  if (outputs)
+    g_hash_table_foreach (outputs, update_surface_output_state, surface);
 
   if (meta_wayland_surface_is_xwayland (surface))
     {

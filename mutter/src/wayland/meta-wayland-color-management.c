@@ -1928,8 +1928,8 @@ update_output_color_state (MetaWaylandColorManager *color_manager,
   MetaWaylandColorManagementSurface *cm_surface;
   MetaWaylandOutput *wayland_output;
 
-  wayland_output = g_hash_table_lookup (color_manager->compositor->outputs,
-                                        meta_monitor_get_spec (monitor));
+  wayland_output = meta_wayland_outputs_lookup (color_manager->compositor,
+                                               meta_monitor_get_spec (monitor));
 
   cm_output = g_hash_table_lookup (color_manager->outputs, wayland_output);
 
