@@ -862,6 +862,15 @@ cached until the child switches to desynchronized mode. Both trees run
 the probe with XWayland enabled and disabled. The comparison uses event
 order and ordinal IDs without wall-clock or commit-timing requests.
 
+## Wayland transaction entry ownership
+
+The [entry probe](checks/wayland-transaction-entry-parity.rs) compares
+256 deterministic traces and a directed release case against the exact
+archived Mutter 51.1 entry functions. It records pending state identity
+across cached commits, whole-state transfer, latest subsurface position,
+and release of the buffer use before GObject state finalization. The
+native subsurface and popup suites exercise the corresponding roles.
+
 ## Committed Wayland transactions
 
 The [committed queue probe](checks/wayland-committed-transactions-parity.rs)
