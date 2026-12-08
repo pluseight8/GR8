@@ -393,19 +393,23 @@ convert_window_size (MetaWindow *window,
   MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
   Gr8XwaylandViewport viewport = { 0 };
   const Gr8XwaylandViewport *snapshot = NULL;
+  Gr8ViewportSnapshot geometry = { 0 };
 
-  if (surface && surface->viewport.has_dst_size && (out_width || out_height))
+  if (surface && (out_width || out_height))
+    geometry = meta_wayland_surface_get_viewport (surface);
+
+  if (geometry.has_dst_size)
     {
-      viewport.has_source = surface->viewport.has_src_rect;
+      viewport.has_source = geometry.has_src_rect;
       viewport.rotated = mtk_monitor_transform_is_rotated (surface->buffer_transform);
-      viewport.destination[0] = surface->viewport.dst_width;
-      viewport.destination[1] = surface->viewport.dst_height;
+      viewport.destination[0] = geometry.dst_width;
+      viewport.destination[1] = geometry.dst_height;
       viewport.surface_scale = surface->applied_state.scale;
 
       if (viewport.has_source)
         {
-          viewport.source[0] = surface->viewport.src_rect.size.width;
-          viewport.source[1] = surface->viewport.src_rect.size.height;
+          viewport.source[0] = geometry.src_rect.size.width;
+          viewport.source[1] = geometry.src_rect.size.height;
         }
       else
         {
