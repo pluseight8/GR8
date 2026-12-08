@@ -92,7 +92,7 @@ dnd_surface_assigned (MetaWaylandSurfaceRole *surface_role)
   MetaWaylandSurfaceRoleClass *surface_role_class =
     META_WAYLAND_SURFACE_ROLE_CLASS (meta_wayland_surface_role_dnd_parent_class);
 
-  if (!wl_list_empty (&surface->unassigned.pending_frame_callback_list))
+  if (!gr8_wayland_frame_callbacks_is_empty (&surface->unassigned.pending_frame_callback_list))
     {
       meta_wayland_compositor_add_frame_callback_surface (surface->compositor,
                                                           surface);

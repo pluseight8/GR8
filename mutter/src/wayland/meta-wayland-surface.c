@@ -428,7 +428,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
   gr8_pending_buffer_mapping_reset (&state->buffer_mapping);
 
   gr8_pending_surface_regions_init (&state->regions, &surface_region_ops);
-  wl_list_init (&state->frame_callback_list);
+  gr8_wayland_frame_callbacks_init (&state->frame_callback_list);
 
   gr8_pending_xdg_geometry_clear (&state->xdg_geometry);
   gr8_pending_configure_ack_reset (&state->configure_ack);
@@ -458,8 +458,6 @@ meta_wayland_surface_state_discard_presentation_feedback (MetaWaylandSurfaceStat
 static void
 meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
 {
-  MetaWaylandFrameCallback *cb, *next;
-
   gr8_pending_attachment_set_texture (&state->attachment, NULL);
   gr8_pending_sync_points_clear (&state->sync_points);
   gr8_pending_color_clear (&state->color);
@@ -469,8 +467,9 @@ meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
 
   gr8_pending_attachment_clear_buffer (&state->attachment);
 
-  wl_list_for_each_safe (cb, next, &state->frame_callback_list, link)
-    wl_resource_destroy (cb->resource);
+  gr8_wayland_frame_callbacks_drain (&state->frame_callback_list, 0, NULL,
+                                     wl_resource_add_destroy_listener,
+                                     wl_resource_destroy);
 
   if (state->subsurface_placement_ops)
     g_slist_free_full (state->subsurface_placement_ops,
@@ -493,8 +492,8 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
   gr8_pending_attachment_merge (&from->attachment, &to->attachment,
                                  meta_wayland_buffer_dec_use_count);
 
-  wl_list_insert_list (&to->frame_callback_list, &from->frame_callback_list);
-  wl_list_init (&from->frame_callback_list);
+  gr8_wayland_frame_callbacks_take (&to->frame_callback_list,
+                                    &from->frame_callback_list, TRUE);
 
   gr8_pending_surface_regions_merge (&from->regions, &to->regions);
 
@@ -872,15 +871,14 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
   if (surface->role)
     {
       meta_wayland_surface_role_apply_state (surface->role, state);
-      g_assert (wl_list_empty (&state->frame_callback_list));
+      g_assert (gr8_wayland_frame_callbacks_is_empty (&state->frame_callback_list));
     }
   else
     {
       MetaWaylandBuffer *buffer;
 
-      wl_list_insert_list (surface->unassigned.pending_frame_callback_list.prev,
-                           &state->frame_callback_list);
-      wl_list_init (&state->frame_callback_list);
+      gr8_wayland_frame_callbacks_take (&surface->unassigned.pending_frame_callback_list,
+                                        &state->frame_callback_list, FALSE);
 
       buffer = gr8_pending_attachment_buffer (&state->attachment);
       if (buffer)
@@ -1143,7 +1141,7 @@ destroy_frame_callback (struct wl_resource *callback_resource)
   MetaWaylandFrameCallback *callback =
     wl_resource_get_user_data (callback_resource);
 
-  wl_list_remove (&callback->link);
+  gr8_wayland_frame_callbacks_remove (&callback->link);
   g_free (callback);
 }
 
@@ -1165,7 +1163,7 @@ wl_surface_frame (struct wl_client   *client,
   wl_resource_set_implementation (callback->resource, NULL, callback,
                                   destroy_frame_callback);
 
-  wl_list_insert (pending->frame_callback_list.prev, &callback->link);
+  gr8_wayland_frame_callbacks_push (&pending->frame_callback_list, &callback->link);
 }
 
 void
@@ -1524,7 +1522,6 @@ meta_wayland_surface_dispose (GObject *object)
   MetaWaylandSurface *surface = META_WAYLAND_SURFACE (object);
   MetaWaylandCompositor *compositor = surface->compositor;
   MetaWaylandSurface *subsurface_surface;
-  MetaWaylandFrameCallback *cb, *next;
 
   g_clear_object (&surface->scanout_candidate);
   g_clear_object (&surface->role);
@@ -1561,10 +1558,9 @@ meta_wayland_surface_dispose (GObject *object)
     }
   g_clear_pointer (&surface->outputs, g_hash_table_destroy);
 
-  wl_list_for_each_safe (cb, next,
-                         &surface->unassigned.pending_frame_callback_list,
-                         link)
-    wl_resource_destroy (cb->resource);
+  gr8_wayland_frame_callbacks_drain (&surface->unassigned.pending_frame_callback_list,
+                                     0, NULL, wl_resource_add_destroy_listener,
+                                     wl_resource_destroy);
 
   meta_wayland_surface_discard_presentation_feedback (surface);
 
@@ -1657,7 +1653,7 @@ meta_wayland_surface_create (MetaWaylandCompositor *compositor,
                                   surface,
                                   wl_surface_destructor);
 
-  wl_list_init (&surface->unassigned.pending_frame_callback_list);
+  gr8_wayland_frame_callbacks_init (&surface->unassigned.pending_frame_callback_list);
 
   surface->outputs = g_hash_table_new (NULL, NULL);
   surface->shortcut_inhibited_seats = g_hash_table_new (NULL, NULL);

@@ -28,6 +28,7 @@
 #include "compositor/meta-surface-actor.h"
 #include "meta/meta-cursor-tracker.h"
 #include "meta/meta-wayland-surface.h"
+#include "wayland/meta-wayland-frame-callbacks-private.h"
 #include "wayland/meta-wayland-pointer-constraints.h"
 #include "wayland/meta-wayland-types.h"
 #include "wayland/meta-wayland-linux-drm-syncobj.h"
@@ -448,7 +449,7 @@ struct _MetaWaylandSurfaceState
   Gr8PendingSurfaceRegions regions;
 
   /* wl_surface.frame */
-  struct wl_list frame_callback_list;
+  Gr8WaylandFrameCallbacks frame_callback_list;
 
   Gr8PendingXdgGeometry xdg_geometry;
   Gr8PendingConfigureAck configure_ack;
@@ -522,7 +523,7 @@ struct _MetaWaylandSurface
 
   /* Intermediate state for when no role has been assigned. */
   struct {
-    struct wl_list pending_frame_callback_list;
+    Gr8WaylandFrameCallbacks pending_frame_callback_list;
     MetaWaylandBuffer *buffer;
   } unassigned;
 

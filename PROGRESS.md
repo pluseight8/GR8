@@ -596,6 +596,9 @@
 - Rust owns pending Wayland color descriptions and per-field
   representation changes. The native path validates texture formats
   and consumes the committed and applied values.
+- Rust now owns pending and roleless frame callbacks through request,
+  merge, apply, role transfer, resource cancellation and disposal. The
+  expanded archived comparison is registered in CI.
 - Continue pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
@@ -603,7 +606,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.77% |
+| Mutter core and backends | 8.78% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

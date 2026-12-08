@@ -28,9 +28,19 @@ G_STATIC_ASSERT (sizeof (struct wl_listener) == 3 * sizeof (guintptr));
 G_GNUC_INTERNAL void
 gr8_wayland_frame_callbacks_init (Gr8WaylandFrameCallbacks *callbacks);
 
+G_GNUC_INTERNAL gboolean
+gr8_wayland_frame_callbacks_is_empty (const Gr8WaylandFrameCallbacks *callbacks);
+
+G_GNUC_INTERNAL void
+gr8_wayland_frame_callbacks_push (Gr8WaylandFrameCallbacks *callbacks,
+                                  struct wl_list           *link);
+
+G_GNUC_INTERNAL void
+gr8_wayland_frame_callbacks_remove (struct wl_list *link);
+
 G_GNUC_INTERNAL int
 gr8_wayland_frame_callbacks_take (Gr8WaylandFrameCallbacks *callbacks,
-                                  struct wl_list           *pending,
+                                  Gr8WaylandFrameCallbacks *pending,
                                   gboolean                  prepend);
 
 G_GNUC_INTERNAL void
