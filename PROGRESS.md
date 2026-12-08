@@ -570,8 +570,9 @@
   stop, including commits without a frame clock.
 - Rust owns each surface's committed transaction chain. Native code
   still applies the surface state.
-- Rust owns per-transaction Wayland buffer source membership, attachment
-  and cancellation. The native adapters provide fence readiness.
+- Rust owns explicit-to-implicit Wayland fence selection and per-transaction
+  source membership, attachment and cancellation. Native adapters create
+  the two fence source types.
 - Rust owns compositor-wide committed Wayland transaction membership
   and FIFO shutdown. Shutdown detaches each entry before native retirement.
 - Rust dispatches transaction successors in commit order and checks
@@ -618,14 +619,14 @@
   retirement. Rust also owns membership and strong surface keys.
 - Rust runs commit preparation, placement expansion, deadline selection
   and publication of the committed links.
-- The next slice is transaction readiness and fence admission.
+- The next slice is readiness across timing, fences, surface queues and FIFO.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 9.10% |
+| Mutter core and backends | 9.12% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
