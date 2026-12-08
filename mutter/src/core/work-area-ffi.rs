@@ -55,6 +55,8 @@ mod transaction_apply_order;
 mod transaction_buffer_sources;
 #[path = "../wayland/transaction-commit.rs"]
 mod transaction_commit;
+#[path = "../wayland/transaction-lifetime.rs"]
+mod transaction_lifetime;
 #[path = "../wayland/transaction-entry.rs"]
 mod transaction_entry;
 #[path = "../wayland/transaction-entries.rs"]

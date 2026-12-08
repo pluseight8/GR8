@@ -27,11 +27,19 @@ fn fixture() -> CString {
     let mut code = HEADER.to_owned();
 
     for (prefix, source, release) in [
-        ("reference", &reference, "g_hash_table_destroy"),
-        ("port", &port, "gr8_transaction_entries_free"),
+        (
+            "reference",
+            &reference,
+            "g_hash_table_destroy (transaction->entries);\n  g_free (transaction);",
+        ),
+        (
+            "port",
+            &port,
+            "gr8_wayland_transaction_retire (transaction, TRUE, FALSE, &retire_ops);",
+        ),
     ] {
         code.push_str(&format!(
-            "\nstatic void {prefix}_free (MetaWaylandTransaction *transaction) {{\n  {release} (transaction->entries);\n  g_free (transaction);\n}}\n"
+            "\nstatic void {prefix}_free (MetaWaylandTransaction *transaction) {{\n  {release}\n}}\n"
         ));
         let names = [
             ("get_entry", "MetaWaylandTransactionEntry *"),
@@ -126,6 +134,7 @@ fn main() {
             0,
             "key lifetime survives a transaction merge"
         );
+        assert_eq!(step(7, 0, 0), 0, "explicit and drained retirement");
         assert_eq!(dlclose(handle), 0);
     }
     println!("256 transaction membership sequences matched Mutter 51.1");
@@ -137,8 +146,19 @@ const HEADER: &str = r#"
 typedef GObject MetaWaylandSurface;
 typedef void MetaWaylandCompositor;
 typedef struct { unsigned value; } MetaWaylandTransactionEntry;
-typedef struct { MetaWaylandCompositor *compositor; GHashTable *entries; } MetaWaylandTransaction;
+typedef struct {
+  MetaWaylandCompositor *compositor;
+  gpointer committed_owner;
+  GHashTable *entries;
+  gpointer buf_sources;
+  gboolean retiring;
+} MetaWaylandTransaction;
+typedef struct {
+  void (*unlink) (MetaWaylandTransaction *, MetaWaylandSurface *);
+  void (*remove_time_constraint) (MetaWaylandTransaction *);
+} Gr8TransactionRetireOps;
 static uint64_t *events;
+static gboolean reenter;
 static void meta_wayland_transaction_entry_free (MetaWaylandTransactionEntry *entry)
 {
   *events = (*events * 131) ^ (2 * entry->value);
@@ -162,6 +182,32 @@ extern void gr8_transaction_entries_merge (GHashTable *, GHashTable *,
                                            void (*) (MetaWaylandTransactionEntry *, MetaWaylandTransactionEntry *),
                                            void (*) (MetaWaylandTransactionEntry *));
 extern void gr8_transaction_entries_free (GHashTable *);
+extern gpointer gr8_committed_transactions_new (void);
+extern void gr8_committed_transactions_add (gpointer, MetaWaylandTransaction *);
+extern void gr8_committed_transactions_drain (gpointer, void (*) (MetaWaylandTransaction *));
+extern void gr8_committed_transactions_free (gpointer);
+extern MetaWaylandTransaction *gr8_wayland_transaction_new (
+  MetaWaylandCompositor *, void (*) (MetaWaylandTransactionEntry *));
+extern void gr8_wayland_transaction_retire (
+  MetaWaylandTransaction *, gboolean, gboolean, const Gr8TransactionRetireOps *);
+static void port_free (MetaWaylandTransaction *);
+static void trace_unlink (MetaWaylandTransaction *transaction, MetaWaylandSurface *surface)
+{
+  g_assert_null (transaction->committed_owner);
+  g_assert_true (G_IS_OBJECT (surface));
+  *events = (*events * 131) ^ 2;
+  if (reenter)
+    {
+      reenter = FALSE;
+      port_free (transaction);
+    }
+}
+static void trace_time (MetaWaylandTransaction *transaction)
+{
+  g_assert_null (transaction->committed_owner);
+  *events = (*events * 131) ^ 3;
+}
+static const Gr8TransactionRetireOps retire_ops = { trace_unlink, trace_time };
 "#;
 
 const DRIVER: &str = r#"
@@ -195,6 +241,35 @@ static int key_lifetime (int rust)
   return trace == (131 ^ 6) ? 0 : 6;
 }
 
+static void retire_drained (MetaWaylandTransaction *transaction)
+{
+  gr8_wayland_transaction_retire (transaction, TRUE, TRUE, &retire_ops);
+}
+
+static int committed_lifetime (int drained, int links)
+{
+  uint64_t trace = 0;
+  gpointer owner = gr8_committed_transactions_new ();
+  MetaWaylandTransaction *transaction = port_new (NULL);
+  MetaWaylandSurface *surface = g_object_new (G_TYPE_OBJECT, NULL);
+  events = &trace;
+  reenter = links;
+  g_object_weak_ref (surface, surface_retired, &trace);
+  port_ensure_entry (transaction, surface)->value = 3;
+  g_object_unref (surface);
+  transaction->committed_owner = owner;
+  gr8_committed_transactions_add (owner, transaction);
+  if (drained)
+    gr8_committed_transactions_drain (owner, retire_drained);
+  else
+    gr8_wayland_transaction_retire (transaction, links, FALSE, &retire_ops);
+  gr8_committed_transactions_free (owner);
+  events = NULL;
+  uint64_t expected = links ? (2 * 131) ^ 3 : 3;
+  expected = (expected * 131) ^ 1;
+  return trace == ((expected * 131) ^ 6) && !reenter ? 0 : 7;
+}
+
 int probe_step (unsigned operation, unsigned surface, unsigned value)
 {
   static MetaWaylandSurface *surfaces[16];
@@ -203,6 +278,9 @@ int probe_step (unsigned operation, unsigned surface, unsigned value)
   unsigned slot = operation & 1;
   if (operation == 6)
     return key_lifetime (0) || key_lifetime (1);
+  if (operation == 7)
+    return committed_lifetime (0, 0) || committed_lifetime (0, 1) ||
+           committed_lifetime (1, 1);
   if (operation == 0 || operation == 5)
     {
       for (unsigned i = 0; i < 2; i++)

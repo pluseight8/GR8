@@ -3,7 +3,7 @@
 
 use core::{
     ffi::{c_int, c_uint, c_void},
-    ptr,
+    ptr, slice,
 };
 
 type Handle = *mut c_void;
@@ -31,7 +31,7 @@ unsafe extern "C" {
     fn g_hash_table_foreach_steal(table: Handle, predicate: Predicate, data: Handle) -> c_uint;
     fn g_hash_table_size(table: Handle) -> c_uint;
     fn g_hash_table_get_keys_as_array(table: Handle, length: *mut c_uint) -> *mut Handle;
-    fn g_hash_table_iter_init(iter: Handle, table: Handle);
+    fn g_free(memory: Handle);
 }
 
 /// # Safety
@@ -45,7 +45,7 @@ pub(super) unsafe fn search_entries(table: Handle, predicate: Predicate, data: H
 /// # Safety
 /// The callback consumes one detached entry and does not unwind.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_entries_new(retire_entry: Notify) -> Handle {
+pub(super) unsafe extern "C" fn gr8_transaction_entries_new(retire_entry: Notify) -> Handle {
     // SAFETY: GLib uses direct identity and owns both references per key.
     unsafe { g_hash_table_new_full(None, None, g_object_unref, retire_entry) }
 }
@@ -97,7 +97,7 @@ unsafe extern "C" fn gr8_transaction_entries_ensure(
 /// The caller lends a live table and storage for the count. The array is
 /// independently allocated by GLib. Its surface pointers borrow table keys.
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn gr8_transaction_entries_keys(
+unsafe extern "C" fn gr8_transaction_entries_keys(
     table: Handle,
     length: *mut c_uint,
 ) -> *mut Handle {
@@ -111,13 +111,38 @@ pub(super) unsafe extern "C" fn gr8_transaction_entries_keys(
     unsafe { g_hash_table_get_keys_as_array(table, length) }
 }
 
-/// # Safety
-/// The table stays live and unmodified for the native read-only iteration.
-/// The caller supplies correctly aligned storage for a GHashTableIter.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_entries_iter(table: Handle, iter: Handle) {
-    // SAFETY: GLib initializes the native iterator in place.
-    unsafe { g_hash_table_iter_init(iter, table) };
+pub(super) struct SurfaceKeys {
+    data: *mut Handle,
+    len: usize,
+}
+
+impl SurfaceKeys {
+    /// # Safety
+    /// The table and its pinned surface keys remain live for use of the snapshot.
+    pub(super) unsafe fn new(entries: Handle) -> Self {
+        let mut len = 0;
+        // SAFETY: GLib returns a private array preserving table traversal order.
+        let data = unsafe { gr8_transaction_entries_keys(entries, &mut len) };
+        Self {
+            data,
+            len: len as usize,
+        }
+    }
+
+    pub(super) fn as_slice(&self) -> &[Handle] {
+        if self.len == 0 {
+            return &[];
+        }
+        // SAFETY: The non-empty snapshot owns its immutable initialized array.
+        unsafe { slice::from_raw_parts(self.data, self.len) }
+    }
+}
+
+impl Drop for SurfaceKeys {
+    fn drop(&mut self) {
+        // SAFETY: GLib allocated the pointer array. Its elements are borrowed.
+        unsafe { g_free(self.data.cast()) };
+    }
 }
 
 unsafe extern "C" fn detach_entry(key: Handle, entry: Handle, context: Handle) -> c_int {
@@ -161,7 +186,7 @@ unsafe extern "C" fn gr8_transaction_entries_merge(
 /// The caller transfers the live table's only owning reference and has
 /// detached the handle from the transaction before invoking this function.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_entries_free(table: Handle) {
+pub(super) unsafe extern "C" fn gr8_transaction_entries_free(table: Handle) {
     // SAFETY: GLib retires each owned key and entry during table destruction.
     unsafe { g_hash_table_destroy(table) };
 }
