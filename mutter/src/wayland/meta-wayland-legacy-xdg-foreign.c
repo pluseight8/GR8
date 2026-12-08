@@ -57,7 +57,7 @@ xdg_exported_v1_destructor (struct wl_resource *resource)
   MetaWaylandXdgExported *exported = wl_resource_get_user_data (resource);
 
   if (exported)
-    meta_wayland_xdg_exported_destroy (exported);
+    meta_wayland_xdg_exported_resource_destroyed (exported);
 }
 
 static void
