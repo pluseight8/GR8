@@ -1075,7 +1075,7 @@ matches Mutter 51.1 for these paths.
 | Window identities | Rust allocates the process-wide stamp and capture ID and the per-display stable sequence. [WindowStamps](mutter/src/core/display-window-stamps.rs) maps each immutable stamp to a borrowed managed window and removes it between `unmanaging` and `unmanaged`. Window enumeration and XID lookup keep their native interfaces. |
 | Wayland window registry | [WaylandWindows](mutter/src/core/display-wayland-windows.rs) owns the managed Wayland membership set. Enumeration uses a temporary identity snapshot, applies existing visibility filters, sorts by pointer, removes aliases and applies the optional stable MRU sort. The X11 index retains its original ownership and participates in the same enumeration. |
 | Startup notification registry | [StartupSequences](mutter/src/core/startup-sequences.rs) owns the borrowed GSList, its object references and polling source. The GObject and protocol adapters still supply sequence fields, signals and the native timer. |
-| Wayland activation tokens | The [Rust registry](mutter/src/wayland/activation-registry.rs) owns committed keys and token references. A token resource independently retains its native request data. The original C adapter validates serials and emits Wayland events. |
+| Wayland activation tokens | [Rust](mutter/src/wayland/activation-registry.rs) owns the app ID, committed key, startup sequence reference and signal handles, and the seat, serial and surface observation. Each Wayland resource and the registry independently retain the token and share one immutable key. The native adapter manages listener links, validates serials and emits events. |
 
 Wayland publishes a startup sequence, sends the token event to the live
 issuer and registers the token in the inherited order. Completion removes
@@ -1086,6 +1086,12 @@ removal to startup polling. The original code and the maintained
 token when its resource goes away and retains the native request data for
 a live issuer after token retirement. Retirement still disconnects the
 sequence handlers. The deferred activation queue is independent.
+
+Replacing the requesting surface detaches its former destroy listener
+before attaching the same link to the new surface. Native checks still
+try keyboard authorization first, then the seat grab. Rust preserves the
+first committed key if another commit finishes a native round trip in
+the meantime. The native bridge posts the existing already-used error.
 
 The display runs the GObject effects. The Rust emission scope stores only
 the prior flag across the callback.

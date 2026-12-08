@@ -405,12 +405,13 @@ restore fixtures assert both compositor focus and Wayland seat focus.
 
 The [token registry probe](checks/wayland-activation-registry-parity.rs)
 compares 512 archived callback traces, including completion before
-registration, token lookup, normal completion, expiry and shutdown. Four
-Rust-backed cases check independent resource retirement and sequence
-retirement, replacement during an observer callback and registry teardown
-during completion. The paired live replay and serial cases still exercise
-token creation, issuer destruction, activation and subsequent lookup on
-both Mutter builds.
+registration, token lookup, normal completion, expiry and shutdown. An
+additional 256 traces compare app ID copying, serial updates and native
+authorization order. Five Rust-backed cases check independent resource
+and sequence retirement, replacement during an observer callback,
+registry teardown during completion and surface observer replacement.
+The paired live replay supplies an app ID and exercises token creation,
+issuer destruction, activation and subsequent lookup on both builds.
 
 The required job also runs `sloppy-focus-pointer-rest`. The original
 pointer fixture sometimes drained the real pointer-rest timer while
