@@ -40,6 +40,11 @@ typedef enum _MetaBypassCompositorHint
 
 typedef struct _MetaWindowX11Private MetaWindowX11Private;
 
+typedef struct
+{
+  guintptr storage[2];
+} Gr8X11SessionHints;
+
 struct _MetaWindowX11Private
 {
   /* TRUE if the client forced these on */
@@ -88,7 +93,7 @@ struct _MetaWindowX11Private
   Visual *xvisual;
 
   Window xwindow;
-  Window xclient_leader;
+  Gr8X11SessionHints session_hints;
   Window xgroup_leader;
 
   /* window that gets updated net_wm_user_time values */
@@ -105,7 +110,6 @@ struct _MetaWindowX11Private
   MetaSyncCounter sync_counter;
 
   char *wm_client_machine;
-  char *sm_client_id;
 
   MetaWindowConfig *wm_state_config;
 };

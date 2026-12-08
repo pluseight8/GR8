@@ -1007,6 +1007,14 @@ public group list returns an independent container with borrowed windows.
 The layer pass traverses the owner’s rows while the stacks are frozen and
 uses a separate list when thawing can emit signals.
 
+Rust owns the XWayland window's ICCCM client leader and session client ID.
+It checks the window's `WM_CLIENT_LEADER` first, then asks the native
+transient walk for its first leader. A leader without `SM_CLIENT_ID` still
+suppresses the workaround that reads an ID from the window itself. Native
+XCB readers retain the property types and Latin-1 bytes, and later property
+changes retain the original diagnostics. The maintained `gnome-51` source
+matches Mutter 51.1 for these paths.
+
 ## Display state map
 
 | State | Current ownership and boundary |

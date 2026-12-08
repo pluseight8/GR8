@@ -47,6 +47,9 @@ pub(super) mod window_metadata;
 #[cfg(any(test, gr8_xwayland))]
 #[path = "../x11/group-owner.rs"]
 mod x11_group_owner;
+#[cfg(any(test, gr8_xwayland))]
+#[path = "../x11/session-hints.rs"]
+mod x11_session_hints;
 
 #[path = "window-presentation.rs"]
 mod window_presentation;
