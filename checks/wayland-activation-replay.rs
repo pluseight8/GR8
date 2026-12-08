@@ -249,6 +249,7 @@ fn token(
         .get_activation_token(&queue.handle(), ());
     provider.set_surface(issuer);
     provider.set_serial(serial, client.seat.as_ref().unwrap());
+    provider.set_app_id("org.gnome.GR8.ActivationReplay".into());
     provider.commit();
     wait(queue, client, "activation token", |client| {
         client.token.is_some()

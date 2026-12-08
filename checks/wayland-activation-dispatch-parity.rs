@@ -166,6 +166,7 @@ typedef FixtureSequence MetaStartupSequence;
 
 typedef struct {
     MetaStartupSequence *sequence;
+    MetaStartupSequence *reference;
     gboolean authorized;
 } MetaXdgActivationToken;
 
@@ -218,6 +219,7 @@ static void *lookup_token(GHashTable *tokens, const void *key)
 
 #define g_hash_table_lookup lookup_token
 #define gr8_wayland_activation_tokens_lookup lookup_token
+#define gr8_wayland_activation_token_get_sequence(reference) (reference)
 
 static MetaStartupSequence *meta_startup_notification_lookup_sequence(
     MetaStartupSequence *registry_slot, const char *name)
@@ -312,6 +314,7 @@ size_t replay(int port, int target_kind, int source_kind, uint64_t stamp,
     };
     MetaXdgActivationToken token = {
         .sequence = source_kind == 4 ? NULL : sequence,
+        .reference = source_kind == 4 ? NULL : sequence,
         .authorized = source_kind == 1,
     };
     if (source_kind == 1 || source_kind == 2 || source_kind == 4)
@@ -355,7 +358,7 @@ void retire_during_dispatch(int protocol_token)
     };
     if (protocol_token) {
         MetaXdgActivationToken *token = g_new(MetaXdgActivationToken, 1);
-        *token = (MetaXdgActivationToken) { .sequence = sequence, .authorized = TRUE };
+        *token = (MetaXdgActivationToken) { .sequence = sequence, .reference = sequence, .authorized = TRUE };
         g_hash_table_insert(activation.tokens, (void *) identifier, token);
     }
     fixture.events = events;
