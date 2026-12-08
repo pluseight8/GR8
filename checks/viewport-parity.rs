@@ -11,6 +11,7 @@ use std::{
 
 const PIN: &str = "9134e3a5869ce232bf95b77519005865747ba603";
 const SOURCE: &str = "src/wayland/meta-wayland-viewporter.c";
+const SURFACE: &str = "src/wayland/meta-wayland-surface.c";
 const SOURCE_REQUEST: &str = "wp_viewport_set_source";
 const DESTINATION_REQUEST: &str = "wp_viewport_set_destination";
 
@@ -31,21 +32,31 @@ fn handler(source: &str, ty: &str, name: &str, label: &str) -> String {
     format!("static {ty}\n{label} ({body}\n}}\n")
 }
 
-fn fixture() -> CString {
+fn archived(path: &str) -> String {
     let old = Command::new("git")
-        .args(["show", &format!("{PIN}:{SOURCE}")])
+        .args(["show", &format!("{PIN}:{path}")])
         .output()
         .unwrap();
     assert!(old.status.success());
-    let old = String::from_utf8(old.stdout).unwrap();
+    String::from_utf8(old.stdout).unwrap()
+}
+
+fn excerpt<'a>(source: &'a str, begin: &str, end: &str) -> &'a str {
+    let tail = &source[source.find(begin).expect("first viewport operation")..];
+    &tail[..tail.find(end).expect("last viewport operation")]
+}
+
+fn fixture() -> CString {
+    let old = archived(SOURCE);
+    let old_surface = archived(SURFACE);
     let current = fs::read_to_string(format!("mutter/{SOURCE}")).unwrap();
     let mut capsule = NATIVE.to_owned();
-    for name in [
-        "set_pending_viewport_source",
-        "set_pending_viewport_destination",
-    ] {
-        capsule.push_str(&handler(&current, "gboolean", name, name));
-    }
+    capsule.push_str(&handler(
+        &current,
+        "Gr8PendingViewport *",
+        "get_pending_viewport",
+        "get_pending_viewport",
+    ));
     for (name, old_name, current_name) in [
         (SOURCE_REQUEST, "old_source", "new_source"),
         (DESTINATION_REQUEST, "old_destination", "new_destination"),
@@ -53,6 +64,47 @@ fn fixture() -> CString {
         capsule.push_str(&handler(&old, "void", name, old_name));
         capsule.push_str(&handler(&current, "void", name, current_name));
     }
+    let native_apply = excerpt(
+        &old_surface,
+        "\nmeta_wayland_surface_apply_viewport (",
+        "\nvoid\nmeta_wayland_surface_apply_state (",
+    );
+    let normalize = excerpt(
+        native_apply,
+        "      gboolean has_dst_size = state->viewport_dst_width > 0;",
+        "\n    }",
+    );
+    let apply = excerpt(
+        native_apply,
+        "  if (state->has_new_viewport_src_rect)",
+        "\n#ifdef HAVE_XWAYLAND",
+    );
+    let merge = excerpt(
+        &old_surface,
+        "  if (from->has_new_viewport_src_rect)",
+        "\n  if (from->subsurface_placement_ops",
+    );
+    let reset = excerpt(
+        &old_surface,
+        "  state->has_new_viewport_src_rect = FALSE;",
+        "\n\n  state->subsurface_placement_ops",
+    );
+    let unset = excerpt(&old, "      pending->viewport_src_rect.size.width = -1;", "\n    }");
+    capsule.push_str(&format!(
+        "static gboolean old_normalize (MetaWaylandSurface *surface, MetaWaylandSurfaceState *state) {{
+           gboolean update_xwayland = FALSE;
+           {normalize}
+           return update_xwayland;
+         }}
+         static void old_apply (MetaWaylandSurface *surface, MetaWaylandSurfaceState *state) {{
+           {apply}
+         }}
+         static void old_merge (MetaWaylandSurfaceState *from, MetaWaylandSurfaceState *to) {{
+           {merge}
+         }}
+         static void old_reset (MetaWaylandSurfaceState *state) {{ {reset} }}
+         static void old_unset (MetaWaylandSurfaceState *pending) {{ {unset} }}\n"
+    ));
     capsule.push_str(DRIVER);
 
     let directory = Path::new("build/viewport-parity");
@@ -105,6 +157,7 @@ fn main() {
     // SAFETY: No executable code from the fixture is used after this call.
     assert_eq!(unsafe { dlclose(library) }, 0);
     println!("2,136 viewport source and destination requests matched Mutter 51.1");
+    println!("1,024 viewport merge and commit cases matched Mutter 51.1");
     println!("The retired Rust viewport left the current binding intact");
 }
 
@@ -115,25 +168,48 @@ const NATIVE: &str = r#"
 typedef int32_t wl_fixed_t;
 struct wl_client { int value; };
 struct wl_resource { void *data; guint error; const char *description; guint reads; };
+typedef struct { struct { float x, y; } origin; struct { float width, height; } size; } FixtureRect;
+typedef struct { uint32_t storage[8]; } Gr8PendingViewport;
+typedef struct { uint32_t storage[8]; } Gr8AppliedViewport;
 typedef struct {
-  struct { struct { float x, y; } origin; struct { float width, height; } size; } viewport_src_rect;
+  gboolean has_src_rect;
+  FixtureRect src_rect;
+  gboolean has_dst_size;
+  int dst_width, dst_height;
+} Gr8ViewportSnapshot;
+typedef struct {
+  FixtureRect viewport_src_rect;
   int viewport_dst_width, viewport_dst_height;
   gboolean has_new_viewport_src_rect, has_new_viewport_dst_size;
+  Gr8PendingViewport viewport;
 } MetaWaylandSurfaceState;
-typedef struct { MetaWaylandSurfaceState *pending; struct wl_resource *resource; } MetaWaylandSurface;
-typedef struct { float x, y, width, height; } Gr8ViewportSource;
+typedef struct {
+  MetaWaylandSurfaceState *pending;
+  struct wl_resource *resource;
+  struct { int scale; } applied_state;
+  Gr8ViewportSnapshot viewport;
+} MetaWaylandSurface;
 typedef enum { GR8_VIEWPORT_APPLIED, GR8_VIEWPORT_NO_SURFACE, GR8_VIEWPORT_BAD_VALUE } Gr8ViewportRequest;
 enum { WP_VIEWPORT_ERROR_NO_SURFACE = 1, WP_VIEWPORT_ERROR_BAD_VALUE };
 
 extern Gr8ViewportRequest gr8_viewport_set_source (MetaWaylandSurface *, wl_fixed_t, wl_fixed_t, wl_fixed_t, wl_fixed_t,
-                                                 gboolean (*)(MetaWaylandSurface *, const Gr8ViewportSource *));
+                                                 Gr8PendingViewport * (*)(MetaWaylandSurface *));
 extern Gr8ViewportRequest gr8_viewport_set_destination (MetaWaylandSurface *, int, int,
-                                                      gboolean (*)(MetaWaylandSurface *, int, int));
+                                                      Gr8PendingViewport * (*)(MetaWaylandSurface *));
 extern void gr8_viewport_init (void *);
 extern void gr8_viewport_attach (void *, struct wl_resource *, gulong);
 extern gulong gr8_viewport_detach (void *, struct wl_resource *);
 extern struct wl_resource *gr8_viewport_retire (void *);
 extern gboolean gr8_viewport_is_bound (const void *);
+extern void gr8_pending_viewport_init (Gr8PendingViewport *);
+extern void gr8_pending_viewport_reset (Gr8PendingViewport *);
+extern void gr8_pending_viewport_unset (Gr8PendingViewport *);
+extern void gr8_pending_viewport_merge (const Gr8PendingViewport *, Gr8PendingViewport *);
+extern gboolean gr8_pending_viewport_has_updates (const Gr8PendingViewport *);
+extern void gr8_applied_viewport_init (Gr8AppliedViewport *);
+extern Gr8ViewportSnapshot gr8_applied_viewport_snapshot (const Gr8AppliedViewport *);
+extern gboolean gr8_viewport_normalize_xwayland (Gr8PendingViewport *, const Gr8AppliedViewport *, int);
+extern void gr8_viewport_apply (const Gr8PendingViewport *, Gr8AppliedViewport *);
 
 static double wl_fixed_to_double (wl_fixed_t value) {
   return value / 256.0;
@@ -156,12 +232,25 @@ static MetaWaylandSurfaceState *meta_wayland_surface_get_pending_state (MetaWayl
 "#;
 
 const DRIVER: &str = r#"
+static void compare_snapshot (Gr8ViewportSnapshot old, Gr8ViewportSnapshot new) {
+  g_assert_cmpint (old.has_src_rect, ==, new.has_src_rect);
+  g_assert_cmpfloat (old.src_rect.origin.x, ==, new.src_rect.origin.x);
+  g_assert_cmpfloat (old.src_rect.origin.y, ==, new.src_rect.origin.y);
+  g_assert_cmpfloat (old.src_rect.size.width, ==, new.src_rect.size.width);
+  g_assert_cmpfloat (old.src_rect.size.height, ==, new.src_rect.size.height);
+  g_assert_cmpint (old.has_dst_size, ==, new.has_dst_size);
+  g_assert_cmpint (old.dst_width, ==, new.dst_width);
+  g_assert_cmpint (old.dst_height, ==, new.dst_height);
+}
+
 static void compare (guint availability, const wl_fixed_t values[4], gboolean source) {
-  MetaWaylandSurfaceState old_state = {{ {8, 7}, {6, 5} }, 4, 3, FALSE, FALSE};
-  MetaWaylandSurfaceState new_state = old_state;
+  MetaWaylandSurfaceState old_state = {0}, new_state = {0};
   struct wl_resource old_resource = {0}, new_resource = {0};
-  MetaWaylandSurface old_surface = {availability == 2 ? &old_state : NULL, &old_resource};
-  MetaWaylandSurface new_surface = {availability == 2 ? &new_state : NULL, &new_resource};
+  MetaWaylandSurface old_surface = { .pending = availability == 2 ? &old_state : NULL, .resource = &old_resource };
+  MetaWaylandSurface new_surface = { .pending = availability == 2 ? &new_state : NULL, .resource = &new_resource };
+  Gr8AppliedViewport applied;
+  gr8_pending_viewport_init (&new_state.viewport);
+  gr8_applied_viewport_init (&applied);
   old_resource.data = availability ? &old_surface : NULL;
   new_resource.data = availability ? &new_surface : NULL;
   if (source) {
@@ -174,14 +263,67 @@ static void compare (guint availability, const wl_fixed_t values[4], gboolean so
   g_assert_cmpuint (old_resource.reads, ==, new_resource.reads);
   g_assert_cmpuint (old_resource.error, ==, new_resource.error);
   g_assert_cmpstr (old_resource.description, ==, new_resource.description);
-  g_assert_cmpfloat (old_state.viewport_src_rect.origin.x, ==, new_state.viewport_src_rect.origin.x);
-  g_assert_cmpfloat (old_state.viewport_src_rect.origin.y, ==, new_state.viewport_src_rect.origin.y);
-  g_assert_cmpfloat (old_state.viewport_src_rect.size.width, ==, new_state.viewport_src_rect.size.width);
-  g_assert_cmpfloat (old_state.viewport_src_rect.size.height, ==, new_state.viewport_src_rect.size.height);
-  g_assert_cmpint (old_state.viewport_dst_width, ==, new_state.viewport_dst_width);
-  g_assert_cmpint (old_state.viewport_dst_height, ==, new_state.viewport_dst_height);
-  g_assert_cmpint (old_state.has_new_viewport_src_rect, ==, new_state.has_new_viewport_src_rect);
-  g_assert_cmpint (old_state.has_new_viewport_dst_size, ==, new_state.has_new_viewport_dst_size);
+  g_assert_cmpint (old_state.has_new_viewport_src_rect || old_state.has_new_viewport_dst_size,
+                   ==, gr8_pending_viewport_has_updates (&new_state.viewport));
+  old_apply (&old_surface, &old_state);
+  gr8_viewport_apply (&new_state.viewport, &applied);
+  compare_snapshot (old_surface.viewport, gr8_applied_viewport_snapshot (&applied));
+}
+
+static void request (MetaWaylandSurfaceState *old, MetaWaylandSurfaceState *new, guint fields, int width) {
+  struct wl_resource old_resource = {0}, new_resource = {0};
+  MetaWaylandSurface old_surface = { .pending = old, .resource = &old_resource };
+  MetaWaylandSurface new_surface = { .pending = new, .resource = &new_resource };
+  old_resource.data = &old_surface;
+  new_resource.data = &new_surface;
+  if (fields & 1) {
+    int x = width > 0 ? 123 : -256, y = width > 0 ? 37 : -256;
+    int w = width > 0 ? 413 : -256, h = width > 0 ? 891 : -256;
+    old_source (NULL, &old_resource, x, y, w, h);
+    new_source (NULL, &new_resource, x, y, w, h);
+  }
+  if (fields & 2) {
+    old_destination (NULL, &old_resource, width, width > 0 ? 11 : -1);
+    new_destination (NULL, &new_resource, width, width > 0 ? 11 : -1);
+  }
+  g_assert_cmpuint (old_resource.error, ==, 0);
+  g_assert_cmpuint (new_resource.error, ==, 0);
+}
+
+static void compare_commit (guint flags) {
+  MetaWaylandSurfaceState old_from = {0}, old_to = {0};
+  MetaWaylandSurfaceState new_from = {0}, new_to = {0};
+  MetaWaylandSurface surface = { .applied_state.scale = flags & 512 ? 3 : 2 };
+  Gr8AppliedViewport applied;
+  gr8_pending_viewport_init (&new_from.viewport);
+  gr8_pending_viewport_init (&new_to.viewport);
+  gr8_applied_viewport_init (&applied);
+
+  request (&old_to, &new_to, (flags >> 2) & 3, flags & 16 ? 1 : 9);
+  old_apply (&surface, &old_to);
+  gr8_viewport_apply (&new_to.viewport, &applied);
+  if (flags & 32) {
+    old_reset (&old_to);
+    gr8_pending_viewport_reset (&new_to.viewport);
+  }
+  request (&old_from, &new_from, flags & 3, flags & 64 ? -1 : 1);
+  if (flags & 128) {
+    old_unset (&old_from);
+    gr8_pending_viewport_unset (&new_from.viewport);
+  }
+  old_merge (&old_from, &old_to);
+  gr8_pending_viewport_merge (&new_from.viewport, &new_to.viewport);
+  gboolean updates = old_to.has_new_viewport_src_rect || old_to.has_new_viewport_dst_size;
+  g_assert_cmpint (updates, ==, gr8_pending_viewport_has_updates (&new_to.viewport));
+  if (updates && (flags & 256)) {
+    gboolean original_refresh = old_normalize (&surface, &old_to);
+    gboolean rust_refresh = gr8_viewport_normalize_xwayland (&new_to.viewport, &applied,
+                                                             surface.applied_state.scale);
+    g_assert_cmpint (original_refresh, ==, rust_refresh);
+  }
+  old_apply (&surface, &old_to);
+  gr8_viewport_apply (&new_to.viewport, &applied);
+  compare_snapshot (surface.viewport, gr8_applied_viewport_snapshot (&applied));
 }
 
 void run_cases (void) {
@@ -205,6 +347,9 @@ void run_cases (void) {
       compare (mode, common[i], TRUE);
       compare (mode, common[i], FALSE);
     }
+
+  for (guint flags = 0; flags < 1024; flags++)
+    compare_commit (flags);
 
   gpointer binding[2];
   struct wl_resource first = {0}, second = {0};

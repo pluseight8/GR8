@@ -882,10 +882,13 @@ the existing mixed-scale output and XWayland geometry suites.
 The [source probe](checks/viewport-parity.rs) compares 2,136 `set_source`
 and `set_destination` requests with the exact Mutter 51.1 handlers. It
 checks fixed-point boundaries, unset geometry, absent surface and pending
-state, native error text and the fields staged for the next surface commit.
-A Rust-only check verifies that detaching a retired resource leaves the
-current binding live. The paired stable-rounding and viewporter buffer tests
-continue to cover committed geometry.
+state, native error text and the resulting geometry. Another 1,024 cases
+compare pinned source for reset, independent source and destination merges,
+paired unset, XWayland normalization, refresh decisions and application.
+They cover stale payloads and positive destination widths rounded to zero.
+A Rust-backed check verifies that detaching a retired resource leaves the
+current binding live. Paired stable-rounding, viewporter buffer, fractional
+scale and XWayland cases exercise the native commit paths.
 
 ## Applied Wayland geometry scale
 

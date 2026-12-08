@@ -669,12 +669,15 @@ nested publication cannot restore a stale scale or address a retired
 resource. The pinned source matches maintained `gnome-51` at `a9b9d117e9`.
 
 Rust owns the `wp_viewport` resource binding and its destroy handler,
-sharing the same owner with fractional-scale bindings. Rust validates
-source and destination requests, preserves the 24.8 conversion and error
-priority, then stages updates via the native pending-state adapter. The
-native surface commit still applies the stored geometry. Hence destroying
-the viewport clears the pending viewport for the next `wl_surface.commit`.
-The pinned handlers match maintained `gnome-51` at `a9b9d117e9`.
+using the same type as fractional-scale bindings. It also owns pending and
+applied viewport geometry. Requests keep the 24.8 conversion and native
+error priority. Transaction merge selects the latest source and destination
+independently, and viewport destruction stages both unsets for the next
+commit. Reset clears update flags and retains the raw pending payloads.
+XWayland checks destination presence before normalization and preserves the
+native old-coordinate reads, Rust publication and new-coordinate effects
+in that order. Geometry readers take copied snapshots. The scoped paths
+match maintained `gnome-51` at `a9b9d117e9`.
 
 ### Geometry operation identities
 
