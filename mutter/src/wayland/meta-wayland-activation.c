@@ -30,6 +30,7 @@
 #include "xdg-activation-v1-server-protocol.h"
 
 typedef struct _MetaXdgActivationToken MetaXdgActivationToken;
+typedef struct _Gr8WaylandActivationQueue Gr8WaylandActivationQueue;
 
 struct _MetaWaylandActivation
 {
@@ -37,7 +38,7 @@ struct _MetaWaylandActivation
   struct wl_list resource_list;
   struct wl_list token_list;
   GHashTable *tokens;
-  GHashTable *pending_activations;
+  Gr8WaylandActivationQueue *pending_activations;
 };
 
 struct _MetaXdgActivationToken
@@ -397,74 +398,67 @@ maybe_activate (MetaWaylandActivation *activation,
                                      &activation_services);
 }
 
-static void
-complete_pending_activate (MetaWaylandActivation *activation,
-                           MetaWindow            *window)
+typedef struct
 {
-  g_autoptr (GPtrArray) requests = NULL;
-  size_t i;
+  gboolean (*dispatch) (MetaWaylandActivation *activation,
+                        MetaWindow            *window,
+                        const char            *token);
+  void (*connect) (MetaWindow                *window,
+                    Gr8WaylandActivationQueue *queue);
+  void (*disconnect) (MetaWindow                *window,
+                       Gr8WaylandActivationQueue *queue);
+} Gr8WaylandActivationQueueServices;
 
-  g_assert (window != NULL);
+G_GNUC_INTERNAL Gr8WaylandActivationQueue *
+gr8_wayland_activation_queue_new (MetaWaylandActivation                    *activation,
+                                   const Gr8WaylandActivationQueueServices *services);
+G_GNUC_INTERNAL void
+gr8_wayland_activation_queue_free (Gr8WaylandActivationQueue *queue);
+G_GNUC_INTERNAL void
+gr8_wayland_activation_queue_request (Gr8WaylandActivationQueue *queue,
+                                       MetaWindow                *window,
+                                       const char                *token);
+G_GNUC_INTERNAL void
+gr8_wayland_activation_queue_drain (Gr8WaylandActivationQueue *queue,
+                                     MetaWindow                *window);
 
-  g_signal_handlers_disconnect_by_data (window, activation);
-
-  if (!g_hash_table_steal_extended (activation->pending_activations,
-                                    window,
-                                    NULL,
-                                    (gpointer *) &requests))
-    return;
-
-  for (i = 0; i < requests->len; i++)
-    maybe_activate (activation, window, requests->pdata[i]);
+static void
+on_window_mapped_notify (MetaWindow                *window,
+                         GParamSpec                *pspec,
+                         Gr8WaylandActivationQueue *queue)
+{
+  gr8_wayland_activation_queue_drain (queue, window);
 }
 
 static void
-on_window_mapped_notify (MetaWindow            *window,
-                         GParamSpec            *pspec,
-                         MetaWaylandActivation *activation)
+on_window_unmanaged (MetaWindow                *window,
+                     Gr8WaylandActivationQueue *queue)
 {
-  complete_pending_activate (activation, window);
+  gr8_wayland_activation_queue_drain (queue, window);
 }
 
 static void
-on_window_unmanaged (MetaWindow            *window,
-                     MetaWaylandActivation *activation)
+connect_pending_window (MetaWindow                *window,
+                        Gr8WaylandActivationQueue *queue)
 {
-  complete_pending_activate (activation, window);
+  g_signal_connect (window, "notify::mapped",
+                    G_CALLBACK (on_window_mapped_notify), queue);
+  g_signal_connect (window, "unmanaged",
+                    G_CALLBACK (on_window_unmanaged), queue);
 }
 
 static void
-add_pending_activate (MetaWaylandActivation *activation,
-                      MetaWindow            *window,
-                      const char            *token_str)
+disconnect_pending_window (MetaWindow                *window,
+                           Gr8WaylandActivationQueue *queue)
 {
-  g_autoptr (GPtrArray) requests = NULL;
-
-  if (window->unmanaging)
-    return;
-
-  if (!g_hash_table_steal_extended (activation->pending_activations,
-                                    window,
-                                    NULL,
-                                    (gpointer *) &requests))
-    {
-      requests = g_ptr_array_new_null_terminated (0, g_free, TRUE);
-
-      g_signal_connect (window, "notify::mapped",
-                        G_CALLBACK (on_window_mapped_notify),
-                        activation);
-      g_signal_connect (window, "unmanaged",
-                        G_CALLBACK (on_window_unmanaged),
-                        activation);
-    }
-
-  g_assert (requests != NULL);
-
-  g_ptr_array_add (requests, g_strdup (token_str));
-
-  g_hash_table_insert (activation->pending_activations,
-                       window, g_steal_pointer (&requests));
+  g_signal_handlers_disconnect_by_data (window, queue);
 }
+
+static const Gr8WaylandActivationQueueServices queue_services = {
+  .dispatch = maybe_activate,
+  .connect = connect_pending_window,
+  .disconnect = disconnect_pending_window,
+};
 
 static void
 activation_activate (struct wl_client   *client,
@@ -476,12 +470,8 @@ activation_activate (struct wl_client   *client,
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
   MetaWindow *window = meta_wayland_surface_get_window (surface);
 
-  if (maybe_activate (activation, window, token_str))
-    return;
-
-  g_assert (window != NULL);
-
-  add_pending_activate (activation, window, token_str);
+  gr8_wayland_activation_queue_request (activation->pending_activations,
+                                         window, token_str);
 }
 
 static const struct xdg_activation_v1_interface activation_interface = {
@@ -514,7 +504,8 @@ void
 meta_wayland_activation_finalize (MetaWaylandCompositor *compositor)
 {
   g_hash_table_destroy (compositor->activation->tokens);
-  g_hash_table_destroy (compositor->activation->pending_activations);
+  g_clear_pointer (&compositor->activation->pending_activations,
+                   gr8_wayland_activation_queue_free);
   g_clear_pointer (&compositor->activation, g_free);
 }
 
@@ -534,7 +525,7 @@ meta_wayland_activation_init (MetaWaylandCompositor *compositor)
                            (GDestroyNotify) meta_xdg_activation_token_free);
 
   activation->pending_activations =
-    g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify) g_ptr_array_unref);
+    gr8_wayland_activation_queue_new (activation, &queue_services);
 
   wl_global_create (compositor->wayland_display,
                     &xdg_activation_v1_interface,

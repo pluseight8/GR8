@@ -433,6 +433,15 @@ requests per case, and the order of workspace, focus, attention and
 completion effects. A Rust-only fixture retires ordinary GObject owners
 inside a mocked workspace effect and checks completion and finalization.
 
+The [deferred queue probe](checks/wayland-activation-queue-parity.rs) compares
+1,024 seeded sequences and two directed traces with the archived queue and
+actual GObject mapped and unmanaged signals. It checks ordered delivery,
+new batches during a drain, a nested notification for another window,
+and closure during the first request. Rust-only cases verify target lifetime
+and disconnection of the remaining observers at queue retirement. The
+paired native `wayland-xdg-activation` suite exercises mapped and deferred
+requests with the original Wayland clients.
+
 The probe also compares 26,049 ordered display clock traces. It extracts
 the reference and port recovery and window-update wrappers, including
 their order around logging and property notification. The cases cover

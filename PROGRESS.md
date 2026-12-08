@@ -508,15 +508,17 @@
   Native XCB still validates the properties and supplies the transient walk.
 - Rust dispatches Wayland window activation and retains the window and
   startup sequence through workspace and focus effects and completion.
-- Next action: move the deferred Wayland activation queue and the protocol
-  token registry into Rust while keeping resource adapters native.
+- Rust owns deferred Wayland activation requests and retires the window
+  observers. The queue detaches a pending batch before dispatch.
+- Next action: move the Wayland activation token registry into Rust while
+  keeping resource adapters native.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.77% |
+| Mutter core and backends | 6.82% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
