@@ -726,6 +726,13 @@ and disables the source while the queue is empty. The before-update path
 can still release timed transactions. Teardown detaches the source before
 finalizing the committed transactions.
 
+Rust owns the ordered committed transaction chain for each surface. A
+transaction pins its entry surfaces while the queue stores borrowed
+identities. Native surface application still precedes each chain advance,
+and the next candidate retains the original commit sequence order.
+Withdrawal removes the exact queue membership before freeing the
+transaction. The surface finalizes its empty owner.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1383,7 +1390,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 19803 | 220010 | 8.26% |
+| Mutter core and backends | 19886 | 220020 | 8.29% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

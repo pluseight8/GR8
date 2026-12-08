@@ -30,6 +30,19 @@
 
 #define META_WAYLAND_TRANSACTION_NONE ((void *)(uintptr_t) G_MAXSIZE)
 
+#pragma GCC visibility push(hidden)
+gboolean gr8_surface_transactions_append (Gr8SurfaceTransactions **slot,
+                                           MetaWaylandTransaction  *transaction);
+MetaWaylandTransaction * gr8_surface_transactions_front (const Gr8SurfaceTransactions *owner);
+MetaWaylandTransaction * gr8_surface_transactions_advance (Gr8SurfaceTransactions *owner,
+                                                            MetaWaylandTransaction *expected);
+void gr8_surface_transactions_withdraw (Gr8SurfaceTransactions *owner,
+                                        MetaWaylandTransaction *transaction);
+#pragma GCC visibility pop
+
+static void free_transaction (MetaWaylandTransaction *transaction,
+                              gboolean                withdraw_surface_links);
+
 struct _MetaWaylandTransaction
 {
   GList node;
@@ -49,9 +62,6 @@ struct _MetaWaylandTransaction
 
 struct _MetaWaylandTransactionEntry
 {
-  /* Next committed transaction with entry for the same surface */
-  MetaWaylandTransaction *next_transaction;
-
   MetaWaylandSurfaceState *state;
 
   /* Sub-surface position */
@@ -200,6 +210,8 @@ meta_wayland_transaction_apply (MetaWaylandTransaction  *transaction,
   /* Apply states from ancestors to descendants */
   for (i = 0; i < num_surfaces; i++)
     {
+      MetaWaylandTransaction *next_transaction;
+
       surface = surfaces[i];
       entry = meta_wayland_transaction_get_entry (transaction, surface);
 
@@ -207,21 +219,10 @@ meta_wayland_transaction_apply (MetaWaylandTransaction  *transaction,
       if (entry->state)
         meta_wayland_surface_apply_state (surface, entry->state);
 
-      if (surface->transaction.last_committed == transaction)
-        {
-          surface->transaction.first_committed = NULL;
-          surface->transaction.last_committed = NULL;
-        }
-      else
-        {
-          MetaWaylandTransaction *next_transaction = entry->next_transaction;
-
-          if (next_transaction)
-            {
-              surface->transaction.first_committed = next_transaction;
-              ensure_next_candidate (next_transaction, first_candidate);
-            }
-        }
+      next_transaction =
+        gr8_surface_transactions_advance (surface->transaction_queue, transaction);
+      if (next_transaction)
+        ensure_next_candidate (next_transaction, first_candidate);
     }
 
   /* Synchronize child states from descendants to ancestors */
@@ -232,7 +233,7 @@ meta_wayland_transaction_apply (MetaWaylandTransaction  *transaction,
     }
 
 free:
-  meta_wayland_transaction_free (transaction);
+  free_transaction (transaction, FALSE);
 }
 
 static gboolean
@@ -256,7 +257,7 @@ has_dependencies (MetaWaylandTransaction *transaction)
     {
       MetaSurfaceActor *actor;
 
-      if (surface->transaction.first_committed != transaction)
+      if (gr8_surface_transactions_front (surface->transaction_queue) != transaction)
         return TRUE;
 
       if (!entry || !entry->state)
@@ -312,7 +313,7 @@ meta_wayland_transaction_consider_surface (MetaWaylandSurface *surface)
 {
   MetaWaylandTransaction *transaction;
 
-  transaction = surface->transaction.first_committed;
+  transaction = gr8_surface_transactions_front (surface->transaction_queue);
   if (transaction)
     meta_wayland_transaction_maybe_apply (transaction);
 }
@@ -505,19 +506,8 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
   g_hash_table_iter_init (&iter, transaction->entries);
   while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
     {
-      if (surface->transaction.first_committed)
-        {
-          entry = g_hash_table_lookup (surface->transaction.last_committed->entries,
-                                       surface);
-          entry->next_transaction = transaction;
-          maybe_apply = FALSE;
-        }
-      else
-        {
-          surface->transaction.first_committed = transaction;
-        }
-
-      surface->transaction.last_committed = transaction;
+      if (!gr8_surface_transactions_append (&surface->transaction_queue, transaction))
+        maybe_apply = FALSE;
     }
 
   if (has_time_constraint)
@@ -700,13 +690,24 @@ meta_wayland_transaction_new (MetaWaylandCompositor *compositor)
   return transaction;
 }
 
-void
-meta_wayland_transaction_free (MetaWaylandTransaction *transaction)
+static void
+free_transaction (MetaWaylandTransaction *transaction,
+                  gboolean                withdraw_surface_links)
 {
   if (transaction->node.data)
     {
       GQueue *committed_queue =
         meta_wayland_compositor_get_committed_transactions (transaction->compositor);
+
+      if (withdraw_surface_links)
+        {
+          GHashTableIter iter;
+          MetaWaylandSurface *surface;
+
+          g_hash_table_iter_init (&iter, transaction->entries);
+          while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
+            gr8_surface_transactions_withdraw (surface->transaction_queue, transaction);
+        }
 
       meta_wayland_compositor_remove_timed_transaction (transaction->compositor,
                                                         transaction);
@@ -716,6 +717,12 @@ meta_wayland_transaction_free (MetaWaylandTransaction *transaction)
   g_clear_pointer (&transaction->buf_sources, g_hash_table_destroy);
   g_hash_table_destroy (transaction->entries);
   g_free (transaction);
+}
+
+void
+meta_wayland_transaction_free (MetaWaylandTransaction *transaction)
+{
+  free_transaction (transaction, TRUE);
 }
 
 void

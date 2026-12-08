@@ -203,10 +203,18 @@ typedef struct _MetaWaylandTransaction {
   int64_t target_presentation_time_us;
   GHashTable *buf_sources, *entries;
 } MetaWaylandTransaction;
+typedef struct _Gr8SurfaceTransactions Gr8SurfaceTransactions;
 typedef struct {
   struct { MetaWaylandTransaction *first_committed; } transaction;
+  Gr8SurfaceTransactions *transaction_queue;
   gboolean fifo_barrier;
 } MetaWaylandSurface;
+gboolean gr8_surface_transactions_append (Gr8SurfaceTransactions **slot,
+                                          MetaWaylandTransaction *transaction);
+MetaWaylandTransaction *gr8_surface_transactions_front (const Gr8SurfaceTransactions *owner);
+void gr8_surface_transactions_withdraw (Gr8SurfaceTransactions *owner,
+                                        MetaWaylandTransaction *transaction);
+void gr8_surface_transactions_free (Gr8SurfaceTransactions *owner);
 typedef struct { gboolean fifo_wait; } MetaWaylandSurfaceState;
 typedef struct { MetaWaylandSurfaceState *state; } MetaWaylandTransactionEntry;
 typedef MetaWaylandSurface MetaSurfaceActor;
@@ -259,6 +267,7 @@ static Fixture *fixture_new (gboolean port, uint64_t *events) {
     t->entries = g_hash_table_new (NULL, NULL);
     t->buf_sources = g_hash_table_new (NULL, NULL);
     f->surfaces[i].transaction.first_committed = t;
+    g_assert_true (gr8_surface_transactions_append (&f->surfaces[i].transaction_queue, t));
     f->entries[i].state = &f->states[i];
     f->states[i].fifo_wait = TRUE;
     g_hash_table_insert (t->entries, &f->surfaces[i], &f->entries[i]);
@@ -273,6 +282,8 @@ static void fixture_free (Fixture *f) {
   g_queue_free (f->compositor->timed_transactions);
   g_object_unref (f->compositor);
   for (guint i = 0; i < TRANSACTIONS; i++) {
+    gr8_surface_transactions_withdraw (f->surfaces[i].transaction_queue, &f->slots[i]);
+    gr8_surface_transactions_free (f->surfaces[i].transaction_queue);
     g_hash_table_destroy (f->slots[i].entries);
     g_hash_table_destroy (f->slots[i].buf_sources);
   }

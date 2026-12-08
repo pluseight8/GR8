@@ -120,6 +120,7 @@ jobs:
             checks/wayland-frame-callback-surfaces-parity.rs mutter/src/wayland/frame-callback-surfaces.rs \
             checks/wayland-frame-deadlines-parity.rs mutter/src/wayland/frame-callback-sources.rs \
             checks/wayland-timed-transactions-parity.rs mutter/src/wayland/timed-transactions.rs \
+            checks/wayland-transaction-graph-parity.rs mutter/src/wayland/surface-transactions.rs \
             checks/wayland-idle-inhibition-parity.rs mutter/src/wayland/idle-inhibition.rs \
             checks/wayland-xdg-foreign-parity.rs mutter/src/wayland/xdg-foreign-exports.rs \
             mutter/src/wayland/xdg-foreign-imports.rs \
@@ -284,7 +285,7 @@ jobs:
             focus-activation focus-appearance focus-selection fractional-scale gtk-shell-resources gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition presentation-feedback presentation-queue startup-sequence sticky-focus viewport \
             wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-configure-queue wayland-configure-snapshots \
-            wayland-frame-callback-surfaces wayland-frame-callbacks wayland-frame-deadlines wayland-idle-inhibition wayland-output-index wayland-output-snapshot wayland-suspend-observation wayland-timed-transactions wayland-xdg-foreign \
+            wayland-frame-callback-surfaces wayland-frame-callbacks wayland-frame-deadlines wayland-idle-inhibition wayland-output-index wayland-output-snapshot wayland-suspend-observation wayland-timed-transactions wayland-transaction-graph wayland-xdg-foreign \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \

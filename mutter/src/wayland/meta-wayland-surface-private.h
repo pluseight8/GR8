@@ -32,6 +32,8 @@
 #include "wayland/meta-wayland-types.h"
 #include "wayland/meta-wayland-linux-drm-syncobj.h"
 
+typedef struct _Gr8SurfaceTransactions Gr8SurfaceTransactions;
+
 #define META_TYPE_WAYLAND_SURFACE_ROLE (meta_wayland_surface_role_get_type ())
 G_DECLARE_DERIVABLE_TYPE (MetaWaylandSurfaceRole, meta_wayland_surface_role,
                           META, WAYLAND_SURFACE_ROLE, GObject);
@@ -431,12 +433,7 @@ struct _MetaWaylandSurface
   /* dma-buf feedback */
   MetaCrtc *scanout_candidate;
 
-  /* Transactions */
-  struct {
-    /* First & last committed transaction which has an entry for this surface */
-    MetaWaylandTransaction *first_committed;
-    MetaWaylandTransaction *last_committed;
-  } transaction;
+  Gr8SurfaceTransactions *transaction_queue;
 
   MetaLogicalMonitor *main_monitor;
 
