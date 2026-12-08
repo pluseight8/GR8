@@ -883,6 +883,18 @@ can release the transaction first and that FIFO and fence blockers
 survive fallback release. A separate GR8 live run omits the independent
 redraw and compares the resulting presentation events.
 
+## Pending Wayland attachments
+
+The [attachment probe](checks/wayland-pending-attachment-parity.rs)
+compares 256 deterministic sequences with the archived Mutter 51.1
+request and state paths. Real GObject signals and weak notifications
+report resource destruction and finalization. The trace covers legacy
+attach and modern offset requests, same-buffer reattachment, an invalid
+offset, resource destruction before and after commit, a null attachment,
+offset-only merges, superseded use counts and texture transfer.
+The fixture uses stand-ins for native import and uses bounded offsets
+within the defined range of the original C arithmetic.
+
 ## Wayland transaction buffer source readiness
 
 The [buffer source probe](checks/wayland-transaction-buffer-sources-parity.rs)

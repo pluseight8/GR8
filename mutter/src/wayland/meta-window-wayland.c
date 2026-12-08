@@ -1689,6 +1689,7 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
   MetaWaylandSurface *surface = wl_window->surface;
   int dx, dy;
   int geometry_scale;
+  Gr8PendingAttachmentOffset offset;
   MtkRectangle rect;
   MetaMoveResizeFlags flags;
   MetaWaylandWindowConfiguration *acked_configuration;
@@ -1716,8 +1717,9 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
 
   /* The (dx, dy) offset is also in logical pixel coordinate space and needs
    * to be scaled in the same way as new_geom. */
-  dx = pending->dx * geometry_scale;
-  dy = pending->dy * geometry_scale;
+  offset = gr8_pending_attachment_offset (&pending->attachment);
+  dx = offset.dx * geometry_scale;
+  dy = offset.dy * geometry_scale;
 
   update_wayland_frame_extents (window, surface, new_geom, geometry_scale);
 

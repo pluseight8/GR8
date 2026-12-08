@@ -1155,10 +1155,16 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
       if (window->unmanaging)
         return;
     }
-  else if (pending->dx != 0 || pending->dy != 0)
+  else
     {
-      g_warning ("XXX: Attach-initiated move without a new geometry. "
-                 "This is unimplemented right now.");
+      Gr8PendingAttachmentOffset offset =
+        gr8_pending_attachment_offset (&pending->attachment);
+
+      if (offset.dx != 0 || offset.dy != 0)
+        {
+          g_warning ("XXX: Attach-initiated move without a new geometry. "
+                     "This is unimplemented right now.");
+        }
     }
 
   apply_toplevel_size_hints (xdg_toplevel, window, pending);

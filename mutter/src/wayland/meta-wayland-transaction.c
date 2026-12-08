@@ -414,7 +414,8 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
     {
       if (entry && entry->state)
         {
-          MetaWaylandBuffer *buffer = entry->state->buffer;
+          MetaWaylandBuffer *buffer =
+            gr8_pending_attachment_buffer (&entry->state->attachment);
 
           if ((entry->state->drm_syncobj.acquire &&
                meta_wayland_transaction_add_drm_syncobj_source (transaction, buffer,
@@ -504,8 +505,11 @@ meta_wayland_transaction_entry_free (MetaWaylandTransactionEntry *entry)
 {
   if (entry->state)
     {
-      if (entry->state->buffer)
-        meta_wayland_buffer_dec_use_count (entry->state->buffer);
+      MetaWaylandBuffer *buffer =
+        gr8_pending_attachment_buffer (&entry->state->attachment);
+
+      if (buffer)
+        meta_wayland_buffer_dec_use_count (buffer);
 
       g_clear_object (&entry->state);
     }

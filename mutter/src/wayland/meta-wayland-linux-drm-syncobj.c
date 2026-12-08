@@ -594,13 +594,15 @@ meta_wayland_surface_explicit_sync_validate (MetaWaylandSurface      *surface,
 {
   MetaWaylandSyncobjSurface *syncobj_surface = g_object_get_qdata (G_OBJECT (surface),
                                                                    quark_syncobj_surface);
+  MetaWaylandBuffer *buffer;
 
   if (!syncobj_surface)
     return TRUE;
 
-  if (state->buffer)
+  buffer = gr8_pending_attachment_buffer (&state->attachment);
+  if (buffer)
     {
-      if (state->buffer->type != META_WAYLAND_BUFFER_TYPE_DMA_BUF)
+      if (buffer->type != META_WAYLAND_BUFFER_TYPE_DMA_BUF)
         {
           wl_resource_post_error (syncobj_surface->resource,
                                   WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_UNSUPPORTED_BUFFER,

@@ -111,12 +111,14 @@ dnd_surface_apply_state (MetaWaylandSurfaceRole  *surface_role,
     META_WAYLAND_SURFACE_ROLE_DND (surface_role);
   MetaWaylandSurfaceRoleClass *surface_role_class =
     META_WAYLAND_SURFACE_ROLE_CLASS (meta_wayland_surface_role_dnd_parent_class);
+  Gr8PendingAttachmentOffset offset;
 
   meta_wayland_compositor_add_frame_callback_surface (surface->compositor,
                                                       surface);
 
-  surface_role_dnd->pending_offset_x = pending->dx;
-  surface_role_dnd->pending_offset_y = pending->dy;
+  offset = gr8_pending_attachment_offset (&pending->attachment);
+  surface_role_dnd->pending_offset_x = offset.dx;
+  surface_role_dnd->pending_offset_y = offset.dy;
 
   surface_role_class->apply_state (surface_role, pending);
 }
