@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Mutter 51.1 fractional-scale binding. Upstream notices remain in meta-wayland-fractional-scale.c.
 
+use crate::surface_resource::{Resource, SurfaceResource};
 use core::{
     cell::Cell,
-    ffi::{c_int, c_uint, c_ulong, c_void},
-    ptr,
+    ffi::{c_int, c_uint, c_ulong},
 };
-
-type Resource = *mut c_void;
 
 // SAFETY: Linux libm provides this signature for all double values.
 #[link(name = "m")]
@@ -17,8 +15,7 @@ unsafe extern "C" {
 
 #[repr(C)]
 struct FractionalScale {
-    resource: Cell<Resource>,
-    destroy_handler: Cell<c_ulong>,
+    binding: SurfaceResource,
     last_scale: Cell<f64>,
 }
 
@@ -33,8 +30,7 @@ unsafe extern "C" fn gr8_fractional_scale_init(state: *mut FractionalScale) {
     // SAFETY: This surface has not registered a fractional-scale resource yet.
     unsafe {
         state.write(FractionalScale {
-            resource: Cell::new(ptr::null_mut()),
-            destroy_handler: Cell::new(0),
+            binding: SurfaceResource::new(),
             last_scale: Cell::new(0.0),
         });
     }
@@ -44,7 +40,7 @@ unsafe extern "C" fn gr8_fractional_scale_init(state: *mut FractionalScale) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_fractional_scale_is_bound(state: *const FractionalScale) -> c_int {
     // SAFETY: The resource identity remains owned by this binding.
-    c_int::from(!unsafe { &*state }.resource.get().is_null())
+    c_int::from(!unsafe { &*state }.binding.resource().is_null())
 }
 
 /// SAFETY: The native binding provides a new resource and its destroy handler.
@@ -58,8 +54,7 @@ unsafe extern "C" fn gr8_fractional_scale_attach(
     // SAFETY: The registered resource remains live until a detach or retire call.
     let owner = unsafe { &*state };
     owner.last_scale.set(0.0);
-    owner.destroy_handler.set(handler);
-    owner.resource.set(resource);
+    owner.binding.attach(resource, handler);
 }
 
 /// SAFETY: The native destructor provides the live surface owner and resource
@@ -70,12 +65,7 @@ unsafe extern "C" fn gr8_fractional_scale_detach(
     resource: Resource,
 ) -> c_ulong {
     // SAFETY: The compositor thread exclusively sequences these transitions.
-    let owner = unsafe { &*state };
-    if owner.resource.get() != resource {
-        return 0;
-    }
-    owner.resource.set(ptr::null_mut());
-    owner.destroy_handler.replace(0)
+    unsafe { &*state }.binding.detach(resource)
 }
 
 /// SAFETY: The native surface is emitting its destroy signal. Its live
@@ -83,9 +73,7 @@ unsafe extern "C" fn gr8_fractional_scale_detach(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_fractional_scale_retire(state: *const FractionalScale) -> Resource {
     // SAFETY: No foreign effect runs before the binding is detached.
-    let owner = unsafe { &*state };
-    owner.destroy_handler.set(0);
-    owner.resource.replace(ptr::null_mut())
+    unsafe { &*state }.binding.retire()
 }
 
 /// SAFETY: The live surface remains on its compositor thread. The scale is a
@@ -100,7 +88,7 @@ unsafe extern "C" fn gr8_fractional_scale_publish(
     let resource = {
         // SAFETY: This calculation and publication do not run native effects.
         let owner = unsafe { &*state };
-        let resource = owner.resource.get();
+        let resource = owner.binding.resource();
         let epsilon = f64::from(f32::EPSILON);
         if resource.is_null()
             || scale.abs() < epsilon

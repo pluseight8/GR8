@@ -865,6 +865,16 @@ binding before surface destruction effects. Native CI runs the paired
 `wayland-fractional-scale` and `wayland-stable-rounding` fixtures and
 the existing mixed-scale output and XWayland geometry suites.
 
+## Wayland viewport requests
+
+The [source probe](checks/viewport-parity.rs) compares 2,136 `set_source`
+and `set_destination` requests with the exact Mutter 51.1 handlers. It
+checks fixed-point boundaries, unset geometry, absent surface and pending
+state, native error text and the fields staged for the next surface commit.
+A Rust-only check verifies that detaching a retired resource leaves the
+current binding live. The paired stable-rounding and viewporter buffer tests
+continue to cover committed geometry.
+
 ## Applied Wayland geometry scale
 
 The scale probe compares 2,048 sequences of eight factor, reconciliation

@@ -2042,11 +2042,13 @@ meta_wayland_surface_get_absolute_coordinates (MetaWaylandSurface  *surface,
 }
 
 G_GNUC_INTERNAL void gr8_fractional_scale_init (gpointer state);
+G_GNUC_INTERNAL void gr8_viewport_init (gpointer state);
 
 static void
 meta_wayland_surface_init (MetaWaylandSurface *surface)
 {
   gr8_fractional_scale_init (surface->fractional_scale);
+  gr8_viewport_init (surface->viewport.binding);
   surface->pending_state = meta_wayland_surface_state_new ();
 
   surface->applied_state.subsurface_branch_node = g_node_new (surface);

@@ -30,17 +30,46 @@
 
 #include "viewporter-server-protocol.h"
 
+typedef struct
+{
+  float x, y, width, height;
+} Gr8ViewportSource;
+
+typedef enum
+{
+  GR8_VIEWPORT_APPLIED,
+  GR8_VIEWPORT_NO_SURFACE,
+  GR8_VIEWPORT_BAD_VALUE,
+} Gr8ViewportRequest;
+
+G_GNUC_INTERNAL gboolean gr8_viewport_is_bound (gconstpointer state);
+G_GNUC_INTERNAL void gr8_viewport_attach (gpointer state, struct wl_resource *resource, gulong handler);
+G_GNUC_INTERNAL gulong gr8_viewport_detach (gpointer state, struct wl_resource *resource);
+G_GNUC_INTERNAL struct wl_resource * gr8_viewport_retire (gpointer state);
+G_GNUC_INTERNAL Gr8ViewportRequest gr8_viewport_set_source (MetaWaylandSurface *surface,
+                                                          wl_fixed_t x, wl_fixed_t y,
+                                                          wl_fixed_t width, wl_fixed_t height,
+                                                          gboolean (*set) (MetaWaylandSurface *, const Gr8ViewportSource *));
+G_GNUC_INTERNAL Gr8ViewportRequest gr8_viewport_set_destination (MetaWaylandSurface *surface,
+                                                               int width, int height,
+                                                               gboolean (*set) (MetaWaylandSurface *, int, int));
+
 static void
 wp_viewport_destructor (struct wl_resource *resource)
 {
   MetaWaylandSurface *surface;
   MetaWaylandSurfaceState *pending;
+  gulong handler;
 
   surface = wl_resource_get_user_data (resource);
   if (!surface)
     return;
 
-  g_clear_signal_handler (&surface->viewport.destroy_handler_id, surface);
+  handler = gr8_viewport_detach (surface->viewport.binding, resource);
+  if (!handler)
+    return;
+
+  g_clear_signal_handler (&handler, surface);
 
   pending = meta_wayland_surface_get_pending_state (surface);
   if (pending)
@@ -50,14 +79,15 @@ wp_viewport_destructor (struct wl_resource *resource)
       pending->has_new_viewport_src_rect = TRUE;
       pending->has_new_viewport_dst_size = TRUE;
     }
-
-  surface->viewport.resource = NULL;
 }
 
 static void
 on_surface_destroyed (MetaWaylandSurface *surface)
 {
-  wl_resource_set_user_data (surface->viewport.resource, NULL);
+  struct wl_resource *resource = gr8_viewport_retire (surface->viewport.binding);
+
+  if (resource)
+    wl_resource_set_user_data (resource, NULL);
 }
 
 static void
@@ -65,6 +95,39 @@ wp_viewport_destroy (struct wl_client   *client,
                      struct wl_resource *resource)
 {
   wl_resource_destroy (resource);
+}
+
+static gboolean
+set_pending_viewport_source (MetaWaylandSurface      *surface,
+                             const Gr8ViewportSource *source)
+{
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
+
+  if (!pending)
+    return FALSE;
+
+  pending->viewport_src_rect.origin.x = source->x;
+  pending->viewport_src_rect.origin.y = source->y;
+  pending->viewport_src_rect.size.width = source->width;
+  pending->viewport_src_rect.size.height = source->height;
+  pending->has_new_viewport_src_rect = TRUE;
+  return TRUE;
+}
+
+static gboolean
+set_pending_viewport_destination (MetaWaylandSurface *surface,
+                                  int                 width,
+                                  int                 height)
+{
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
+
+  if (!pending)
+    return FALSE;
+
+  pending->viewport_dst_width = width;
+  pending->viewport_dst_height = height;
+  pending->has_new_viewport_dst_size = TRUE;
+  return TRUE;
 }
 
 static void
@@ -75,55 +138,25 @@ wp_viewport_set_source (struct wl_client   *client,
                         wl_fixed_t          src_width,
                         wl_fixed_t          src_height)
 {
-  MetaWaylandSurface *surface;
-  float new_x;
-  float new_y;
-  float new_width;
-  float new_height;
+  MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
 
-  surface = wl_resource_get_user_data (resource);
-  if (!surface)
+  switch (gr8_viewport_set_source (surface, src_x, src_y, src_width, src_height,
+                                  set_pending_viewport_source))
     {
+    case GR8_VIEWPORT_APPLIED:
+      break;
+    case GR8_VIEWPORT_NO_SURFACE:
       wl_resource_post_error (resource,
                               WP_VIEWPORT_ERROR_NO_SURFACE,
                               "wl_surface for this viewport no longer exists");
-      return;
-    }
-
-  new_x = (float) wl_fixed_to_double (src_x);
-  new_y = (float) wl_fixed_to_double (src_y);
-  new_width = (float) wl_fixed_to_double (src_width);
-  new_height = (float) wl_fixed_to_double (src_height);
-
-  if ((new_x >= 0 && new_y >= 0 &&
-       new_width > 0 && new_height > 0) ||
-      (new_x == -1 && new_y == -1 &&
-       new_width == -1 && new_height == -1))
-    {
-      MetaWaylandSurfaceState *pending;
-
-      pending = meta_wayland_surface_get_pending_state (surface);
-      if (!pending)
-        {
-          wl_resource_post_error (resource,
-                                  WP_VIEWPORT_ERROR_NO_SURFACE,
-                                  "wl_surface for this viewport no longer exists");
-          return;
-        }
-
-      pending->viewport_src_rect.origin.x = new_x;
-      pending->viewport_src_rect.origin.y = new_y;
-      pending->viewport_src_rect.size.width = new_width;
-      pending->viewport_src_rect.size.height = new_height;
-      pending->has_new_viewport_src_rect = TRUE;
-    }
-  else
-    {
+      break;
+    case GR8_VIEWPORT_BAD_VALUE:
       wl_resource_post_error (resource,
                               WP_VIEWPORT_ERROR_BAD_VALUE,
                               "x and y values must be zero or positive and "
                               "width and height valuest must be positive or "
                               "all values must be -1 to unset the viewport");
+      break;
     }
 }
 
@@ -133,40 +166,23 @@ wp_viewport_set_destination (struct wl_client   *client,
                              int                 dst_width,
                              int                 dst_height)
 {
-  MetaWaylandSurface *surface;
+  MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
 
-  surface = wl_resource_get_user_data (resource);
-  if (!surface)
+  switch (gr8_viewport_set_destination (surface, dst_width, dst_height,
+                                       set_pending_viewport_destination))
     {
+    case GR8_VIEWPORT_APPLIED:
+      break;
+    case GR8_VIEWPORT_NO_SURFACE:
       wl_resource_post_error (resource,
                               WP_VIEWPORT_ERROR_NO_SURFACE,
                               "wl_surface for this viewport no longer exists");
-      return;
-    }
-
-  if ((dst_width > 0 && dst_height > 0) ||
-      (dst_width == -1 && dst_height == -1))
-    {
-      MetaWaylandSurfaceState *pending;
-
-      pending = meta_wayland_surface_get_pending_state (surface);
-      if (!pending)
-        {
-          wl_resource_post_error (resource,
-                                  WP_VIEWPORT_ERROR_NO_SURFACE,
-                                  "wl_surface for this viewport no longer exists");
-          return;
-        }
-
-      pending->viewport_dst_width = dst_width;
-      pending->viewport_dst_height = dst_height;
-      pending->has_new_viewport_dst_size = TRUE;
-    }
-  else
-    {
+      break;
+    case GR8_VIEWPORT_BAD_VALUE:
       wl_resource_post_error (resource,
                               WP_VIEWPORT_ERROR_BAD_VALUE,
                               "all values must be either positive or -1");
+      break;
     }
 }
 
@@ -191,9 +207,10 @@ wp_viewporter_get_viewport (struct wl_client   *client,
 {
   MetaWaylandSurface *surface;
   struct wl_resource *viewport_resource;
+  gulong handler;
 
   surface = wl_resource_get_user_data (surface_resource);
-  if (surface->viewport.resource)
+  if (gr8_viewport_is_bound (surface->viewport.binding))
     {
       wl_resource_post_error (resource,
                               WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS,
@@ -210,12 +227,9 @@ wp_viewporter_get_viewport (struct wl_client   *client,
                                   surface,
                                   wp_viewport_destructor);
 
-  surface->viewport.resource = viewport_resource;
-  surface->viewport.destroy_handler_id =
-    g_signal_connect (surface,
-                      "destroy",
-                      G_CALLBACK (on_surface_destroyed),
-                      NULL);
+  handler = g_signal_connect (surface, "destroy",
+                              G_CALLBACK (on_surface_destroyed), NULL);
+  gr8_viewport_attach (surface->viewport.binding, viewport_resource, handler);
 }
 
 static const struct wp_viewporter_interface meta_wayland_viewporter_interface = {

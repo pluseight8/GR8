@@ -322,9 +322,7 @@ struct _MetaWaylandSurface
 
   /* wp_viewport */
   struct {
-    struct wl_resource *resource;
-    gulong destroy_handler_id;
-
+    gpointer binding[2];
     gboolean has_src_rect;
     graphene_rect_t src_rect;
 
