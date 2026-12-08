@@ -310,17 +310,79 @@ token_can_activate (MetaXdgActivationToken *token)
                                           NULL, NULL, NULL);
 }
 
-static gboolean
-startup_sequence_is_recent (MetaDisplay         *display,
-                            MetaStartupSequence *sequence)
+typedef struct
 {
-  uint32_t seq_timestamp_ms, last_user_time_ms;
+  MetaXdgActivationToken *token;
+  MetaStartupSequence *sequence;
+} Gr8WaylandActivationToken;
 
-  seq_timestamp_ms = meta_startup_sequence_get_timestamp (sequence);
-  last_user_time_ms = meta_display_get_last_user_time (display);
+typedef struct
+{
+  Gr8WaylandActivationToken (*lookup_token) (MetaWaylandActivation *activation,
+                                             const char            *key);
+  MetaStartupSequence * (*lookup_startup) (MetaDisplay *display,
+                                           const char  *key);
+  gboolean (*authorize) (MetaXdgActivationToken *token);
+  uint64_t (*timestamp) (MetaStartupSequence *sequence);
+  uint32_t (*last_user_time) (MetaDisplay *display);
+  int (*workspace) (MetaStartupSequence *sequence);
+  void (*change_workspace) (MetaWindow *window,
+                             int         index,
+                             gboolean    append);
+  void (*activate) (MetaWindow *window,
+                     uint32_t    timestamp);
+  void (*demand_attention) (MetaWindow *window);
+  void (*complete) (MetaStartupSequence *sequence);
+} Gr8WaylandActivationServices;
 
-  return seq_timestamp_ms >= last_user_time_ms;
+G_GNUC_INTERNAL gboolean
+gr8_wayland_maybe_activate (MetaWaylandActivation              *activation,
+                            MetaDisplay                        *display,
+                            MetaWindow                         *window,
+                            const char                         *token_key,
+                            gboolean                            unmanaging,
+                            gboolean                            mapped,
+                            const Gr8WaylandActivationServices *services);
+
+static Gr8WaylandActivationToken
+lookup_protocol_token (MetaWaylandActivation *activation,
+                       const char            *key)
+{
+  MetaXdgActivationToken *token = g_hash_table_lookup (activation->tokens, key);
+
+  return (Gr8WaylandActivationToken) {
+    .token = token,
+    .sequence = token ? token->sequence : NULL,
+  };
 }
+
+static MetaStartupSequence *
+lookup_startup_sequence (MetaDisplay *display,
+                         const char  *key)
+{
+  return meta_startup_notification_lookup_sequence (display->startup_notification,
+                                                    key);
+}
+
+static void
+activate_from_application (MetaWindow *window,
+                           uint32_t    timestamp)
+{
+  meta_window_activate_full (window, timestamp, META_CLIENT_TYPE_APPLICATION, NULL);
+}
+
+static const Gr8WaylandActivationServices activation_services = {
+  .lookup_token = lookup_protocol_token,
+  .lookup_startup = lookup_startup_sequence,
+  .authorize = token_can_activate,
+  .timestamp = meta_startup_sequence_get_timestamp,
+  .last_user_time = meta_display_get_last_user_time,
+  .workspace = meta_startup_sequence_get_workspace,
+  .change_workspace = meta_window_change_workspace_by_index,
+  .activate = activate_from_application,
+  .demand_attention = meta_window_set_demands_attention,
+  .complete = meta_startup_sequence_complete,
+};
 
 static gboolean
 maybe_activate (MetaWaylandActivation *activation,
@@ -328,52 +390,11 @@ maybe_activate (MetaWaylandActivation *activation,
                 const char            *token_str)
 {
   MetaDisplay *display = display_from_activation (activation);
-  MetaXdgActivationToken *token;
-  MetaStartupSequence *sequence;
 
-  if (!window || window->unmanaging)
-    return TRUE;
-
-  if (!window->mapped)
-    return FALSE;
-
-  token = g_hash_table_lookup (activation->tokens, token_str);
-  if (token)
-    {
-      sequence = token->sequence;
-    }
-  else
-    {
-      sequence = meta_startup_notification_lookup_sequence (display->startup_notification,
-                                                            token_str);
-    }
-
-  if (!sequence)
-    return TRUE;
-
-  if ((token && token_can_activate (token)) ||
-      (!token && startup_sequence_is_recent (display, sequence)))
-    {
-      uint32_t timestamp;
-      int32_t workspace_idx;
-
-      workspace_idx = meta_startup_sequence_get_workspace (sequence);
-      timestamp = meta_startup_sequence_get_timestamp (sequence);
-
-      if (workspace_idx >= 0)
-        meta_window_change_workspace_by_index (window, workspace_idx, TRUE);
-
-      meta_window_activate_full (window, timestamp,
-                                 META_CLIENT_TYPE_APPLICATION, NULL);
-    }
-  else
-    {
-      meta_window_set_demands_attention (window);
-    }
-
-  meta_startup_sequence_complete (sequence);
-
-  return TRUE;
+  return gr8_wayland_maybe_activate (activation, display, window, token_str,
+                                     window && window->unmanaging,
+                                     window && window->mapped,
+                                     &activation_services);
 }
 
 static void
