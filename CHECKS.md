@@ -846,6 +846,15 @@ compares 512 seeded sequences of 96 operations using the archived Mutter
 successors and independent progress across surfaces. Directed cases cover
 commit during apply, exact withdrawal and stale head rejection.
 
+## Wayland transaction entry ownership
+
+The [entry probe](checks/wayland-transaction-entry-parity.rs) compares
+256 deterministic traces and a directed release case against the exact
+archived Mutter 51.1 entry functions. It records pending state identity
+across cached commits, whole-state transfer, latest subsurface position,
+and release of the buffer use before GObject state finalization. The
+native subsurface and popup suites exercise the corresponding roles.
+
 ## Committed Wayland transactions
 
 The [committed queue probe](checks/wayland-committed-transactions-parity.rs)
