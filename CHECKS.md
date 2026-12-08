@@ -878,6 +878,15 @@ order and normalized merge and retirement events. A directed case
 checks that the destination keeps the inherited strong surface
 reference until teardown, where the surface retires before its entry.
 
+## Wayland transaction commit preparation
+
+The [commit probe](checks/wayland-transaction-commit-parity.rs) compares
+512 ordered traces with the former native GR8 commit function at
+`e395c516a7`. It covers mixed fence results, placement dependencies
+adding new surfaces, busy surface queues, deadline ties, the deadline
+boundary and timing without a frame clock. The paired live tests below
+compare common wire behavior with Mutter 51.1.
+
 ## Committed Wayland transactions
 
 The [committed queue probe](checks/wayland-committed-transactions-parity.rs)
