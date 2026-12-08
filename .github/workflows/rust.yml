@@ -48,6 +48,7 @@ jobs:
                 src/wayland/meta-wayland-fractional-scale.c src/wayland/meta-wayland-frame-callbacks-private.h \
                 src/wayland/meta-wayland-gtk-shell.c \
                 src/wayland/meta-wayland-idle-inhibit.c src/wayland/meta-wayland-legacy-xdg-foreign.c \
+                src/wayland/meta-wayland-linux-drm-syncobj.c \
                 src/wayland/meta-wayland-outputs.c src/wayland/meta-wayland-outputs.h \
                 src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-presentation-time-private.h \
@@ -121,6 +122,7 @@ jobs:
             checks/wayland-frame-deadlines-parity.rs mutter/src/wayland/frame-callback-sources.rs \
             checks/wayland-committed-transactions-parity.rs mutter/src/wayland/committed-transactions.rs \
             checks/wayland-timed-transactions-parity.rs mutter/src/wayland/timed-transactions.rs \
+            checks/wayland-pending-sync-points-parity.rs mutter/src/wayland/pending-sync-points.rs \
             checks/wayland-transaction-graph-parity.rs mutter/src/wayland/surface-transactions.rs \
             checks/wayland-transaction-dispatch.rs \
             checks/wayland-transaction-buffer-sources-parity.rs mutter/src/wayland/transaction-buffer-sources.rs \
@@ -291,7 +293,7 @@ jobs:
             focus-activation focus-appearance focus-selection fractional-scale gtk-shell-resources gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition presentation-feedback presentation-queue startup-sequence sticky-focus viewport \
             wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-committed-transactions wayland-configure-queue wayland-configure-snapshots \
-            wayland-frame-callback-surfaces wayland-frame-callbacks wayland-frame-deadlines wayland-idle-inhibition wayland-output-index wayland-output-snapshot wayland-suspend-observation wayland-timed-transactions wayland-transaction-buffer-sources wayland-transaction-graph wayland-xdg-foreign \
+            wayland-frame-callback-surfaces wayland-frame-callbacks wayland-frame-deadlines wayland-idle-inhibition wayland-output-index wayland-output-snapshot wayland-pending-sync-points wayland-suspend-observation wayland-timed-transactions wayland-transaction-buffer-sources wayland-transaction-graph wayland-xdg-foreign \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \

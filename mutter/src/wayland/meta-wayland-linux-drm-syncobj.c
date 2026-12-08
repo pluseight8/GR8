@@ -82,18 +82,23 @@ G_DEFINE_FINAL_TYPE (MetaWaylandSyncPoint, meta_wayland_sync_point, G_TYPE_OBJEC
 
 static GQuark quark_syncobj_surface;
 
+static MetaWaylandSyncPoint *
+create_sync_point (void)
+{
+  return g_object_new (META_TYPE_WAYLAND_SYNC_POINT, NULL);
+}
+
 static void
-meta_wayland_sync_point_set (MetaWaylandSyncPoint      **sync_point_ptr,
+meta_wayland_sync_point_set (Gr8PendingSyncPoints       *owner,
+                             gboolean                    release,
                              MetaWaylandSyncobjTimeline *syncobj_timeline,
                              uint32_t                    point_hi,
                              uint32_t                    point_lo)
 {
-  MetaWaylandSyncPoint *sync_point;
+  g_autoptr (MetaWaylandSyncPoint) sync_point =
+    g_object_ref (gr8_pending_sync_points_ensure (owner, release,
+                                                 create_sync_point));
 
-  if (!*sync_point_ptr)
-    *sync_point_ptr = g_object_new (META_TYPE_WAYLAND_SYNC_POINT, NULL);
-
-  sync_point = *sync_point_ptr;
   g_set_object (&sync_point->timeline, syncobj_timeline);
   sync_point->sync_point = (uint64_t)point_hi << 32 | point_lo;
 }
@@ -216,7 +221,8 @@ syncobj_surface_handle_set_acquire_point (struct wl_client   *client,
       return;
     }
 
-  meta_wayland_sync_point_set (&surface->pending_state->drm_syncobj.acquire,
+  meta_wayland_sync_point_set (&surface->pending_state->sync_points,
+                               FALSE,
                                syncobj_timeline,
                                point_hi,
                                point_lo);
@@ -241,7 +247,8 @@ static void syncobj_surface_handle_set_release_point (struct wl_client   *client
       return;
     }
 
-  meta_wayland_sync_point_set (&surface->pending_state->drm_syncobj.release,
+  meta_wayland_sync_point_set (&surface->pending_state->sync_points,
+                               TRUE,
                                syncobj_timeline,
                                point_hi,
                                point_lo);
@@ -594,9 +601,12 @@ meta_wayland_surface_explicit_sync_validate (MetaWaylandSurface      *surface,
 {
   MetaWaylandSyncobjSurface *syncobj_surface = g_object_get_qdata (G_OBJECT (surface),
                                                                    quark_syncobj_surface);
+  Gr8SyncPointSnapshot points;
 
   if (!syncobj_surface)
     return TRUE;
+
+  points = gr8_pending_sync_points_snapshot (&state->sync_points);
 
   if (state->buffer)
     {
@@ -608,7 +618,7 @@ meta_wayland_surface_explicit_sync_validate (MetaWaylandSurface      *surface,
           return FALSE;
         }
 
-      if (!state->drm_syncobj.acquire)
+      if (!points.acquire)
         {
           wl_resource_post_error (syncobj_surface->resource,
                                   WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_ACQUIRE_POINT,
@@ -616,7 +626,7 @@ meta_wayland_surface_explicit_sync_validate (MetaWaylandSurface      *surface,
           return FALSE;
         }
 
-      if (!state->drm_syncobj.release)
+      if (!points.release)
         {
           wl_resource_post_error (syncobj_surface->resource,
                                   WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_RELEASE_POINT,
@@ -624,8 +634,8 @@ meta_wayland_surface_explicit_sync_validate (MetaWaylandSurface      *surface,
           return FALSE;
         }
 
-      if (state->drm_syncobj.acquire->timeline == state->drm_syncobj.release->timeline &&
-          state->drm_syncobj.acquire->sync_point >= state->drm_syncobj.release->sync_point)
+      if (points.acquire->timeline == points.release->timeline &&
+          points.acquire->sync_point >= points.release->sync_point)
         {
           wl_resource_post_error (syncobj_surface->resource,
                                   WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_CONFLICTING_POINTS,
@@ -633,7 +643,7 @@ meta_wayland_surface_explicit_sync_validate (MetaWaylandSurface      *surface,
           return FALSE;
         }
     }
-  else if (state->drm_syncobj.acquire || state->drm_syncobj.release)
+  else if (points.acquire || points.release)
     {
       wl_resource_post_error (syncobj_surface->resource,
                               WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_BUFFER,

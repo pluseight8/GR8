@@ -576,14 +576,18 @@
   and FIFO shutdown. Shutdown detaches each entry before native retirement.
 - Rust dispatches transaction successors in commit order and checks
   exact registrations around native readiness and application effects.
-- The next slice is pending surface state and its commit-time merge.
+- Pending Wayland acquire and release points now belong to one Rust
+  owner. The archived ownership comparison and the native test matrix
+  are configured in CI. Physical DRM synchronization still needs
+  validation on a capable device.
+- The next slice continues pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.43% |
+| Mutter core and backends | 8.47% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

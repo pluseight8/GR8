@@ -883,6 +883,17 @@ can release the transaction first and that FIFO and fence blockers
 survive fallback release. A separate GR8 live run omits the independent
 redraw and compares the resulting presentation events.
 
+## Pending Wayland explicit synchronization
+
+The [pending sync point probe](checks/wayland-pending-sync-points-parity.rs)
+compares 256 seeded 64-step traces with the exact archived Mutter 51.1
+setter, reset and merge. Real GObjects track point reuse, retirement
+order, timeline and 64-bit point replacement, absent slots, and
+bidirectional transaction merge. Two GR8-only cases check that a
+retirement callback sees the complete pair and can update the live
+slot during merge or clear. The fixture uses synthetic timelines and
+does not exercise physical DRM syncobj submission or signaling.
+
 ## Wayland transaction buffer source readiness
 
 The [buffer source probe](checks/wayland-transaction-buffer-sources-parity.rs)

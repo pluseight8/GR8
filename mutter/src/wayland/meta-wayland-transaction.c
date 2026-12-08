@@ -415,10 +415,12 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
       if (entry && entry->state)
         {
           MetaWaylandBuffer *buffer = entry->state->buffer;
+          MetaWaylandSyncPoint *acquire_point =
+            gr8_pending_sync_points_snapshot (&entry->state->sync_points).acquire;
 
-          if ((entry->state->drm_syncobj.acquire &&
+          if ((acquire_point &&
                meta_wayland_transaction_add_drm_syncobj_source (transaction, buffer,
-                                                                entry->state->drm_syncobj.acquire))
+                                                                acquire_point))
               || (buffer &&
                   meta_wayland_transaction_add_dma_buf_source (transaction, buffer)))
             maybe_apply = FALSE;
