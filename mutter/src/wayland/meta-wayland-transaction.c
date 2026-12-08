@@ -28,7 +28,7 @@
 #include "wayland/meta-wayland-dma-buf.h"
 #include "wayland/meta-wayland-linux-drm-syncobj.h"
 
-#define META_WAYLAND_TRANSACTION_NONE ((void *)(uintptr_t) G_MAXSIZE)
+typedef struct _Gr8TransactionCandidates Gr8TransactionCandidates;
 
 #pragma GCC visibility push(hidden)
 gboolean gr8_surface_transactions_append (Gr8SurfaceTransactions **slot,
@@ -44,6 +44,13 @@ gboolean gr8_committed_transactions_remove (Gr8CommittedTransactions *owner,
                                             MetaWaylandTransaction   *transaction);
 void gr8_committed_transactions_drain (Gr8CommittedTransactions *owner,
                                        void (* retire) (MetaWaylandTransaction *));
+gboolean gr8_committed_transactions_can_dispatch (const Gr8CommittedTransactions *owner);
+void gr8_committed_transactions_dispatch (Gr8CommittedTransactions *owner,
+                                           MetaWaylandTransaction *transaction,
+                                           gboolean (* blocked) (MetaWaylandTransaction *),
+                                           void (* apply) (MetaWaylandTransaction *, Gr8TransactionCandidates *));
+void gr8_committed_transactions_add_successor (Gr8TransactionCandidates *candidates,
+                                                MetaWaylandTransaction *transaction);
 #pragma GCC visibility pop
 
 static void free_transaction (MetaWaylandTransaction *transaction,
@@ -71,8 +78,6 @@ struct _MetaWaylandTransaction
 {
   MetaWaylandCompositor *compositor;
   Gr8CommittedTransactions *committed_owner;
-  MetaWaylandTransaction *next_candidate;
-  uint64_t committed_sequence;
 
   /*
    * Keys:   All surfaces referenced in the transaction
@@ -180,27 +185,8 @@ meta_wayland_transaction_compare (const void *key1,
 }
 
 static void
-ensure_next_candidate (MetaWaylandTransaction  *transaction,
-                       MetaWaylandTransaction **first_candidate)
-{
-  MetaWaylandTransaction **candidate;
-
-  if (transaction->next_candidate)
-    return;
-
-  candidate = first_candidate;
-  while (*candidate != META_WAYLAND_TRANSACTION_NONE &&
-         (*candidate)->committed_sequence <
-         transaction->committed_sequence)
-    candidate = &(*candidate)->next_candidate;
-
-  transaction->next_candidate = *candidate;
-  *candidate = transaction;
-}
-
-static void
-meta_wayland_transaction_apply (MetaWaylandTransaction  *transaction,
-                                MetaWaylandTransaction **first_candidate)
+meta_wayland_transaction_apply (MetaWaylandTransaction   *transaction,
+                                Gr8TransactionCandidates *candidates)
 {
   g_autofree MetaWaylandSurface **surfaces = NULL;
   g_autofree MetaWaylandSurfaceState **states = NULL;
@@ -246,7 +232,7 @@ meta_wayland_transaction_apply (MetaWaylandTransaction  *transaction,
       next_transaction =
         gr8_surface_transactions_advance (surface->transaction_queue, transaction);
       if (next_transaction)
-        ensure_next_candidate (next_transaction, first_candidate);
+        gr8_committed_transactions_add_successor (candidates, next_transaction);
     }
 
   /* Synchronize child states from descendants to ancestors */
@@ -299,30 +285,17 @@ has_dependencies (MetaWaylandTransaction *transaction)
 }
 
 static void
-meta_wayland_transaction_maybe_apply_one (MetaWaylandTransaction  *transaction,
-                                          MetaWaylandTransaction **first_candidate)
-{
-  if (has_dependencies (transaction))
-    return;
-
-  meta_wayland_transaction_apply (transaction, first_candidate);
-}
-
-static void
 meta_wayland_transaction_maybe_apply (MetaWaylandTransaction *transaction)
 {
-  MetaWaylandTransaction *first_candidate = META_WAYLAND_TRANSACTION_NONE;
+  g_autoptr (MetaWaylandCompositor) held_compositor = NULL;
+  Gr8CommittedTransactions *owner = transaction->committed_owner;
 
-  while (TRUE)
-    {
-      meta_wayland_transaction_maybe_apply_one (transaction, &first_candidate);
+  if (!owner || !gr8_committed_transactions_can_dispatch (owner))
+    return;
 
-      if (first_candidate == META_WAYLAND_TRANSACTION_NONE)
-        return;
-
-      transaction = first_candidate;
-      first_candidate = g_steal_pointer (&transaction->next_candidate);
-    }
+  held_compositor = g_object_ref (transaction->compositor);
+  gr8_committed_transactions_dispatch (owner, transaction, has_dependencies,
+                                        meta_wayland_transaction_apply);
 }
 
 void
@@ -423,7 +396,6 @@ meta_wayland_transaction_add_placement_surfaces (MetaWaylandTransaction  *transa
 void
 meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
 {
-  static uint64_t committed_sequence;
   gboolean maybe_apply = TRUE;
   GHashTableIter iter;
   MetaWaylandSurface *surface;
@@ -485,7 +457,6 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
       if (actor)
         frame_clock = clutter_actor_pick_frame_clock (CLUTTER_ACTOR (actor), NULL);
     }
-  transaction->committed_sequence = ++committed_sequence;
   transaction->committed_owner =
     meta_wayland_compositor_get_committed_transactions (transaction->compositor);
   gr8_committed_transactions_add (transaction->committed_owner, transaction);
