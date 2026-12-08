@@ -33,6 +33,7 @@
 #include "wayland/meta-wayland.h"
 
 typedef struct _MetaXWaylandDnd MetaXWaylandDnd;
+typedef struct _Gr8XWaylandAssociations Gr8XWaylandAssociations;
 
 typedef struct
 {
@@ -109,7 +110,7 @@ struct _MetaWaylandCompositor
   MetaWaylandXdgForeign *foreign;
   MetaWaylandXdgSessionManager *session_manager;
 
-  GHashTable *scheduled_surface_associations;
+  Gr8XWaylandAssociations *scheduled_surface_associations;
 
   MetaWaylandPresentationTime presentation_time;
   MetaWaylandDmaBufManager *dma_buf_manager;

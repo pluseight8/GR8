@@ -37,6 +37,8 @@ mod presentation_queue;
 mod xdg_foreign_exports;
 #[path = "../wayland/xdg-foreign-imports.rs"]
 mod xdg_foreign_imports;
+#[path = "../wayland/xwayland-associations.rs"]
+mod xwayland_associations;
 #[path = "../x11/group-registry.rs"]
 mod group_registry;
 #[path = "../x11/managed-xids.rs"]

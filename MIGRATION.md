@@ -688,6 +688,15 @@ in the registry. Surfaces unregister on disposal. Native stage-view
 sources, flush flags and frame deadlines retain their original timing.
 The migrated functions also match maintained `gnome-51` at `a9b9d117e9`.
 
+Rust owns the compositor's pending XWayland surface associations. It
+matches a created surface to the waiting window and retires its exact
+unmanaged observer after the native association. Each registration uses a
+weak window reference and pins the window only during effects. Replacing
+an ID disconnects the old observer, and a nested replacement survives an
+older delivery. Shutdown disconnects the remaining observers. XWayland
+still owns immediate lookup, role assignment and focus effects. The
+pinned functions match maintained `gnome-51` at `a9b9d117e9`.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1345,7 +1354,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 19156 | 220012 | 8.01% |
+| Mutter core and backends | 19375 | 219990 | 8.09% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

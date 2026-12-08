@@ -128,6 +128,21 @@ typedef struct
 static void meta_wayland_compositor_update_focus (MetaWaylandCompositor *compositor,
                                                   MetaWindow            *window);
 
+G_STATIC_ASSERT (sizeof (GWeakRef) == sizeof (gpointer));
+G_STATIC_ASSERT (G_ALIGNOF (GWeakRef) == G_ALIGNOF (gpointer));
+
+#pragma GCC visibility push(hidden)
+Gr8XWaylandAssociations * gr8_xwayland_associations_new (void);
+void gr8_xwayland_associations_free (const Gr8XWaylandAssociations *owner);
+void gr8_xwayland_associations_schedule (const Gr8XWaylandAssociations *owner,
+                                         int                            id,
+                                         MetaWindow                    *window);
+void gr8_xwayland_associations_notify (const Gr8XWaylandAssociations *owner,
+                                       int                            id,
+                                       MetaWaylandSurface            *surface,
+                                       void (* associate) (MetaWindow *, MetaWaylandSurface *));
+#pragma GCC visibility pop
+
 static gboolean
 wayland_event_source_prepare (GSource *base,
                               int     *timeout)
@@ -817,7 +832,8 @@ meta_wayland_compositor_finalize (GObject *object)
   meta_wayland_outputs_finalize (compositor);
   meta_wayland_presentation_time_finalize (compositor);
 
-  g_hash_table_destroy (compositor->scheduled_surface_associations);
+  g_clear_pointer (&compositor->scheduled_surface_associations,
+                   gr8_xwayland_associations_free);
 
   g_signal_handlers_disconnect_by_func (stage, on_after_update, compositor);
   g_signal_handlers_disconnect_by_func (stage, on_presented, compositor);
@@ -848,7 +864,7 @@ meta_wayland_compositor_init (MetaWaylandCompositor *compositor)
   MetaWaylandCompositorPrivate *priv =
     meta_wayland_compositor_get_instance_private (compositor);
 
-  compositor->scheduled_surface_associations = g_hash_table_new (NULL, NULL);
+  compositor->scheduled_surface_associations = gr8_xwayland_associations_new ();
 
   wl_log_set_handler_server (meta_wayland_log_func);
 
@@ -1147,50 +1163,14 @@ meta_wayland_compositor_is_shortcuts_inhibited (MetaWaylandCompositor *composito
   return meta_wayland_surface_is_shortcuts_inhibited (focus, compositor->seat);
 }
 
-static void on_scheduled_association_unmanaged (MetaWindow *window,
-                                                gpointer    user_data);
-
-static void
-meta_wayland_compositor_remove_surface_association (MetaWaylandCompositor *compositor,
-                                                    int                    id)
-{
-  MetaWindow *window;
-
-  window = g_hash_table_lookup (compositor->scheduled_surface_associations,
-                                GINT_TO_POINTER (id));
-  if (window)
-    {
-      g_signal_handlers_disconnect_by_func (window,
-                                            on_scheduled_association_unmanaged,
-                                            GINT_TO_POINTER (id));
-      g_hash_table_remove (compositor->scheduled_surface_associations,
-                           GINT_TO_POINTER (id));
-    }
-}
-
-static void
-on_scheduled_association_unmanaged (MetaWindow *window,
-                                    gpointer    user_data)
-{
-  MetaDisplay *display = meta_window_get_display (window);
-  MetaContext *context = meta_display_get_context (display);
-  MetaWaylandCompositor *compositor =
-    meta_context_get_wayland_compositor (context);
-
-  meta_wayland_compositor_remove_surface_association (compositor,
-                                                      GPOINTER_TO_INT (user_data));
-}
-
 void
 meta_wayland_compositor_schedule_surface_association (MetaWaylandCompositor *compositor,
                                                       int                    id,
                                                       MetaWindow            *window)
 {
-  g_signal_connect (window, "unmanaged",
-                    G_CALLBACK (on_scheduled_association_unmanaged),
-                    GINT_TO_POINTER (id));
-  g_hash_table_insert (compositor->scheduled_surface_associations,
-                       GINT_TO_POINTER (id), window);
+  if (compositor->scheduled_surface_associations)
+    gr8_xwayland_associations_schedule (compositor->scheduled_surface_associations,
+                                       id, window);
 }
 
 #ifdef HAVE_XWAYLAND
@@ -1199,17 +1179,10 @@ meta_wayland_compositor_notify_surface_id (MetaWaylandCompositor *compositor,
                                            int                    id,
                                            MetaWaylandSurface    *surface)
 {
-  MetaWindow *window;
-
-  window = g_hash_table_lookup (compositor->scheduled_surface_associations,
-                                GINT_TO_POINTER (id));
-  if (window)
-    {
-#ifdef HAVE_XWAYLAND
-      meta_xwayland_associate_window_with_surface (window, surface);
-#endif
-      meta_wayland_compositor_remove_surface_association (compositor, id);
-    }
+  if (compositor->scheduled_surface_associations)
+    gr8_xwayland_associations_notify (compositor->scheduled_surface_associations,
+                                     id, surface,
+                                     meta_xwayland_associate_window_with_surface);
 }
 #endif
 

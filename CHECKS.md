@@ -988,6 +988,16 @@ scale and XWayland cases exercise the native commit paths. The Wayland
 cursor suite exercises shape and delayed cursor updates through the native
 adapter.
 
+## Deferred XWayland surface associations
+
+The [source probe](checks/xwayland-associations-parity.rs) compares 512
+seeded schedules against the archived compositor functions. It pairs
+surface arrival and window unmanagement with real GObject observers and
+checks effect order and observer membership. Rust-only cases cover ID
+replacement, nested notification and replacement, finalization and
+registry shutdown. Paired native CI also runs Mutter's `xwayland` and
+`wayland-x11-interop` suites.
+
 ## XWayland coordinate conversion
 
 The [source probe](checks/xwayland-coordinates-parity.rs) compares 32,768

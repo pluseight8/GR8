@@ -154,6 +154,7 @@ jobs:
             checks/x11-session-hints-parity.rs \
             checks/x11-workspace-requests-parity.rs \
             checks/xwayland-coordinates-parity.rs mutter/src/wayland/xwayland-coordinates.rs \
+            checks/xwayland-associations-parity.rs mutter/src/wayland/xwayland-associations.rs \
             checks/x11-group-owner-parity.rs checks/x11-group-registry-parity.rs checks/x11-group-signals.rs checks/xwayland-group-client.rs \
             checks/x11-sync-request-parity.rs checks/x11-sync-resize-signals.rs checks/x11-managed-xids-parity.rs
           rustfmt +stable --edition 2024 --check checks/x11-window-property-parity.rs
@@ -288,7 +289,7 @@ jobs:
             window-queue window-requested-geometry window-restore-ownership window-sandboxed-id window-startup window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
             x11-client-machine x11-group-owner x11-group-registry x11-managed-xids x11-server-focus x11-session-hints x11-sync-alarms x11-sync-request \
-            x11-window-property x11-workspace-requests xwayland-coordinates; do
+            x11-window-property x11-workspace-requests xwayland-associations xwayland-coordinates; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
           done

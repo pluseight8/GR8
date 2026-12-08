@@ -559,6 +559,9 @@
 - Rust owns presentation surfaces awaiting paint. The frame callback and
   presentation collections share ordered registration and stale-member
   handling.
+- Rust owns deferred XWayland surface associations and the exact lifetime
+  of their unmanaged observers. Native XWayland performs role and focus
+  effects.
 - The next slice is the compositor's frame callback deadline sources
   and their stage-view lifetime.
 
@@ -567,7 +570,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.01% |
+| Mutter core and backends | 8.09% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
