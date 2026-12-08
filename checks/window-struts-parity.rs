@@ -82,7 +82,7 @@ fn prepare() -> CString {
                 "-Werror",
                 "-fPIC",
                 "-shared",
-                "-Wl,-z,defs"
+                "-Wl,--exclude-libs,ALL,--gc-sections,-z,defs"
             ])
             .arg(fixture)
             .arg("build/mutter/src/libgr8-workarea.a")
