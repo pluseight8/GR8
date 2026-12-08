@@ -600,6 +600,15 @@ properties and signal emissions stay in place. Completion publishes the
 flag before emission so recursive completion preserves the original state
 and event order.
 
+Rust dispatches Wayland activation after checking the target's mapping
+state. It prefers a matching protocol token to the startup registry and
+uses the low 32 bits of fallback timestamps for unsigned recency checks.
+It retains the selected sequence and window through workspace changes,
+activation or attention, and completion. Wayland keeps serial validation,
+wire resources and the deferred request queue in its native adapters. The
+activation source is identical at the Mutter 51.1 pin and maintained
+`gnome-51` revision `5d5d68da8a`.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1013,7 +1022,7 @@ uses a separate list when thawing can emit signals.
 | --- | --- |
 | Focus generation, emission scope and pending publication | [DisplayFocusState](mutter/src/core/display-focus-state.rs) owns all three values in aligned inline storage initialized and finalized by the display. The former C fields were removed. The dispatcher reads the live Rust generation after each native effect. |
 | `focus_window` and backend focus | [DisplayFocusState](mutter/src/core/display-focus-state.rs) owns the observed window identity and updates it with the pending notification. C readers use the existing transfer-none `meta_display_get_focus_window` accessor. Native dispatch still holds temporary references to old and new targets. Backend handoff uses the Wayland seat or X11 focus and can synchronously reenter. |
-| `last_focus_time`, `last_user_time` | [DisplayTimestamps](mutter/src/core/focus-activation.rs) owns both values, replaces their C fields, and handles focus timestamp selection and advancing user time. [Wayland activation](mutter/src/wayland/meta-wayland-activation.c) still compares the user timestamp as an unsigned value. X11 policy retains its distinct wraparound comparison. |
+| `last_focus_time`, `last_user_time` | [DisplayTimestamps](mutter/src/core/focus-activation.rs) owns both values, replaces their C fields, and handles focus timestamp selection and advancing user time. [Wayland activation dispatch](mutter/src/wayland/activation-dispatch.rs) compares the user timestamp as an unsigned value. X11 policy retains its distinct wraparound comparison. |
 | Pending pointer-rest source and target | [PointerRest](mutter/src/core/pointer-rest.rs) owns the pending registration. Its GSource retains the Rust payload, including the sampled position and optional strong window reference. The former C source ID and payload were removed. |
 | Pointer-window observation | [ObservedWindow](mutter/src/core/observed-window.rs) owns the observed pointer target and its unmanaging handler. The display attaches and disconnects the signal. |
 | Sticky mouse focus | [StickyMouseFocus](mutter/src/core/sticky-mouse-focus.rs) owns the separate target observer, position sample, accumulated distance and idle source. It holds a reference to the actual `GSource`, detaches only the source that completed, and retires the idle before the display emits its closing signal. |
@@ -1133,7 +1142,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15460 | 219795 | 6.57% |
+| Mutter core and backends | 15560 | 219820 | 6.61% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

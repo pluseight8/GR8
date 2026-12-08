@@ -424,8 +424,14 @@ The focus activation probe compares the Rust policy to C extracted from
 each side of the wrap and half range, and widened X11 time inputs. The
 activation policy also checks the conditions for moving a transient,
 switching workspaces, raising the window and requesting attention.
-Wayland token lifetime and serial validation and X11 protocol effects
-remain in their backend implementations.
+Wayland serial validation and resource lifetime and X11 protocol effects
+remain in their backend implementations. The
+[Wayland dispatch probe](checks/wayland-activation-dispatch-parity.rs) compares
+2,304 Mutter 51.1 cases against the Rust object and native adapter.
+It checks mapping gates, token preference, fallback timestamps, two
+requests per case, and the order of workspace, focus, attention and
+completion effects. A Rust-only fixture retires ordinary GObject owners
+inside a mocked workspace effect and checks completion and finalization.
 
 The probe also compares 26,049 ordered display clock traces. It extracts
 the reference and port recovery and window-update wrappers, including
