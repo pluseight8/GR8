@@ -742,6 +742,15 @@ still create DMA-buffer and syncobj fences and report readiness. Their
 transaction paths match maintained `gnome-51` at `a9b9d117e9`. GR8 rejects
 stale dispatch and retains failed attachments as blockers until teardown.
 
+Rust owns compositor-wide committed transaction membership and shutdown
+order. It preserves commit order and constant-time withdrawal of a later
+transaction. Shutdown detaches each oldest registration before entering
+native destruction, which retires timed membership, buffer sources and
+surface state. Committed transactions borrow the registry handle. Pending
+transaction disposal can still proceed without accessing the compositor.
+The archived insertion and destruction paths match maintained `gnome-51`
+at `a9b9d117e9`.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1399,7 +1408,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20015 | 220009 | 8.34% |
+| Mutter core and backends | 20134 | 220023 | 8.38% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

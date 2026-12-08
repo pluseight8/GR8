@@ -51,8 +51,6 @@ void meta_wayland_transaction_free (MetaWaylandTransaction *transaction);
 
 void meta_wayland_transaction_finalize (MetaWaylandCompositor *compositor);
 
-void meta_wayland_transaction_init (MetaWaylandCompositor *compositor);
-
 /* Reconsider after the compositor removes the transaction's time constraint. */
 void meta_wayland_transaction_unblock_timed (MetaWaylandTransaction *transaction);
 

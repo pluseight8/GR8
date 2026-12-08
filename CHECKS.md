@@ -845,6 +845,16 @@ compares 512 seeded sequences of 96 operations using the archived Mutter
 successors and independent progress across surfaces. Directed cases cover
 commit during apply, exact withdrawal and stale head rejection.
 
+## Committed Wayland transactions
+
+The [committed queue probe](checks/wayland-committed-transactions-parity.rs)
+compares 512 retirement traces with the archived Mutter 51.1 commit-link,
+free and finalize paths. It checks out-of-order withdrawal, uncommitted
+transaction disposal, FIFO shutdown and buffer-source destruction before
+surface state. A GR8-only case withdraws one transaction and registers
+another during the native shutdown effect, then checks the exact retirement
+order.
+
 ## Timed Wayland transactions
 
 The [timed transaction probe](checks/wayland-timed-transactions-parity.rs)
