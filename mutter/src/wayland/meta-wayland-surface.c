@@ -417,6 +417,18 @@ pending_buffer_resource_destroyed (MetaWaylandBuffer       *buffer,
   g_clear_object (&pending->buffer);
 }
 
+static const Gr8SurfaceRegionOps surface_region_ops =
+{
+  .create = mtk_region_create,
+  .unref = mtk_region_unref,
+  .retain = mtk_region_ref,
+  .copy = mtk_region_copy,
+  .merge = mtk_region_union,
+  .union_rectangle = mtk_region_union_rectangle,
+  .is_empty = mtk_region_is_empty,
+  .downscale = mtk_region_downscale,
+};
+
 static void
 meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
 {
@@ -428,15 +440,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
   state->dy = 0;
   gr8_pending_buffer_mapping_reset (&state->buffer_mapping);
 
-  state->input_region = NULL;
-  state->input_region_set = FALSE;
-  state->opaque_region = NULL;
-  state->opaque_region_set = FALSE;
-  state->background_blur_region = NULL;
-  state->background_blur_region_set = FALSE;
-
-  state->surface_damage = mtk_region_create ();
-  state->buffer_damage = mtk_region_create ();
+  gr8_pending_surface_regions_init (&state->regions, &surface_region_ops);
   wl_list_init (&state->frame_callback_list);
 
   gr8_pending_xdg_geometry_clear (&state->xdg_geometry);
@@ -485,11 +489,7 @@ meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
   g_clear_object (&state->drm_syncobj.release);
   g_clear_object (&state->color_state);
 
-  g_clear_pointer (&state->surface_damage, mtk_region_unref);
-  g_clear_pointer (&state->buffer_damage, mtk_region_unref);
-  g_clear_pointer (&state->input_region, mtk_region_unref);
-  g_clear_pointer (&state->opaque_region, mtk_region_unref);
-  g_clear_pointer (&state->background_blur_region, mtk_region_unref);
+  gr8_pending_surface_regions_clear (&state->regions);
   gr8_pending_popup_reposition_clear (&state->popup_reposition);
 
   g_clear_signal_handler (&state->buffer_destroy_handler_id, state->buffer);
@@ -538,38 +538,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
   wl_list_insert_list (&to->frame_callback_list, &from->frame_callback_list);
   wl_list_init (&from->frame_callback_list);
 
-  mtk_region_union (to->surface_damage, from->surface_damage);
-  mtk_region_union (to->buffer_damage, from->buffer_damage);
-
-  if (from->input_region_set)
-    {
-      if (to->input_region)
-        mtk_region_union (to->input_region, from->input_region);
-      else
-        to->input_region = mtk_region_ref (from->input_region);
-
-      to->input_region_set = TRUE;
-    }
-
-  if (from->opaque_region_set)
-    {
-      if (to->opaque_region)
-        mtk_region_union (to->opaque_region, from->opaque_region);
-      else
-        to->opaque_region = mtk_region_ref (from->opaque_region);
-
-      to->opaque_region_set = TRUE;
-    }
-
-  if (from->background_blur_region_set)
-    {
-      g_clear_pointer (&to->background_blur_region, mtk_region_unref);
-      if (from->background_blur_region)
-        to->background_blur_region =
-          mtk_region_ref (from->background_blur_region);
-
-      to->background_blur_region_set = TRUE;
-    }
+  gr8_pending_surface_regions_merge (&from->regions, &to->regions);
 
   gr8_pending_xdg_geometry_merge (&from->xdg_geometry, &to->xdg_geometry);
   gr8_pending_configure_ack_merge (&from->configure_ack, &to->configure_ack);
@@ -737,6 +706,15 @@ meta_wayland_surface_apply_placement_ops (MetaWaylandSurface      *parent,
     }
 }
 
+static int
+get_region_input_scale (MetaWaylandSurface *surface)
+{
+  if (meta_wayland_surface_is_xwayland (surface))
+    return meta_wayland_surface_get_buffer_scale (surface);
+
+  return 1;
+}
+
 static void
 meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
                                      MetaWaylandSurfaceState *state)
@@ -806,6 +784,8 @@ void
 meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
                                   MetaWaylandSurfaceState *state)
 {
+  MtkRegion *surface_damage;
+  MtkRegion *buffer_damage;
   gboolean had_damage = FALSE;
   int old_width, old_height;
 
@@ -910,55 +890,23 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
     meta_wayland_surface_get_width (surface) != old_width ||
     meta_wayland_surface_get_height (surface) != old_height;
 
-  if (!mtk_region_is_empty (state->surface_damage) ||
-      !mtk_region_is_empty (state->buffer_damage))
+  if (gr8_pending_surface_regions_get_damage (&state->regions,
+                                              &surface_damage,
+                                              &buffer_damage))
     {
-      surface_process_damage (surface,
-                              state->surface_damage,
-                              state->buffer_damage);
+      surface_process_damage (surface, surface_damage, buffer_damage);
       had_damage = TRUE;
     }
 
   surface->offset_x += state->dx;
   surface->offset_y += state->dy;
 
-  if (state->opaque_region_set)
-    {
-      g_clear_pointer (&surface->opaque_region, mtk_region_unref);
-      if (state->opaque_region)
-        surface->opaque_region = mtk_region_ref (state->opaque_region);
-    }
-
-  if (state->background_blur_region_set)
-    {
-      g_clear_pointer (&surface->background_blur_region, mtk_region_unref);
-      if (state->background_blur_region)
-        surface->background_blur_region =
-          mtk_region_ref (state->background_blur_region);
-    }
-
-  if (state->input_region_set)
-    {
-      g_clear_pointer (&surface->input_region, mtk_region_unref);
-
-      if (state->input_region)
-        {
-          if (meta_wayland_surface_is_xwayland (surface) &&
-              meta_wayland_surface_get_buffer_scale (surface) > 1)
-            {
-              /* Compensate for rootless Xwayland always calculating region based
-               * on buffer scale 1
-               */
-              surface->input_region =
-                mtk_region_downscale (state->input_region,
-                                      meta_wayland_surface_get_buffer_scale (surface));
-            }
-          else
-            {
-              surface->input_region = mtk_region_ref (state->input_region);
-            }
-        }
-    }
+  gr8_pending_surface_regions_apply (&state->regions,
+                                     &surface->opaque_region,
+                                     &surface->background_blur_region,
+                                     &surface->input_region,
+                                     surface,
+                                     get_region_input_scale);
 
   if (state->has_new_color_state)
     g_set_object (&surface->color_state, state->color_state);
@@ -1258,15 +1206,9 @@ wl_surface_damage (struct wl_client   *client,
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
   MetaWaylandSurfaceState *pending = surface->pending_state;
-  MtkRectangle rectangle;
 
-  rectangle = (MtkRectangle) {
-    .x = x,
-    .y = y,
-    .width = width,
-    .height = height
-  };
-  mtk_region_union_rectangle (pending->surface_damage, &rectangle);
+  gr8_pending_surface_regions_damage (&pending->regions, FALSE,
+                                      x, y, width, height);
 }
 
 static void
@@ -1300,6 +1242,19 @@ wl_surface_frame (struct wl_client   *client,
   wl_list_insert (pending->frame_callback_list.prev, &callback->link);
 }
 
+void
+meta_wayland_surface_state_set_region_resource (MetaWaylandSurfaceState *state,
+                                                Gr8SurfaceRegionKind     kind,
+                                                struct wl_resource      *resource)
+{
+  MtkRegion *region = NULL;
+
+  if (resource)
+    region = meta_wayland_region_peek_region (wl_resource_get_user_data (resource));
+
+  gr8_pending_surface_regions_set (&state->regions, kind, region);
+}
+
 static void
 wl_surface_set_opaque_region (struct wl_client   *client,
                               struct wl_resource *surface_resource,
@@ -1308,14 +1263,9 @@ wl_surface_set_opaque_region (struct wl_client   *client,
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
   MetaWaylandSurfaceState *pending = surface->pending_state;
 
-  g_clear_pointer (&pending->opaque_region, mtk_region_unref);
-  if (region_resource)
-    {
-      MetaWaylandRegion *region = wl_resource_get_user_data (region_resource);
-      MtkRegion *mtk_region = meta_wayland_region_peek_region (region);
-      pending->opaque_region = mtk_region_copy (mtk_region);
-    }
-  pending->opaque_region_set = TRUE;
+  meta_wayland_surface_state_set_region_resource (pending,
+                                                  GR8_SURFACE_REGION_OPAQUE,
+                                                  region_resource);
 }
 
 static void
@@ -1326,14 +1276,9 @@ wl_surface_set_input_region (struct wl_client   *client,
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
   MetaWaylandSurfaceState *pending = surface->pending_state;
 
-  g_clear_pointer (&pending->input_region, mtk_region_unref);
-  if (region_resource)
-    {
-      MetaWaylandRegion *region = wl_resource_get_user_data (region_resource);
-      MtkRegion *mtk_region = meta_wayland_region_peek_region (region);
-      pending->input_region = mtk_region_copy (mtk_region);
-    }
-  pending->input_region_set = TRUE;
+  meta_wayland_surface_state_set_region_resource (pending,
+                                                  GR8_SURFACE_REGION_INPUT,
+                                                  region_resource);
 }
 
 static void
@@ -1426,15 +1371,9 @@ wl_surface_damage_buffer (struct wl_client   *client,
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
   MetaWaylandSurfaceState *pending = surface->pending_state;
-  MtkRectangle rectangle;
 
-  rectangle = (MtkRectangle) {
-    .x = x,
-    .y = y,
-    .width = width,
-    .height = height
-  };
-  mtk_region_union_rectangle (pending->buffer_damage, &rectangle);
+  gr8_pending_surface_regions_damage (&pending->regions, TRUE,
+                                      x, y, width, height);
 }
 
 static void

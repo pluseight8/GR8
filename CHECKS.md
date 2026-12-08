@@ -969,6 +969,18 @@ lists and GTK edge messages. The XWayland test verifies
 `_GTK_EDGE_CONSTRAINTS` for normal, left-tiled, right-tiled, maximized
 and restored windows.
 
+## Wayland pending surface regions and damage
+
+The [source probe](checks/wayland-surface-regions-parity.rs) compares
+512 deterministic sequences against the exact Mutter 51.1 request, merge,
+reset and apply fragments. Both paths use the pinned Mtk region operations.
+It covers damage in surface and buffer coordinates, copied request
+regions, aliased pending and applied regions, empty and explicit default
+updates, blur replacement and destruction, and rootless XWayland input
+scaling. The probe compares both Mtk diagnostics that can occur when
+merging an explicit default input or opaque region. The native paired
+scenarios exercise the surrounding Wayland and XWayland surface paths.
+
 ## Wayland fractional-scale bindings
 
 The [source probe](checks/fractional-scale-parity.rs) compares 1,536
