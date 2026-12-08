@@ -42,7 +42,8 @@ jobs:
                 src/tests/meta-test-utils.c src/tests/native-kms-cursor-hotplug.c \
                 src/tests/test-client.c src/tests/test-runner.c \
                 src/tests/wayland-xdg-shell-tests.c \
-                src/wayland/meta-wayland-gtk-shell.c src/wayland/meta-wayland-pointer-constraints.c \
+                src/wayland/meta-wayland-activation.c src/wayland/meta-wayland-gtk-shell.c \
+                src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-shell-surface.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-xdg-shell.c \
@@ -88,6 +89,7 @@ jobs:
             checks/window-config-parity.rs checks/window-config-signals.rs \
             checks/pending-configure-ack-parity.rs checks/placement-parity.rs checks/pointer-rest-parity.rs \
             checks/popup-reposition-parity.rs \
+            checks/wayland-activation-dispatch-parity.rs mutter/src/wayland/activation-dispatch.rs \
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
             checks/wayland-suspend-observation-parity.rs \
             checks/window-dispatch-parity.rs \
@@ -248,7 +250,7 @@ jobs:
             display-wayland-window display-window-queue display-window-stamp drag-tile-preview \
             focus-activation focus-appearance focus-selection launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition startup-sequence sticky-focus \
-            wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
+            wayland-activation-dispatch wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \

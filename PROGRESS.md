@@ -506,14 +506,17 @@
   inherited metadata and remote title rules.
 - Rust owns X11 session client IDs and the client leader selection order.
   Native XCB still validates the properties and supplies the transient walk.
-- Next action: move the Wayland activation dispatch and its references into Rust.
+- Rust dispatches Wayland window activation and retains the window and
+  startup sequence through workspace and focus effects and completion.
+- Next action: move the deferred Wayland activation queue and the protocol
+  token registry into Rust while keeping resource adapters native.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.73% |
+| Mutter core and backends | 6.77% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
