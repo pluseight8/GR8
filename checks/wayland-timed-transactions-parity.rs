@@ -216,7 +216,9 @@ MetaWaylandTransaction *gr8_surface_transactions_front (const Gr8SurfaceTransact
 void gr8_surface_transactions_withdraw (Gr8SurfaceTransactions *owner,
                                         MetaWaylandTransaction *transaction);
 void gr8_surface_transactions_free (Gr8SurfaceTransactions *owner);
-typedef struct { gboolean fifo_wait; } MetaWaylandSurfaceState;
+enum { GR8_PENDING_FIFO_WAIT = 2 };
+typedef struct { gboolean fifo_wait; guint schedule; } MetaWaylandSurfaceState;
+#define gr8_pending_schedule_fifo(schedule) (*(schedule))
 typedef struct { MetaWaylandSurfaceState *state; } MetaWaylandTransactionEntry;
 typedef MetaWaylandSurface MetaSurfaceActor;
 #define CLUTTER_ACTOR(actor) (actor)
@@ -271,6 +273,7 @@ static Fixture *fixture_new (gboolean port, uint64_t *events) {
     g_assert_true (gr8_surface_transactions_append (&f->surfaces[i].transaction_queue, t));
     f->entries[i].state = &f->states[i];
     f->states[i].fifo_wait = TRUE;
+    f->states[i].schedule = GR8_PENDING_FIFO_WAIT;
     g_hash_table_insert (t->entries, &f->surfaces[i], &f->entries[i]);
   }
   active = f;

@@ -64,7 +64,6 @@ commit_timer_set_target_time (struct wl_client   *client,
   MetaWaylandCommitTimerSurface *timer = wl_resource_get_user_data (resource);
   MetaWaylandSurface *surface = timer->surface;
   MetaWaylandSurfaceState *pending;
-  uint64_t target_time_us;
 
   if (!surface)
     {
@@ -76,27 +75,23 @@ commit_timer_set_target_time (struct wl_client   *client,
 
   pending = meta_wayland_surface_get_pending_state (surface);
 
-  if (pending->has_target_time)
+  switch (gr8_pending_schedule_set_target (&pending->schedule, sec_hi, sec_lo, nsec))
     {
+    case GR8_PENDING_TARGET_ACCEPTED:
+      break;
+    case GR8_PENDING_TARGET_EXISTS:
       wl_resource_post_error (resource,
                               WP_COMMIT_TIMER_V1_ERROR_TIMESTAMP_EXISTS,
                               "Commit already has timestamp");
-      return;
-    }
-
-  if (nsec > 999999999)
-    {
+      break;
+    case GR8_PENDING_TARGET_INVALID:
       wl_resource_post_error (resource,
                               WP_COMMIT_TIMER_V1_ERROR_INVALID_TIMESTAMP,
                               "Timestamp is invalid");
-      return;
+      break;
+    default:
+      g_assert_not_reached ();
     }
-
-  target_time_us = (((uint64_t) sec_hi << 32) + sec_lo) * 1000000;
-  target_time_us += nsec / 1000;
-
-  pending->has_target_time = TRUE;
-  pending->target_time_us = target_time_us;
 }
 
 static const struct wp_commit_timer_v1_interface meta_wayland_commit_timer_interface =

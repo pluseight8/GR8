@@ -726,6 +726,13 @@ and disables the source while the queue is empty. The before-update path
 can still release timed transactions. Teardown detaches the source before
 finalizing the committed transactions.
 
+Rust owns pending FIFO requests and commit timestamps on each Wayland
+surface state. The protocol adapters report errors, and the actor and
+transaction paths still consume the flags at the inherited points.
+This port preserves the 51.1 reset and merge behavior. Maintained
+`gnome-51` at `a9b9d117e9` clears the target on reset and merges the later
+explicit timestamp. That upstream behavior is tracked separately.
+
 Rust owns the ordered committed transaction chain for each surface. A
 transaction pins its entry surfaces while the queue stores borrowed
 identities. Native surface application still precedes each chain advance,
@@ -1417,7 +1424,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20243 | 220001 | 8.43% |
+| Mutter core and backends | 20336 | 220027 | 8.46% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

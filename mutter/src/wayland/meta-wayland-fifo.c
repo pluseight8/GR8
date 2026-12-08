@@ -70,7 +70,7 @@ set_barrier (struct wl_client   *client,
     }
 
   pending = meta_wayland_surface_get_pending_state (surface);
-  pending->fifo_barrier = TRUE;
+  gr8_pending_schedule_update_fifo (&pending->schedule, GR8_PENDING_FIFO_BARRIER, 0);
 }
 
 static void
@@ -90,7 +90,7 @@ wait_barrier (struct wl_client   *client,
     }
 
   pending = meta_wayland_surface_get_pending_state (surface);
-  pending->fifo_wait = TRUE;
+  gr8_pending_schedule_update_fifo (&pending->schedule, GR8_PENDING_FIFO_WAIT, 0);
 }
 
 static const struct wp_fifo_v1_interface meta_wayland_fifo_interface =

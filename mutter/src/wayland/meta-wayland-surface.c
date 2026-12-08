@@ -459,8 +459,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
   state->has_new_color_state = FALSE;
   state->color_state = NULL;
 
-  state->fifo_wait = FALSE;
-  state->fifo_barrier = FALSE;
+  gr8_pending_schedule_reset (&state->schedule);
 }
 
 static void
@@ -594,11 +593,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
       from->subsurface_placement_ops = NULL;
     }
 
-  if (from->fifo_wait)
-    to->fifo_wait = TRUE;
-
-  if (from->fifo_barrier)
-    to->fifo_barrier = TRUE;
+  gr8_pending_schedule_merge (&from->schedule, &to->schedule);
 
   if (from->has_new_premult)
     {
@@ -659,6 +654,7 @@ meta_wayland_surface_state_init (MetaWaylandSurfaceState *state)
   gr8_pending_xdg_geometry_init (&state->xdg_geometry);
   gr8_pending_popup_reposition_init (&state->popup_reposition);
   gr8_pending_viewport_init (&state->viewport);
+  gr8_pending_schedule_init (&state->schedule);
   meta_wayland_surface_state_set_default (state);
 }
 
@@ -854,7 +850,7 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
           state->buffer->type != META_WAYLAND_BUFFER_TYPE_SINGLE_PIXEL));
     }
 
-  if (state->fifo_barrier)
+  if (gr8_pending_schedule_fifo (&state->schedule) & GR8_PENDING_FIFO_BARRIER)
     {
       surface->fifo_barrier = TRUE;
       meta_wayland_compositor_add_barrier_surface (surface->compositor,
@@ -1154,7 +1150,7 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
 
   if (meta_wayland_surface_is_synchronized (surface))
     {
-      pending->fifo_wait = FALSE;
+      gr8_pending_schedule_update_fifo (&pending->schedule, 0, GR8_PENDING_FIFO_WAIT);
       transaction = meta_wayland_surface_ensure_transaction (surface);
     }
   else

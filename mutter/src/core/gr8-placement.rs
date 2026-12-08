@@ -83,6 +83,8 @@ mod wayland_output_snapshot;
 mod fractional_scale;
 #[path = "../wayland/pending-configure-ack.rs"]
 mod pending_configure_ack;
+#[path = "../wayland/pending-schedule.rs"]
+mod pending_schedule;
 #[path = "../wayland/configure-snapshots.rs"]
 mod configure_snapshots;
 #[path = "../wayland/deferred-state-change.rs"]

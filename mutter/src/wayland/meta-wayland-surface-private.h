@@ -248,6 +248,41 @@ void gr8_viewport_apply (const Gr8PendingViewport *pending,
 Gr8ViewportSnapshot meta_wayland_surface_get_viewport (const MetaWaylandSurface *surface);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  uint64_t storage[2];
+} Gr8PendingSchedule;
+
+enum
+{
+  GR8_PENDING_FIFO_BARRIER = 1,
+  GR8_PENDING_FIFO_WAIT = 2,
+};
+
+enum
+{
+  GR8_PENDING_TARGET_ACCEPTED,
+  GR8_PENDING_TARGET_EXISTS,
+  GR8_PENDING_TARGET_INVALID,
+};
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_schedule_init (Gr8PendingSchedule *schedule);
+void gr8_pending_schedule_reset (Gr8PendingSchedule *schedule);
+void gr8_pending_schedule_merge (const Gr8PendingSchedule *from,
+                                 Gr8PendingSchedule       *to);
+void gr8_pending_schedule_update_fifo (Gr8PendingSchedule *schedule,
+                                       unsigned int       set,
+                                       unsigned int       clear);
+unsigned int gr8_pending_schedule_fifo (const Gr8PendingSchedule *schedule);
+int gr8_pending_schedule_set_target (Gr8PendingSchedule *schedule,
+                                    uint32_t            seconds_hi,
+                                    uint32_t            seconds_lo,
+                                    uint32_t            nanoseconds);
+gboolean gr8_pending_schedule_target (const Gr8PendingSchedule *schedule,
+                                      int64_t                  *timestamp_us);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -306,11 +341,7 @@ struct _MetaWaylandSurfaceState
   gboolean has_new_color_state;
   ClutterColorState *color_state;
 
-  gboolean has_target_time;
-  int64_t target_time_us;
-
-  gboolean fifo_barrier;
-  gboolean fifo_wait;
+  Gr8PendingSchedule schedule;
 
   /* color-representation */
   gboolean has_new_premult;

@@ -277,7 +277,8 @@ has_dependencies (MetaWaylandTransaction *transaction)
           !clutter_actor_is_mapped (CLUTTER_ACTOR (actor)))
         continue;
 
-      if (entry->state->fifo_wait && surface->fifo_barrier)
+      if ((gr8_pending_schedule_fifo (&entry->state->schedule) & GR8_PENDING_FIFO_WAIT) &&
+          surface->fifo_barrier)
         return TRUE;
     }
 
@@ -415,6 +416,7 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
       if (entry && entry->state)
         {
           MetaWaylandBuffer *buffer = entry->state->buffer;
+          int64_t target_time_us;
 
           if ((entry->state->drm_syncobj.acquire &&
                meta_wayland_transaction_add_drm_syncobj_source (transaction, buffer,
@@ -432,10 +434,10 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
               num_placement_states++;
             }
 
-          if (entry->state->has_target_time &&
-              entry->state->target_time_us > max_time_us)
+          if (gr8_pending_schedule_target (&entry->state->schedule, &target_time_us) &&
+              target_time_us > max_time_us)
             {
-              max_time_us = entry->state->target_time_us;
+              max_time_us = target_time_us;
               max_time_surface = surface;
             }
         }

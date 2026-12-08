@@ -883,6 +883,16 @@ can release the transaction first and that FIFO and fence blockers
 survive fallback release. A separate GR8 live run omits the independent
 redraw and compares the resulting presentation events.
 
+## Pending Wayland commit scheduling
+
+The [schedule probe](checks/wayland-pending-schedule-parity.rs) compares
+512 deterministic traces against the archived Mutter 51.1 FIFO and
+commit-timer request handlers. It also executes the inherited reset,
+merge and synchronized wait clearing on paired state owners. Directed
+cases cover duplicate and invalid timestamps, destroyed surfaces,
+zero, and timestamp wrapping. The live timed transaction probe above
+checks the resulting presentation order on both builds.
+
 ## Wayland transaction buffer source readiness
 
 The [buffer source probe](checks/wayland-transaction-buffer-sources-parity.rs)
