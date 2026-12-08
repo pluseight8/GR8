@@ -570,6 +570,8 @@
   stop, including commits without a frame clock.
 - Rust owns each surface's committed transaction chain. Native code
   still applies the state and orders the successor dispatch.
+- Rust owns per-transaction Wayland buffer source membership, attachment
+  and cancellation. The native adapters provide fence readiness.
 - The next slice is compositor-wide committed transaction membership
   and dispatch across dependent surfaces.
 
@@ -578,7 +580,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.29% |
+| Mutter core and backends | 8.34% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
