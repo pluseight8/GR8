@@ -58,7 +58,9 @@ unsafe extern "C" fn gr8_transaction_entry_free(
 /// A non-null entry is live on the compositor thread. The state is borrowed
 /// until it is transferred or the entry is retired.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_entry_get_state(entry: *const TransactionEntry) -> State {
+pub(super) unsafe extern "C" fn gr8_transaction_entry_get_state(
+    entry: *const TransactionEntry,
+) -> State {
     // SAFETY: The caller guarantees that a non-null entry remains live.
     unsafe { entry.as_ref() }.map_or(ptr::null_mut(), |entry| entry.state)
 }

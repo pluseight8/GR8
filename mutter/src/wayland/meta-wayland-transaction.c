@@ -264,45 +264,64 @@ meta_wayland_transaction_apply (MetaWaylandTransaction   *transaction,
   free_transaction (transaction, FALSE);
 }
 
+typedef struct
+{
+  Gr8SurfaceTransactions *(*queue) (MetaWaylandSurface *);
+  MetaSurfaceActor *(*actor) (MetaWaylandSurface *);
+  gboolean (*obscured) (MetaSurfaceActor *);
+  gboolean (*mapped) (MetaSurfaceActor *);
+  gboolean (*waits_for_fifo) (MetaWaylandSurfaceState *);
+  gboolean (*has_fifo_barrier) (MetaWaylandSurface *);
+} Gr8TransactionReadinessQueries;
+
+G_GNUC_INTERNAL
+gboolean gr8_transaction_has_dependencies (MetaWaylandTransaction               *transaction,
+                                            Gr8TransactionEntries                *entries,
+                                            const Gr8BufferSources               *sources,
+                                            gboolean                              timed,
+                                            const Gr8TransactionReadinessQueries *queries);
+
+static Gr8SurfaceTransactions *
+transaction_surface_queue (MetaWaylandSurface *surface)
+{
+  return surface->transaction_queue;
+}
+
+static gboolean
+transaction_actor_is_mapped (MetaSurfaceActor *actor)
+{
+  return clutter_actor_is_mapped (CLUTTER_ACTOR (actor));
+}
+
+static gboolean
+transaction_state_waits_for_fifo (MetaWaylandSurfaceState *state)
+{
+  return (gr8_pending_schedule_fifo (&state->schedule) & GR8_PENDING_FIFO_WAIT) != 0;
+}
+
+static gboolean
+transaction_surface_has_fifo_barrier (MetaWaylandSurface *surface)
+{
+  return surface->fifo_barrier;
+}
+
 static gboolean
 has_dependencies (MetaWaylandTransaction *transaction)
 {
-  GHashTableIter iter;
-  MetaWaylandSurface *surface;
-  MetaWaylandTransactionEntry *entry;
+  static const Gr8TransactionReadinessQueries queries = {
+    .queue = transaction_surface_queue,
+    .actor = meta_wayland_surface_get_actor,
+    .obscured = meta_surface_actor_is_effectively_obscured,
+    .mapped = transaction_actor_is_mapped,
+    .waits_for_fifo = transaction_state_waits_for_fifo,
+    .has_fifo_barrier = transaction_surface_has_fifo_barrier,
+  };
+  gboolean timed =
+    meta_wayland_compositor_has_timed_transaction (transaction->compositor,
+                                                   transaction);
 
-  if (meta_wayland_compositor_has_timed_transaction (transaction->compositor,
-                                                     transaction))
-    return TRUE;
-
-  if (gr8_transaction_buffer_sources_pending (transaction->buf_sources))
-    return TRUE;
-
-  gr8_transaction_entries_iter (transaction->entries, &iter);
-  while (g_hash_table_iter_next (&iter, (gpointer *) &surface,
-                                        (gpointer *) &entry))
-    {
-      MetaSurfaceActor *actor;
-      MetaWaylandSurfaceState *state;
-
-      if (gr8_surface_transactions_front (surface->transaction_queue) != transaction)
-        return TRUE;
-
-      state = gr8_transaction_entry_get_state (entry);
-      if (!state)
-        continue;
-
-      actor = meta_wayland_surface_get_actor (surface);
-      if (!actor || meta_surface_actor_is_effectively_obscured (actor) ||
-          !clutter_actor_is_mapped (CLUTTER_ACTOR (actor)))
-        continue;
-
-      if ((gr8_pending_schedule_fifo (&state->schedule) & GR8_PENDING_FIFO_WAIT) &&
-          surface->fifo_barrier)
-        return TRUE;
-    }
-
-  return FALSE;
+  return gr8_transaction_has_dependencies (transaction, transaction->entries,
+                                           transaction->buf_sources, timed, &queries);
 }
 
 static void

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Compare the archived compositor timed queue with the actual Rust owner.
+//! Compare the archived timed queue and transaction readiness with Rust.
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::{fs, path::Path, process::Command};
@@ -58,9 +58,15 @@ fn fixture() -> CString {
     let unblock = "meta_wayland_transaction_unblock_timed";
     let legacy_unblock = "legacy_meta_wayland_transaction_unblock_timed";
     capsule.push_str(&function(&old_transaction, unblock).replace(unblock, legacy_unblock));
+    let readiness = function(&old_transaction, "has_dependencies");
+    capsule.push_str(&readiness.replace("has_dependencies", "legacy_has_dependencies"));
+    // Apply just c6c1f2552b to the archived function. Keep the 51.1 timed
+    // backend here so the maintained actor-query order can be compared alone.
+    assert!(readiness.contains(LEGACY_FIFO));
     capsule.push_str(
-        &function(&old_transaction, "has_dependencies")
-            .replace("has_dependencies", "legacy_has_dependencies"),
+        &readiness
+            .replace("has_dependencies", "maintained_has_dependencies")
+            .replace(LEGACY_FIFO, MAINTAINED_FIFO),
     );
     capsule.push_str(function(&old_compositor, "compare_transaction_times"));
     let add = "meta_wayland_compositor_add_timed_transaction";
@@ -91,11 +97,26 @@ fn fixture() -> CString {
     ] {
         capsule.push_str(function(&compositor, name));
     }
-    capsule.push_str("\n#define gr8_transaction_buffer_sources_pending(sources) ((sources) && g_hash_table_size(sources) > 0)\n");
+    let types = transaction
+        .split_once("Gr8SurfaceTransactions *(*queue) (MetaWaylandSurface *);")
+        .unwrap()
+        .1
+        .split_once("\nstatic Gr8SurfaceTransactions *\n")
+        .unwrap()
+        .0;
     capsule.push_str(
-        "#define gr8_transaction_entries_iter(table, iter) g_hash_table_iter_init (iter, table)\n",
+        "\ntypedef struct\n{\n  Gr8SurfaceTransactions *(*queue) (MetaWaylandSurface *);",
     );
-    capsule.push_str(function(&transaction, "has_dependencies"));
+    capsule.push_str(types);
+    for name in [
+        "transaction_surface_queue",
+        "transaction_actor_is_mapped",
+        "transaction_state_waits_for_fifo",
+        "transaction_surface_has_fifo_barrier",
+        "has_dependencies",
+    ] {
+        capsule.push_str(function(&transaction, name));
+    }
     capsule.push_str(DRIVER);
 
     let directory = Path::new("build/wayland-timed-transactions-parity");
@@ -160,18 +181,25 @@ fn main() {
         let steps: [Step; 64] = std::array::from_fn(|_| {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             Step {
-                action: (seed >> 28) % 7,
+                action: (seed >> 8) % 14,
                 transaction: (seed >> 21) % 8,
                 target: deadlines[((seed >> 12) as usize) % deadlines.len()],
             }
         });
         let mut expected = [0; EVENTS];
         let mut actual = [0; EVENTS];
+        let mut maintained = [0; EVENTS];
         // SAFETY: The fixture accepts both fixed-size trace buffers and live steps.
         unsafe {
             let before = replay(0, steps.as_ptr(), steps.len(), expected.as_mut_ptr());
             let after = replay(1, steps.as_ptr(), steps.len(), actual.as_mut_ptr());
+            let supported = replay(2, steps.as_ptr(), steps.len(), maintained.as_mut_ptr());
             assert_eq!(expected[..before], actual[..after], "schedule {case}");
+            assert_eq!(
+                expected[..before],
+                maintained[..supported],
+                "maintained readiness {case}"
+            );
         }
     }
     // SAFETY: The directed case retains all fixture objects until dispatch ends.
@@ -179,10 +207,32 @@ fn main() {
     // SAFETY: No exports are used after closing the fixture.
     assert_eq!(unsafe { dlclose(library) }, 0);
     println!(
-        "512 timed transaction schedules matched Mutter 51.1; equal-time order and reentry passed"
+        "512 mixed timed and FIFO readiness schedules matched Mutter 51.1 and the maintained FIFO clause"
     );
+    println!("surface chain, actor queries and FIFO short-circuit order passed");
     println!("timed fallback source deadline, frame priority, blockers and cancellation passed");
 }
+
+const LEGACY_FIFO: &str = r#"      if (!entry || !entry->state)
+        continue;
+
+      actor = meta_wayland_surface_get_actor (surface);
+      if (!actor || meta_surface_actor_is_effectively_obscured (actor) ||
+          !clutter_actor_is_mapped (CLUTTER_ACTOR (actor)))
+        continue;
+
+      if (entry->state->fifo_wait && surface->fifo_barrier)
+        return TRUE;"#;
+
+const MAINTAINED_FIFO: &str = r#"      if (!entry || !entry->state || !entry->state->fifo_wait ||
+          !surface->fifo_barrier)
+        continue;
+
+      actor = meta_wayland_surface_get_actor (surface);
+      if (actor &&
+          !meta_surface_actor_is_effectively_obscured (actor) &&
+          clutter_actor_is_mapped (CLUTTER_ACTOR (actor)))
+        return TRUE;"#;
 
 const HEADER: &str = r#"
 #include <glib-object.h>
@@ -205,13 +255,19 @@ typedef struct _MetaWaylandTransaction {
   guint id;
   MetaWaylandCompositor *compositor;
   int64_t target_presentation_time_us;
-  GHashTable *buf_sources, *entries;
+  gpointer buf_sources;
+  GHashTable *entries;
+  GSource *fixture_fence;
 } MetaWaylandTransaction;
+typedef GHashTable Gr8TransactionEntries;
+typedef struct _Gr8BufferSources Gr8BufferSources;
 typedef struct _Gr8SurfaceTransactions Gr8SurfaceTransactions;
 typedef struct {
   struct { MetaWaylandTransaction *first_committed; } transaction;
   Gr8SurfaceTransactions *transaction_queue;
   gboolean fifo_barrier;
+  gboolean has_actor, obscured, mapped;
+  guint actor_reads, obscured_reads, mapped_reads;
 } MetaWaylandSurface;
 gboolean gr8_surface_transactions_append (Gr8SurfaceTransactions **slot,
                                           MetaWaylandTransaction *transaction);
@@ -220,21 +276,39 @@ void gr8_surface_transactions_withdraw (Gr8SurfaceTransactions *owner,
                                         MetaWaylandTransaction *transaction);
 void gr8_surface_transactions_free (Gr8SurfaceTransactions *owner);
 enum { GR8_PENDING_FIFO_WAIT = 2 };
-typedef struct { gboolean fifo_wait; guint schedule; } MetaWaylandSurfaceState;
+typedef struct {
+  GObject parent;
+  gboolean fifo_wait;
+  guint schedule;
+} MetaWaylandSurfaceState;
+typedef GObjectClass MetaWaylandSurfaceStateClass;
+G_DEFINE_TYPE (MetaWaylandSurfaceState, fixture_surface_state, G_TYPE_OBJECT)
+static void fixture_surface_state_init (MetaWaylandSurfaceState *object) {}
+static void fixture_surface_state_class_init (MetaWaylandSurfaceStateClass *klass) {}
 #define gr8_pending_schedule_fifo(schedule) (*(schedule))
 typedef struct { MetaWaylandSurfaceState *state; } MetaWaylandTransactionEntry;
-#define gr8_transaction_entry_get_state(entry) ((entry) ? (entry)->state : NULL)
+MetaWaylandTransactionEntry *gr8_transaction_entry_new (void);
+MetaWaylandSurfaceState *gr8_transaction_entry_ensure_state (
+  MetaWaylandTransactionEntry *entry, MetaWaylandSurfaceState *(*create) (void));
+void gr8_transaction_entry_free (MetaWaylandTransactionEntry *entry,
+                                  void (*release_buffer) (MetaWaylandSurfaceState *));
+gboolean gr8_transaction_buffer_sources_add (Gr8BufferSources **sources, gpointer buffer, GSource *source);
+gboolean gr8_transaction_buffer_sources_ready (Gr8BufferSources *sources, gpointer buffer, GSource *source);
+void gr8_transaction_buffer_sources_free (Gr8BufferSources *sources);
 typedef MetaWaylandSurface MetaSurfaceActor;
 #define CLUTTER_ACTOR(actor) (actor)
 
 static MetaSurfaceActor *meta_wayland_surface_get_actor (MetaWaylandSurface *surface) {
-  return surface;
+  surface->actor_reads++;
+  return surface->has_actor ? surface : NULL;
 }
 static gboolean meta_surface_actor_is_effectively_obscured (MetaSurfaceActor *actor) {
-  return FALSE;
+  actor->obscured_reads++;
+  return actor->obscured;
 }
 static gboolean clutter_actor_is_mapped (MetaSurfaceActor *actor) {
-  return TRUE;
+  actor->mapped_reads++;
+  return actor->mapped;
 }
 
 static void meta_wayland_transaction_maybe_apply (MetaWaylandTransaction *transaction);
@@ -248,10 +322,12 @@ typedef struct { uint32_t action, transaction; int64_t target; } Step;
 typedef struct {
   MetaWaylandCompositor *compositor;
   gboolean port;
+  gboolean maintained;
   MetaWaylandTransaction slots[TRANSACTIONS];
   MetaWaylandSurface surfaces[TRANSACTIONS];
   MetaWaylandTransactionEntry entries[TRANSACTIONS];
-  MetaWaylandSurfaceState states[TRANSACTIONS];
+  MetaWaylandTransactionEntry *owned_entries[TRANSACTIONS];
+  MetaWaylandSurfaceState *states[TRANSACTIONS];
   uint64_t *events;
   size_t count;
   void (*during_apply) (MetaWaylandTransaction *);
@@ -259,26 +335,50 @@ typedef struct {
 
 static Fixture *active;
 
-static Fixture *fixture_new (gboolean port, uint64_t *events) {
+static MetaWaylandSurfaceState *create_state (void) {
+  return g_object_new (fixture_surface_state_get_type (), NULL);
+}
+
+static void release_state_buffer (MetaWaylandSurfaceState *state) {}
+
+static MetaWaylandTransactionEntry *entry_at (Fixture *f, guint slot) {
+  return f->port ? f->owned_entries[slot] : &f->entries[slot];
+}
+
+static void set_fifo_wait (MetaWaylandSurfaceState *state, gboolean wait) {
+  state->fifo_wait = wait;
+  state->schedule = wait ? GR8_PENDING_FIFO_WAIT : 0;
+}
+
+static Fixture *fixture_new (int variant, uint64_t *events) {
   Fixture *f = g_new0 (Fixture, 1);
   f->compositor = g_object_new (meta_wayland_compositor_get_type (), NULL);
   MetaWaylandCompositorPrivate *priv = meta_wayland_compositor_get_instance_private (f->compositor);
   priv->timed_transactions = gr8_timed_transactions_new ();
   f->compositor->timed_transactions = g_queue_new ();
-  f->port = port;
+  f->port = variant == 1;
+  f->maintained = variant == 2;
   f->events = events;
   for (guint i = 0; i < TRANSACTIONS; i++) {
     MetaWaylandTransaction *t = &f->slots[i];
     t->id = i;
     t->compositor = f->compositor;
     t->entries = g_hash_table_new (NULL, NULL);
-    t->buf_sources = g_hash_table_new (NULL, NULL);
+    if (!f->port)
+      t->buf_sources = g_hash_table_new (NULL, NULL);
     f->surfaces[i].transaction.first_committed = t;
     g_assert_true (gr8_surface_transactions_append (&f->surfaces[i].transaction_queue, t));
-    f->entries[i].state = &f->states[i];
-    f->states[i].fifo_wait = TRUE;
-    f->states[i].schedule = GR8_PENDING_FIFO_WAIT;
-    g_hash_table_insert (t->entries, &f->surfaces[i], &f->entries[i]);
+    if (f->port) {
+      f->owned_entries[i] = gr8_transaction_entry_new ();
+      f->states[i] = gr8_transaction_entry_ensure_state (f->owned_entries[i], create_state);
+    } else {
+      f->states[i] = create_state ();
+      f->entries[i].state = f->states[i];
+    }
+    f->surfaces[i].has_actor = TRUE;
+    f->surfaces[i].mapped = TRUE;
+    set_fifo_wait (f->states[i], TRUE);
+    g_hash_table_insert (t->entries, &f->surfaces[i], entry_at (f, i));
   }
   active = f;
   return f;
@@ -290,10 +390,20 @@ static void fixture_free (Fixture *f) {
   g_queue_free (f->compositor->timed_transactions);
   g_object_unref (f->compositor);
   for (guint i = 0; i < TRANSACTIONS; i++) {
+    /* A synthetic predecessor from another slot may still be queued. */
+    gr8_surface_transactions_withdraw (f->surfaces[i].transaction_queue,
+                                      &f->slots[(i+1) % TRANSACTIONS]);
     gr8_surface_transactions_withdraw (f->surfaces[i].transaction_queue, &f->slots[i]);
     gr8_surface_transactions_free (f->surfaces[i].transaction_queue);
     g_hash_table_destroy (f->slots[i].entries);
-    g_hash_table_destroy (f->slots[i].buf_sources);
+    if (f->port) {
+      gr8_transaction_entry_free (f->owned_entries[i], release_state_buffer);
+      if (f->slots[i].buf_sources)
+        gr8_transaction_buffer_sources_free (f->slots[i].buf_sources);
+    } else {
+      g_object_unref (f->states[i]);
+      g_hash_table_destroy (f->slots[i].buf_sources);
+    }
   }
   active = NULL;
   g_free (f);
@@ -310,16 +420,32 @@ static gboolean is_waiting (Fixture *f, MetaWaylandTransaction *t) {
   return t->target_presentation_time_us != 0;
 }
 
+static gboolean readiness_blocked (Fixture *f, MetaWaylandTransaction *t) {
+  if (f->port)
+    return has_dependencies (t);
+  return f->maintained ? maintained_has_dependencies (t) : legacy_has_dependencies (t);
+}
+
 static void meta_wayland_transaction_maybe_apply (MetaWaylandTransaction *t) {
   g_assert_false (is_waiting (active, t));
-  gboolean blocked = active->port ? has_dependencies (t) : legacy_has_dependencies (t);
+  gboolean blocked = readiness_blocked (active, t);
   record (blocked ? BLOCKED : APPLY, t->id);
   if (active->during_apply)
     active->during_apply (t);
 }
 
 static void set_fence (MetaWaylandTransaction *t, gboolean enabled) {
-  if (enabled)
+  if (active->port) {
+    Gr8BufferSources *owner = t->buf_sources;
+    if (enabled && !t->fixture_fence) {
+      t->fixture_fence = g_timeout_source_new (G_MAXUINT);
+      g_assert_true (gr8_transaction_buffer_sources_add (&owner, t, t->fixture_fence));
+      t->buf_sources = owner;
+    } else if (!enabled && t->fixture_fence) {
+      g_assert_true (gr8_transaction_buffer_sources_ready (owner, t, t->fixture_fence));
+      t->fixture_fence = NULL;
+    }
+  } else if (enabled)
     g_hash_table_add (t->buf_sources, t);
   else
     g_hash_table_remove (t->buf_sources, t);
@@ -341,19 +467,49 @@ static void release_at (Fixture *f, int64_t target) {
   record (RELEASED, !!released);
 }
 
-size_t replay (int port, const Step *steps, size_t count, uint64_t *events) {
-  Fixture *f = fixture_new (port, events);
+static void set_predecessor (Fixture *f, guint slot, gboolean blocked) {
+  MetaWaylandSurface *surface = &f->surfaces[slot];
+  MetaWaylandTransaction *next = &f->slots[slot];
+  MetaWaylandTransaction *previous = &f->slots[(slot+1) % TRANSACTIONS];
+  gr8_surface_transactions_withdraw (surface->transaction_queue, previous);
+  gr8_surface_transactions_withdraw (surface->transaction_queue, next);
+  surface->transaction.first_committed = blocked ? previous : next;
+  if (blocked)
+    gr8_surface_transactions_append (&surface->transaction_queue, previous);
+  gr8_surface_transactions_append (&surface->transaction_queue, next);
+}
+
+size_t replay (int variant, const Step *steps, size_t count, uint64_t *events) {
+  Fixture *f = fixture_new (variant, events);
   release_at (f, INT64_MIN);
   for (size_t i = 0; i < count; i++) {
     const Step *step = &steps[i];
     MetaWaylandTransaction *t = &f->slots[step->transaction];
+    MetaWaylandSurface *surface = &f->surfaces[step->transaction];
+    guint alternate = (step->transaction+1) % TRANSACTIONS;
+    gboolean flag = step->target % 2;
     switch (step->action) {
       case 0: case 1: case 2: enqueue (f, t, step->target); break;
       case 3: release_at (f, step->target); break;
-      case 4: set_fence (t, step->target % 2); break;
-      case 5: f->surfaces[step->transaction].fifo_barrier = step->target % 2; break;
+      case 4: set_fence (t, flag); break;
+      case 5: surface->fifo_barrier = flag; break;
+      case 6: surface->has_actor = flag; break;
+      case 7: surface->obscured = flag; break;
+      case 8: surface->mapped = flag; break;
+      case 9: set_fifo_wait (f->states[step->transaction], flag); break;
+      case 10: set_predecessor (f, step->transaction, flag); break;
+      case 11:
+        g_hash_table_insert (t->entries, surface, flag ? entry_at (f, step->transaction) : NULL);
+        break;
+      case 12:
+        if (flag)
+          g_hash_table_insert (t->entries, &f->surfaces[alternate], entry_at (f, alternate));
+        else
+          g_hash_table_remove (t->entries, &f->surfaces[alternate]);
+        break;
       default: record (WAITING, !!is_waiting (f, t)); break;
     }
+    record (readiness_blocked (f, t) ? BLOCKED : APPLY, t->id);
   }
   release_at (f, INT64_MAX);
   release_at (f, INT64_MAX);
@@ -446,6 +602,59 @@ static void verify_fallback_source (void) {
   fixture_free (f);
 }
 
+static void verify_query_order (void) {
+  uint64_t events[CAPACITY];
+  for (int variant = 0; variant < 3; variant++) {
+    Fixture *f = fixture_new (variant, events);
+    MetaWaylandTransaction *t = &f->slots[0];
+    MetaWaylandSurface *s = &f->surfaces[0];
+
+    s->fifo_barrier = TRUE;
+    set_fifo_wait (f->states[0], FALSE);
+    g_assert_false (readiness_blocked (f, t));
+    g_assert_cmpuint (s->actor_reads, ==, variant != 2);
+    g_assert_cmpuint (s->obscured_reads, ==, variant != 2);
+    g_assert_cmpuint (s->mapped_reads, ==, variant != 2);
+    s->actor_reads = s->obscured_reads = s->mapped_reads = 0;
+    set_fifo_wait (f->states[0], TRUE);
+
+    enqueue (f, t, 80);
+    set_fence (t, TRUE);
+    g_assert_true (readiness_blocked (f, t));
+    release_at (f, 80);
+    g_assert_true (readiness_blocked (f, t));
+    set_fence (t, FALSE);
+
+    set_predecessor (f, 0, TRUE);
+    g_hash_table_insert (t->entries, s, NULL);
+    g_assert_true (readiness_blocked (f, t));
+    set_predecessor (f, 0, FALSE);
+    g_assert_false (readiness_blocked (f, t));
+    g_assert_cmpuint (s->actor_reads, ==, 0);
+
+    g_hash_table_insert (t->entries, s, entry_at (f, 0));
+    s->has_actor = FALSE;
+    g_assert_false (readiness_blocked (f, t));
+    g_assert_cmpuint (s->actor_reads, ==, 1);
+    g_assert_cmpuint (s->obscured_reads, ==, 0);
+    g_assert_cmpuint (s->mapped_reads, ==, 0);
+
+    s->has_actor = TRUE;
+    s->obscured = TRUE;
+    g_assert_false (readiness_blocked (f, t));
+    g_assert_cmpuint (s->obscured_reads, ==, 1);
+    g_assert_cmpuint (s->mapped_reads, ==, 0);
+
+    s->obscured = FALSE;
+    s->mapped = FALSE;
+    g_assert_false (readiness_blocked (f, t));
+    g_assert_cmpuint (s->mapped_reads, ==, 1);
+    s->mapped = TRUE;
+    g_assert_true (readiness_blocked (f, t));
+    fixture_free (f);
+  }
+}
+
 void verify_directed (void) {
   uint64_t events[CAPACITY];
   for (guint port = 0; port < 2; port++) {
@@ -487,6 +696,7 @@ void verify_directed (void) {
   release_at (f, 80);
   g_assert_cmpuint (events[3], ==, ((uint64_t) APPLY << 32) | 2);
   fixture_free (f);
+  verify_query_order ();
   verify_fallback_source ();
 }
 "#;

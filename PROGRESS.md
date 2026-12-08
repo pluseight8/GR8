@@ -619,14 +619,16 @@
   retirement. Rust also owns membership and strong surface keys.
 - Rust runs commit preparation, placement expansion, deadline selection
   and publication of the committed links.
-- The next slice is readiness across timing, fences, surface queues and FIFO.
+- Rust decides transaction readiness, including timed membership, fence
+  sources, surface-chain predecessors and actor-gated FIFO barriers.
+- The next slice is transaction allocation and teardown across pending and committed owners.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 9.12% |
+| Mutter core and backends | 9.16% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
