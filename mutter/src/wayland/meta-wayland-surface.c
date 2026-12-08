@@ -438,21 +438,9 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
 
   state->subsurface_placement_ops = NULL;
 
-  wl_list_init (&state->presentation_feedback_list);
+  gr8_presentation_feedback_init (&state->presentation_feedback_list);
 
   gr8_pending_schedule_reset (&state->schedule);
-}
-
-static void
-meta_wayland_surface_state_discard_presentation_feedback (MetaWaylandSurfaceState *state)
-{
-  while (!wl_list_empty (&state->presentation_feedback_list))
-    {
-      MetaWaylandPresentationFeedback *feedback =
-        wl_container_of (state->presentation_feedback_list.next, feedback, link);
-
-      meta_wayland_presentation_feedback_discard (feedback);
-    }
 }
 
 static void
@@ -475,7 +463,8 @@ meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
     g_slist_free_full (state->subsurface_placement_ops,
                        (GDestroyNotify) meta_wayland_subsurface_destroy_placement_op);
 
-  meta_wayland_surface_state_discard_presentation_feedback (state);
+  gr8_presentation_feedback_discard_all (&state->presentation_feedback_list,
+                                         meta_wayland_presentation_feedback_discard);
 }
 
 void
@@ -524,14 +513,9 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
 
   gr8_pending_color_merge_representation (&from->color, &to->color);
 
-  /*
-   * A new commit indicates a new content update, so any previous
-   * content update did not go on screen and needs to be discarded.
-   */
-  meta_wayland_surface_state_discard_presentation_feedback (to);
-  wl_list_insert_list (&to->presentation_feedback_list,
-                       &from->presentation_feedback_list);
-  wl_list_init (&from->presentation_feedback_list);
+  gr8_presentation_feedback_replace (&from->presentation_feedback_list,
+                                     &to->presentation_feedback_list,
+                                     meta_wayland_presentation_feedback_discard);
 
   gr8_pending_popup_reposition_merge (&from->popup_reposition, &to->popup_reposition);
 
@@ -576,19 +560,6 @@ meta_wayland_surface_state_class_init (MetaWaylandSurfaceStateClass *klass)
                   0,
                   NULL, NULL, NULL,
                   G_TYPE_NONE, 0);
-}
-
-static void
-meta_wayland_surface_discard_presentation_feedback (MetaWaylandSurface *surface)
-{
-  while (!wl_list_empty (&surface->presentation_time.feedback_list))
-    {
-      MetaWaylandPresentationFeedback *feedback =
-        wl_container_of (surface->presentation_time.feedback_list.next,
-                         feedback, link);
-
-      meta_wayland_presentation_feedback_discard (feedback);
-    }
 }
 
 void
@@ -854,17 +825,9 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
 
   gr8_pending_color_apply_description (&state->color, &surface->color_state);
 
-  /*
-   * A new commit indicates a new content update, so any previous
-   * content update did not go on screen and needs to be discarded.
-   */
-  meta_wayland_surface_discard_presentation_feedback (surface);
-
-  wl_list_insert_list (&surface->presentation_time.feedback_list,
-                       &state->presentation_feedback_list);
-  wl_list_init (&state->presentation_feedback_list);
-
-  if (!wl_list_empty (&surface->presentation_time.feedback_list))
+  if (gr8_presentation_feedback_replace (&state->presentation_feedback_list,
+                                         &surface->presentation_time.feedback_list,
+                                         meta_wayland_presentation_feedback_discard))
     meta_wayland_compositor_add_presentation_feedback_surface (surface->compositor,
                                                                surface);
 
@@ -1562,7 +1525,8 @@ meta_wayland_surface_dispose (GObject *object)
                                      0, NULL, wl_resource_add_destroy_listener,
                                      wl_resource_destroy);
 
-  meta_wayland_surface_discard_presentation_feedback (surface);
+  gr8_presentation_feedback_discard_all (&surface->presentation_time.feedback_list,
+                                         meta_wayland_presentation_feedback_discard);
 
   META_WAYLAND_SURFACE_FOREACH_SUBSURFACE (&surface->applied_state,
                                            subsurface_surface)
@@ -1658,7 +1622,7 @@ meta_wayland_surface_create (MetaWaylandCompositor *compositor,
   surface->outputs = g_hash_table_new (NULL, NULL);
   surface->shortcut_inhibited_seats = g_hash_table_new (NULL, NULL);
 
-  wl_list_init (&surface->presentation_time.feedback_list);
+  gr8_presentation_feedback_init (&surface->presentation_time.feedback_list);
 
 #ifdef HAVE_XWAYLAND
   meta_wayland_compositor_notify_surface_id (compositor, id, surface);

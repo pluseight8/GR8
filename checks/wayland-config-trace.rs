@@ -80,6 +80,7 @@ struct Client {
     presentation: Option<[wp_presentation::WpPresentation; 2]>,
     presented: [Option<Presented>; 4],
     synced_outputs: [u32; 4],
+    discarded_pending_feedback: Vec<usize>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -271,6 +272,11 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, usize> for Clien
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if slot >= client.presented.len() {
+            assert!(matches!(event, wp_presentation_feedback::Event::Discarded));
+            client.discarded_pending_feedback.push(slot);
+            return;
+        }
         assert!(client.presented[slot].is_none());
         match event {
             wp_presentation_feedback::Event::SyncOutput { .. } => client.synced_outputs[slot] += 1,
@@ -919,8 +925,14 @@ fn run_presentation_probe() -> TestResult {
     }
     timer.destroy();
     fifo.destroy();
+
+    // These requests have no commit to carry them into the presentation queue.
+    let _v1 = presentation[0].feedback(&window.surface, &handle, 4);
+    let _v2 = presentation[1].feedback(&window.surface, &handle, 5);
     window.destroy();
     queue.roundtrip(&mut client)?;
+    assert_eq!(client.discarded_pending_feedback, [5, 4]);
+    println!("presentation pending feedback discarded newest first on surface destruction");
     Ok(())
 }
 

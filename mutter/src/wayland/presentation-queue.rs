@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Mutter 51.1 scheduled presentation feedback. See meta-wayland-presentation-time.c.
+// Mutter 51.1 pending and scheduled presentation feedback. See meta-wayland-presentation-time.c.
 
 use super::wayland_frame_callback_surfaces::ReadySurfaces;
 use std::cell::Cell;
@@ -51,6 +51,84 @@ unsafe extern "C" {
     fn g_hash_table_iter_init(iter: *mut Iter, table: Handle);
     fn g_hash_table_iter_next(iter: *mut Iter, key: *mut Handle, value: *mut Handle) -> c_int;
     fn g_hash_table_iter_steal(iter: *mut Iter);
+}
+
+/// # Safety
+/// Caller provides stable, writable storage for an empty head or a new node.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_feedback_init(link: *mut List) {
+    // SAFETY: The head or node stays at this address until it is retired.
+    unsafe { initialize(link) };
+}
+
+/// # Safety
+/// Head is a live list on the compositor thread; feedback is a detached record.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_feedback_push(head: *mut List, feedback: Handle) {
+    // SAFETY: A feedback record starts with its intrusive Wayland node. The
+    // head and its successor are live and this insertion calls no native code.
+    unsafe {
+        let link = feedback.cast::<List>();
+        let next = (*head).next;
+        (*link).prev = head;
+        (*link).next = next;
+        (*head).next = link;
+        (*next).prev = link;
+    }
+}
+
+/// # Safety
+/// Feedback starts with a live node in an owned list or is already detached.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_feedback_unlink(feedback: Handle) {
+    // SAFETY: Resource destruction happens on the compositor thread while the
+    // node and both neighbours are live.
+    unsafe { detach(feedback.cast()) };
+}
+
+/// # Safety
+/// Caller lends a live, initialized list head on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_feedback_empty(head: *const List) -> c_int {
+    // SAFETY: Read the stable head only during this pure query.
+    i32::from(unsafe { ptr::eq((*head).next, head) })
+}
+
+/// # Safety
+/// Caller keeps the list owner live across discard; the effect retires each
+/// detached record synchronously and may unlink other records.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_feedback_discard_all(head: *mut List, discard: Notify) {
+    // SAFETY: Reload the next record after each native effect. No references
+    // into the list or detached record are borrowed across the callback.
+    unsafe {
+        while (*head).next != head {
+            let feedback = (*head).next;
+            detach(feedback);
+            discard(feedback.cast());
+        }
+    }
+}
+
+/// # Safety
+/// The caller lends distinct initialized owners and pins both across discard.
+/// The effect retires each detached record synchronously.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_feedback_replace(
+    from: *mut List,
+    to: *mut List,
+    discard: Notify,
+) -> c_int {
+    // SAFETY: Both owners survive native discard effects. Read the source
+    // only after those effects, and transfer its complete current list.
+    unsafe {
+        gr8_presentation_feedback_discard_all(to, discard);
+        if (*from).next == from {
+            return 0;
+        }
+        splice_after(to, from);
+    }
+    1
 }
 
 struct PresentationQueue {

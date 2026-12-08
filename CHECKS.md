@@ -1093,6 +1093,14 @@ newest-first readiness, duplicate registration, empty feedback, missing
 actors, a different primary view and disposal. Rust-only cases cover
 registration replacement and a monitor reset during readiness.
 
+The same probe compares 512 pending feedback traces using the archived and
+current request, merge, apply, reset and resource unlink code. A directed
+case checks newest-first retirement, merging from an empty state and
+client destruction while pending. The paired live
+Wayland probe destroys a surface with uncommitted version 1 and 2
+feedback and checks that both are discarded newest first. It runs with
+XWayland enabled and disabled.
+
 ## Wayland buffer scale and transform
 
 The [source probe](checks/buffer-mapping-parity.rs) compares 1,024

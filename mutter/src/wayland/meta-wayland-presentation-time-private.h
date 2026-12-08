@@ -36,6 +36,19 @@ typedef struct _MetaWaylandPresentationFeedback
 
 typedef struct _Gr8PresentationQueue Gr8PresentationQueue;
 
+#pragma GCC visibility push(hidden)
+void gr8_presentation_feedback_init (struct wl_list *head_or_link);
+void gr8_presentation_feedback_push (struct wl_list                  *head,
+                                     MetaWaylandPresentationFeedback *feedback);
+void gr8_presentation_feedback_unlink (MetaWaylandPresentationFeedback *feedback);
+gboolean gr8_presentation_feedback_empty (const struct wl_list *head);
+void gr8_presentation_feedback_discard_all (struct wl_list *head,
+                                            void (*discard) (MetaWaylandPresentationFeedback *));
+gboolean gr8_presentation_feedback_replace (struct wl_list *from,
+                                             struct wl_list *to,
+                                             void (*discard) (MetaWaylandPresentationFeedback *));
+#pragma GCC visibility pop
+
 typedef struct _MetaWaylandPresentationTime
 {
   Gr8PresentationQueue *queue;

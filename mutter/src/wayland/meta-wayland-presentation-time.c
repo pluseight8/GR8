@@ -62,7 +62,7 @@ wp_presentation_feedback_destructor (struct wl_resource *resource)
   MetaWaylandPresentationFeedback *feedback =
     wl_resource_get_user_data (resource);
 
-  wl_list_remove (&feedback->link);
+  gr8_presentation_feedback_unlink (feedback);
   g_clear_object (&feedback->surface);
   g_free (feedback);
 }
@@ -85,7 +85,7 @@ wp_presentation_feedback (struct wl_client   *client,
   MetaWaylandPresentationFeedback *feedback;
 
   feedback = g_new0 (MetaWaylandPresentationFeedback, 1);
-  wl_list_init (&feedback->link);
+  gr8_presentation_feedback_init (&feedback->link);
   feedback->resource = wl_resource_create (client,
                                            &wp_presentation_feedback_interface,
                                            wl_resource_get_version (resource),
@@ -103,7 +103,7 @@ wp_presentation_feedback (struct wl_client   *client,
     }
 
   pending = meta_wayland_surface_get_pending_state (surface);
-  wl_list_insert (&pending->presentation_feedback_list, &feedback->link);
+  gr8_presentation_feedback_push (&pending->presentation_feedback_list, feedback);
 
   feedback->surface = g_object_ref (surface);
 }
@@ -391,7 +391,7 @@ meta_wayland_presentation_time_cursor_painted (MetaWaylandPresentationTime *pres
   MetaWaylandSurfaceRole *role = META_WAYLAND_SURFACE_ROLE (cursor_surface);
   MetaWaylandSurface *surface = meta_wayland_surface_role_get_surface (role);
   if (!presentation_time->queue ||
-      wl_list_empty (&surface->presentation_time.feedback_list))
+      gr8_presentation_feedback_empty (&surface->presentation_time.feedback_list))
     return;
 
   gr8_presentation_queue_take (presentation_time->queue, stage_view,
