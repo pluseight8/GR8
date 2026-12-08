@@ -42,7 +42,8 @@ jobs:
                 src/tests/meta-test-utils.c src/tests/native-kms-cursor-hotplug.c \
                 src/tests/test-client.c src/tests/test-runner.c \
                 src/tests/wayland-xdg-shell-tests.c \
-                src/wayland/meta-wayland-activation.c src/wayland/meta-wayland-gtk-shell.c \
+                src/wayland/meta-wayland-activation.c src/wayland/meta-wayland-fractional-scale.c \
+                src/wayland/meta-wayland-gtk-shell.c \
                 src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-shell-surface.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
@@ -82,6 +83,7 @@ jobs:
             checks/drag-tile-preview-parity.rs \
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
+            checks/fractional-scale-parity.rs mutter/src/wayland/fractional-scale.rs \
             checks/launch-context-parity.rs \
             checks/modal-focus-parity.rs \
             checks/config-ownership-parity.rs checks/tile-partner-signals.rs \
@@ -251,7 +253,7 @@ jobs:
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry display-event-state display-ping display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp drag-tile-preview \
-            focus-activation focus-appearance focus-selection gtk-shell-startup launch-context \
+            focus-activation focus-appearance focus-selection fractional-scale gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition startup-sequence sticky-focus \
             wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \

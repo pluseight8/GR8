@@ -845,6 +845,17 @@ lists and GTK edge messages. The XWayland test verifies
 `_GTK_EDGE_CONSTRAINTS` for normal, left-tiled, right-tiled, maximized
 and restored windows.
 
+## Wayland fractional-scale bindings
+
+The [source probe](checks/fractional-scale-parity.rs) compares 1,536
+resource, rebinding and preferred-scale traces with the exact Mutter 51.1
+handlers. It checks initial monitor lookup, duplicate binding, unbound
+publication, epsilon suppression, 120-unit rounding, and both destruction
+orders. Directed Rust cases verify reentrant publication and clearing the
+binding before surface destruction effects. Native CI runs the paired
+`wayland-fractional-scale` and `wayland-stable-rounding` fixtures and
+the existing mixed-scale output and XWayland geometry suites.
+
 ## Applied Wayland geometry scale
 
 The scale probe compares 2,048 sequences of eight factor, reconciliation

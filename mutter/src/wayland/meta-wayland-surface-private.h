@@ -334,12 +334,7 @@ struct _MetaWaylandSurface
   } viewport;
 
   /* wp_fractional_scale */
-  struct {
-    struct wl_resource *resource;
-    gulong destroy_handler_id;
-
-    double scale;
-  } fractional_scale;
+  double fractional_scale[3];
 
   /* table of seats for which shortcuts are inhibited */
   GHashTable *shortcut_inhibited_seats;

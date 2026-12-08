@@ -2041,9 +2041,12 @@ meta_wayland_surface_get_absolute_coordinates (MetaWaylandSurface  *surface,
   *y = clutter_actor_get_y (window_actor) + v.y;
 }
 
+G_GNUC_INTERNAL void gr8_fractional_scale_init (gpointer state);
+
 static void
 meta_wayland_surface_init (MetaWaylandSurface *surface)
 {
+  gr8_fractional_scale_init (surface->fractional_scale);
   surface->pending_state = meta_wayland_surface_state_new ();
 
   surface->applied_state.subsurface_branch_node = g_node_new (surface);

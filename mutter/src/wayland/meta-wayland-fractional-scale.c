@@ -31,24 +31,38 @@
 
 #include "fractional-scale-v1-server-protocol.h"
 
+G_GNUC_INTERNAL gboolean gr8_fractional_scale_is_bound (gconstpointer state);
+G_GNUC_INTERNAL void gr8_fractional_scale_attach (gpointer            state,
+                                                 struct wl_resource *resource,
+                                                 gulong              handler);
+G_GNUC_INTERNAL gulong gr8_fractional_scale_detach (gpointer            state,
+                                                  struct wl_resource *resource);
+G_GNUC_INTERNAL struct wl_resource * gr8_fractional_scale_retire (gpointer state);
+G_GNUC_INTERNAL void gr8_fractional_scale_publish (gpointer state,
+                                                   double   scale,
+                                                   void (*send) (struct wl_resource *, uint32_t));
+
 static void
 wp_fractional_scale_destructor (struct wl_resource *resource)
 {
   MetaWaylandSurface *surface;
+  gulong handler;
 
   surface = wl_resource_get_user_data (resource);
   if (!surface)
     return;
 
-  g_clear_signal_handler (&surface->fractional_scale.destroy_handler_id,
-                          surface);
-  surface->fractional_scale.resource = NULL;
+  handler = gr8_fractional_scale_detach (surface->fractional_scale, resource);
+  g_clear_signal_handler (&handler, surface);
 }
 
 static void
 on_surface_destroyed (MetaWaylandSurface *surface)
 {
-  wl_resource_set_user_data (surface->fractional_scale.resource, NULL);
+  struct wl_resource *resource = gr8_fractional_scale_retire (surface->fractional_scale);
+
+  if (resource)
+    wl_resource_set_user_data (resource, NULL);
 }
 
 static void
@@ -78,9 +92,10 @@ wp_fractional_scale_manager_get_fractional_scale (struct wl_client   *client,
   MetaWaylandSurface *surface;
   struct wl_resource *fractional_scale_resource;
   MetaLogicalMonitor *logical_monitor;
+  gulong handler;
 
   surface = wl_resource_get_user_data (surface_resource);
-  if (surface->fractional_scale.resource)
+  if (gr8_fractional_scale_is_bound (surface->fractional_scale))
     {
       wl_resource_post_error (resource,
                               WP_FRACTIONAL_SCALE_MANAGER_V1_ERROR_FRACTIONAL_SCALE_EXISTS,
@@ -97,13 +112,10 @@ wp_fractional_scale_manager_get_fractional_scale (struct wl_client   *client,
                                   surface,
                                   wp_fractional_scale_destructor);
 
-  surface->fractional_scale.resource = fractional_scale_resource;
-  surface->fractional_scale.scale = 0.0;
-  surface->fractional_scale.destroy_handler_id =
-    g_signal_connect (surface,
-                      "destroy",
-                      G_CALLBACK (on_surface_destroyed),
-                      NULL);
+  handler = g_signal_connect (surface, "destroy",
+                              G_CALLBACK (on_surface_destroyed), NULL);
+  gr8_fractional_scale_attach (surface->fractional_scale,
+                               fractional_scale_resource, handler);
 
   logical_monitor = meta_wayland_surface_get_preferred_scale_monitor (surface);
   if (logical_monitor)
@@ -153,17 +165,6 @@ void
 meta_wayland_fractional_scale_maybe_send_preferred_scale (MetaWaylandSurface *surface,
                                                           double              scale)
 {
-  uint32_t wire_scale;
-
-  if (!surface->fractional_scale.resource)
-    return;
-
-  if (G_APPROX_VALUE (scale, 0.0, FLT_EPSILON) ||
-      G_APPROX_VALUE (scale, surface->fractional_scale.scale, FLT_EPSILON))
-    return;
-
-  wire_scale = (int) round (scale * 120);
-  wp_fractional_scale_v1_send_preferred_scale (surface->fractional_scale.resource,
-                                               wire_scale);
-  surface->fractional_scale.scale = scale;
+  gr8_fractional_scale_publish (surface->fractional_scale, scale,
+                                wp_fractional_scale_v1_send_preferred_scale);
 }

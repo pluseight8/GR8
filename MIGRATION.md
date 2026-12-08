@@ -641,6 +641,14 @@ show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
 lookup, which can publish a diagnostic.
 
+The Wayland fractional-scale binding, destroy handler ID and last sent
+scale belong to Rust. The native adapter registers the protocol resource,
+finds the preferred monitor and emits the wire event. Rust preserves the
+original epsilon and 120-unit rounding. It publishes the scale before
+sending and clears the binding before detaching its native user data, so
+nested publication cannot restore a stale scale or address a retired
+resource. The pinned source matches maintained `gnome-51` at `a9b9d117e9`.
+
 ### Geometry operation identities
 
 | Counter | Advances when | Used to |
@@ -1196,7 +1204,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 16409 | 220014 | 6.94% |
+| Mutter core and backends | 16517 | 220014 | 6.98% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
