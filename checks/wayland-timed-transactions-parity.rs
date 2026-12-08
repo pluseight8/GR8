@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Compare the archived compositor timed queue with the actual Rust owner.
+
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::{fs, path::Path, process::Command};
+
+const PIN: &str = "9134e3a5869ce232bf95b77519005865747ba603";
+const COMPOSITOR: &str = "src/wayland/meta-wayland.c";
+const TRANSACTION: &str = "src/wayland/meta-wayland-transaction.c";
+const EVENTS: usize = 1024;
+
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct Step {
+    action: u32,
+    transaction: u32,
+    target: i64,
+}
+
+type Replay = unsafe extern "C" fn(c_int, *const Step, usize, *mut u64) -> usize;
+
+// SAFETY: Linux dynamic loader signatures.
+unsafe extern "C" {
+    fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+fn archived(path: &str) -> String {
+    let output = Command::new("git")
+        .args(["show", &format!("{PIN}:{path}")])
+        .output()
+        .expect("read archived Mutter");
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).expect("UTF-8 archive")
+}
+
+fn function<'a>(source: &'a str, name: &str) -> &'a str {
+    let signature = format!("\n{name} (");
+    let body = source.find(&signature).expect(name);
+    let start = source[..body].rfind('\n').expect("return type");
+    let end = body + source[body..].find("\n}\n").expect("function end") + 3;
+    &source[start..end]
+}
+
+fn fixture() -> CString {
+    let old_compositor = archived(COMPOSITOR);
+    let old_transaction = archived(TRANSACTION);
+    let compositor = fs::read_to_string(format!("mutter/{COMPOSITOR}")).unwrap();
+    let transaction = fs::read_to_string(format!("mutter/{TRANSACTION}")).unwrap();
+    let mut capsule = HEADER.to_owned();
+
+    capsule.push_str(function(
+        &old_transaction,
+        "meta_wayland_transaction_get_target_presentation_time_us",
+    ));
+    let unblock = "meta_wayland_transaction_unblock_timed";
+    let legacy_unblock = "legacy_meta_wayland_transaction_unblock_timed";
+    capsule.push_str(&function(&old_transaction, unblock).replace(unblock, legacy_unblock));
+    capsule.push_str(
+        &function(&old_transaction, "has_dependencies")
+            .replace("has_dependencies", "legacy_has_dependencies"),
+    );
+    capsule.push_str(function(&old_compositor, "compare_transaction_times"));
+    let add = "meta_wayland_compositor_add_timed_transaction";
+    capsule.push_str(&function(&old_compositor, add).replace(add, &format!("legacy_{add}")));
+    capsule.push_str(
+        &function(
+            &old_compositor,
+            "clear_time_constraints_for_stage_view_transactions",
+        )
+        .replace(unblock, legacy_unblock),
+    );
+
+    let declarations = compositor
+        .split_once("#pragma GCC visibility push(hidden)\nGr8TimedTransactions")
+        .unwrap()
+        .1
+        .split_once("#pragma GCC visibility pop")
+        .unwrap()
+        .0;
+    capsule.push_str("\nGr8TimedTransactions");
+    capsule.push_str(declarations);
+    capsule.push_str(function(&transaction, unblock));
+    for name in [
+        add,
+        "meta_wayland_compositor_remove_timed_transaction",
+        "meta_wayland_compositor_has_timed_transaction",
+        "clear_time_constraints_for_transactions",
+    ] {
+        capsule.push_str(function(&compositor, name));
+    }
+    capsule.push_str(function(&transaction, "has_dependencies"));
+    capsule.push_str(DRIVER);
+
+    let directory = Path::new("build/wayland-timed-transactions-parity");
+    fs::create_dir_all(directory).unwrap();
+    let source = directory.join("fixture.c");
+    let library = directory.join("fixture.so");
+    fs::write(&source, capsule).unwrap();
+    let flags = Command::new("pkg-config")
+        .args(["--cflags", "--libs", "gobject-2.0"])
+        .output()
+        .unwrap();
+    assert!(flags.status.success());
+    let archive = std::env::var_os("GR8_WORKAREA_ARCHIVE")
+        .unwrap_or_else(|| "build/mutter/src/libgr8-workarea.a".into());
+    assert!(
+        Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args([
+                "-std=c17",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-parameter",
+                "-fPIC",
+                "-shared",
+                "-Wl,--exclude-libs,ALL,--gc-sections,-z,defs",
+            ])
+            .arg(source)
+            .arg(archive)
+            .args(
+                std::str::from_utf8(&flags.stdout)
+                    .unwrap()
+                    .split_whitespace()
+            )
+            .args(["-lm", "-o"])
+            .arg(&library)
+            .status()
+            .unwrap()
+            .success()
+    );
+    CString::new(library.as_os_str().as_encoded_bytes()).unwrap()
+}
+
+fn main() {
+    let path = fixture();
+    // SAFETY: Keep the loaded fixture live while calling its exports.
+    let library = unsafe { dlopen(path.as_ptr(), 2) };
+    assert!(!library.is_null());
+    // SAFETY: Both exported symbol names are terminated and the fixture remains loaded.
+    let (replay, verify) = unsafe {
+        (
+            dlsym(library, c"replay".as_ptr()),
+            dlsym(library, c"verify_directed".as_ptr()),
+        )
+    };
+    assert!(!replay.is_null() && !verify.is_null());
+    // SAFETY: The exports have these exact signatures.
+    let (replay, verify): (Replay, unsafe extern "C" fn()) =
+        unsafe { (std::mem::transmute(replay), std::mem::transmute(verify)) };
+    let deadlines = [1, 2, 2, 3, 5, i64::MAX];
+    let mut seed = 0x4abc_6dd8u32;
+    for case in 0..512 {
+        let steps: [Step; 64] = std::array::from_fn(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            Step {
+                action: (seed >> 28) % 7,
+                transaction: (seed >> 21) % 8,
+                target: deadlines[((seed >> 12) as usize) % deadlines.len()],
+            }
+        });
+        let mut expected = [0; EVENTS];
+        let mut actual = [0; EVENTS];
+        // SAFETY: The fixture accepts both fixed-size trace buffers and live steps.
+        unsafe {
+            let before = replay(0, steps.as_ptr(), steps.len(), expected.as_mut_ptr());
+            let after = replay(1, steps.as_ptr(), steps.len(), actual.as_mut_ptr());
+            assert_eq!(expected[..before], actual[..after], "schedule {case}");
+        }
+    }
+    // SAFETY: The directed case retains all fixture objects until dispatch ends.
+    unsafe { verify() };
+    // SAFETY: No exports are used after closing the fixture.
+    assert_eq!(unsafe { dlclose(library) }, 0);
+    println!(
+        "512 timed transaction schedules matched Mutter 51.1; equal-time order and reentry passed"
+    );
+}
+
+const HEADER: &str = r#"
+#include <glib-object.h>
+#include <stdint.h>
+
+typedef void ClutterStageView;
+typedef struct _Gr8TimedTransactions Gr8TimedTransactions;
+typedef struct { Gr8TimedTransactions *timed_transactions; } MetaWaylandCompositorPrivate;
+typedef struct {
+  GObject parent;
+  GQueue *timed_transactions;
+} MetaWaylandCompositor;
+typedef GObjectClass MetaWaylandCompositorClass;
+G_DEFINE_TYPE_WITH_PRIVATE (MetaWaylandCompositor, meta_wayland_compositor, G_TYPE_OBJECT)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaWaylandCompositor, g_object_unref)
+static void meta_wayland_compositor_init (MetaWaylandCompositor *object) {}
+static void meta_wayland_compositor_class_init (MetaWaylandCompositorClass *klass) {}
+
+typedef struct _MetaWaylandTransaction {
+  guint id;
+  MetaWaylandCompositor *compositor;
+  int64_t target_presentation_time_us;
+  GHashTable *buf_sources, *entries;
+} MetaWaylandTransaction;
+typedef struct {
+  struct { MetaWaylandTransaction *first_committed; } transaction;
+  gboolean fifo_barrier;
+} MetaWaylandSurface;
+typedef struct { gboolean fifo_wait; } MetaWaylandSurfaceState;
+typedef struct { MetaWaylandSurfaceState *state; } MetaWaylandTransactionEntry;
+typedef MetaWaylandSurface MetaSurfaceActor;
+#define CLUTTER_ACTOR(actor) (actor)
+
+static MetaSurfaceActor *meta_wayland_surface_get_actor (MetaWaylandSurface *surface) {
+  return surface;
+}
+static gboolean meta_surface_actor_is_effectively_obscured (MetaSurfaceActor *actor) {
+  return FALSE;
+}
+static gboolean clutter_actor_is_mapped (MetaSurfaceActor *actor) {
+  return TRUE;
+}
+
+static void meta_wayland_transaction_maybe_apply (MetaWaylandTransaction *transaction);
+"#;
+
+const DRIVER: &str = r#"
+enum { CAPACITY = 1024, TRANSACTIONS = 8 };
+enum { APPLY = 1, BLOCKED, RELEASED, WAITING };
+
+typedef struct { uint32_t action, transaction; int64_t target; } Step;
+typedef struct {
+  MetaWaylandCompositor *compositor;
+  gboolean port;
+  MetaWaylandTransaction slots[TRANSACTIONS];
+  MetaWaylandSurface surfaces[TRANSACTIONS];
+  MetaWaylandTransactionEntry entries[TRANSACTIONS];
+  MetaWaylandSurfaceState states[TRANSACTIONS];
+  uint64_t *events;
+  size_t count;
+  void (*during_apply) (MetaWaylandTransaction *);
+} Fixture;
+
+static Fixture *active;
+
+static Fixture *fixture_new (gboolean port, uint64_t *events) {
+  Fixture *f = g_new0 (Fixture, 1);
+  f->compositor = g_object_new (meta_wayland_compositor_get_type (), NULL);
+  MetaWaylandCompositorPrivate *priv = meta_wayland_compositor_get_instance_private (f->compositor);
+  priv->timed_transactions = gr8_timed_transactions_new ();
+  f->compositor->timed_transactions = g_queue_new ();
+  f->port = port;
+  f->events = events;
+  for (guint i = 0; i < TRANSACTIONS; i++) {
+    MetaWaylandTransaction *t = &f->slots[i];
+    t->id = i;
+    t->compositor = f->compositor;
+    t->entries = g_hash_table_new (NULL, NULL);
+    t->buf_sources = g_hash_table_new (NULL, NULL);
+    f->surfaces[i].transaction.first_committed = t;
+    f->entries[i].state = &f->states[i];
+    f->states[i].fifo_wait = TRUE;
+    g_hash_table_insert (t->entries, &f->surfaces[i], &f->entries[i]);
+  }
+  active = f;
+  return f;
+}
+
+static void fixture_free (Fixture *f) {
+  MetaWaylandCompositorPrivate *priv = meta_wayland_compositor_get_instance_private (f->compositor);
+  gr8_timed_transactions_free (priv->timed_transactions);
+  g_queue_free (f->compositor->timed_transactions);
+  g_object_unref (f->compositor);
+  for (guint i = 0; i < TRANSACTIONS; i++) {
+    g_hash_table_destroy (f->slots[i].entries);
+    g_hash_table_destroy (f->slots[i].buf_sources);
+  }
+  active = NULL;
+  g_free (f);
+}
+
+static void record (guint effect, guint slot) {
+  g_assert_cmpuint (active->count, <, CAPACITY);
+  active->events[active->count++] = ((uint64_t) effect << 32) | slot;
+}
+
+static gboolean is_waiting (Fixture *f, MetaWaylandTransaction *t) {
+  if (f->port)
+    return meta_wayland_compositor_has_timed_transaction (f->compositor, t);
+  return t->target_presentation_time_us != 0;
+}
+
+static void meta_wayland_transaction_maybe_apply (MetaWaylandTransaction *t) {
+  g_assert_false (is_waiting (active, t));
+  gboolean blocked = active->port ? has_dependencies (t) : legacy_has_dependencies (t);
+  record (blocked ? BLOCKED : APPLY, t->id);
+  if (active->during_apply)
+    active->during_apply (t);
+}
+
+static void set_fence (MetaWaylandTransaction *t, gboolean enabled) {
+  if (enabled)
+    g_hash_table_add (t->buf_sources, t);
+  else
+    g_hash_table_remove (t->buf_sources, t);
+}
+
+static void enqueue (Fixture *f, MetaWaylandTransaction *t, int64_t target) {
+  if (f->port) {
+    meta_wayland_compositor_add_timed_transaction (f->compositor, t, target);
+  } else {
+    if (!is_waiting (f, t))
+      t->target_presentation_time_us = target;
+    legacy_meta_wayland_compositor_add_timed_transaction (f->compositor, t);
+  }
+}
+
+static void release_at (Fixture *f, int64_t target) {
+  gboolean released = f->port ? clear_time_constraints_for_transactions (f->compositor, target) :
+    clear_time_constraints_for_stage_view_transactions (f->compositor, NULL, target);
+  record (RELEASED, !!released);
+}
+
+size_t replay (int port, const Step *steps, size_t count, uint64_t *events) {
+  Fixture *f = fixture_new (port, events);
+  release_at (f, INT64_MIN);
+  for (size_t i = 0; i < count; i++) {
+    const Step *step = &steps[i];
+    MetaWaylandTransaction *t = &f->slots[step->transaction];
+    switch (step->action) {
+      case 0: case 1: case 2: enqueue (f, t, step->target); break;
+      case 3: release_at (f, step->target); break;
+      case 4: set_fence (t, step->target % 2); break;
+      case 5: f->surfaces[step->transaction].fifo_barrier = step->target % 2; break;
+      default: record (WAITING, !!is_waiting (f, t)); break;
+    }
+  }
+  release_at (f, INT64_MAX);
+  release_at (f, INT64_MAX);
+  size_t used = f->count;
+  fixture_free (f);
+  return used;
+}
+
+static void replace_during_apply (MetaWaylandTransaction *t) {
+  g_assert_cmpuint (t->id, ==, 2);
+  active->during_apply = NULL;
+  meta_wayland_compositor_remove_timed_transaction (active->compositor, &active->slots[1]);
+  enqueue (active, t, 80);
+  enqueue (active, &active->slots[3], 40);
+}
+
+void verify_directed (void) {
+  uint64_t events[CAPACITY];
+  for (guint port = 0; port < 2; port++) {
+    Fixture *f = fixture_new (port, events);
+    g_assert_false (is_waiting (f, &f->slots[0]));
+    enqueue (f, &f->slots[1], 40);
+    enqueue (f, &f->slots[2], 40);
+    enqueue (f, &f->slots[2], 10);
+    set_fence (&f->slots[1], TRUE);
+    f->surfaces[2].fifo_barrier = TRUE;
+    release_at (f, 39);
+    release_at (f, 40);
+    g_assert_cmpuint (f->count, ==, 4);
+    g_assert_cmpuint (events[0], ==, (uint64_t) RELEASED << 32);
+    g_assert_cmpuint (events[1], ==, ((uint64_t) BLOCKED << 32) | 2);
+    g_assert_cmpuint (events[2], ==, ((uint64_t) BLOCKED << 32) | 1);
+    g_assert_cmpuint (events[3], ==, ((uint64_t) RELEASED << 32) | 1);
+    g_assert_false (is_waiting (f, &f->slots[1]));
+    g_assert_false (is_waiting (f, &f->slots[2]));
+    set_fence (&f->slots[1], FALSE);
+    f->surfaces[2].fifo_barrier = FALSE;
+    meta_wayland_transaction_maybe_apply (&f->slots[1]);
+    meta_wayland_transaction_maybe_apply (&f->slots[2]);
+    g_assert_cmpuint (events[4], ==, ((uint64_t) APPLY << 32) | 1);
+    g_assert_cmpuint (events[5], ==, ((uint64_t) APPLY << 32) | 2);
+    fixture_free (f);
+  }
+
+  Fixture *f = fixture_new (TRUE, events);
+  enqueue (f, &f->slots[1], 40);
+  enqueue (f, &f->slots[2], 40);
+  f->during_apply = replace_during_apply;
+  release_at (f, 40);
+  g_assert_cmpuint (f->count, ==, 3);
+  g_assert_cmpuint (events[0], ==, ((uint64_t) APPLY << 32) | 2);
+  g_assert_cmpuint (events[1], ==, ((uint64_t) APPLY << 32) | 3);
+  g_assert_true (is_waiting (f, &f->slots[2]));
+  g_assert_false (is_waiting (f, &f->slots[1]));
+  release_at (f, 80);
+  g_assert_cmpuint (events[3], ==, ((uint64_t) APPLY << 32) | 2);
+  fixture_free (f);
+}
+"#;

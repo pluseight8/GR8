@@ -695,6 +695,17 @@ registration before that effect and preserves any replacement registered
 during dispatch. The inherited barrier functions match Mutter 51.1 and
 maintained `gnome-51` at `a9b9d117e9`.
 
+Rust owns the compositor's timed transaction queue and each registered
+deadline. It rejects duplicate registrations and releases equal
+timestamps newest first, matching GLib's sorted queue. Rust detaches a
+due entry before native reconsideration, which can apply and free the
+transaction. Pending transactions withdraw before teardown. Native
+frame scheduling starts after publishing committed surface links, and
+FIFO and buffer fences still gate native application. The
+`gnome-51` revision `a9b9d117e9` adds a separate default-idle fallback
+source for missed frame updates. GR8 retains Mutter 51.1's before-update
+trigger for this migration.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1352,7 +1363,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 19176 | 220019 | 8.02% |
+| Mutter core and backends | 19289 | 220027 | 8.06% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

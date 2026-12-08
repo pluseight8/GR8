@@ -55,7 +55,14 @@ void                    meta_wayland_compositor_remove_presentation_feedback_sur
                                                                                       MetaWaylandSurface    *surface);
 
 void                    meta_wayland_compositor_add_timed_transaction (MetaWaylandCompositor  *compositor,
-                                                                       MetaWaylandTransaction *transaction);
+                                                                       MetaWaylandTransaction *transaction,
+                                                                       int64_t                 target_time_us);
+
+void                    meta_wayland_compositor_remove_timed_transaction (MetaWaylandCompositor  *compositor,
+                                                                          MetaWaylandTransaction *transaction);
+
+gboolean                meta_wayland_compositor_has_timed_transaction (MetaWaylandCompositor  *compositor,
+                                                                      MetaWaylandTransaction *transaction);
 
 void                    meta_wayland_compositor_add_barrier_surface (MetaWaylandCompositor *compositor,
                                                                      MetaWaylandSurface    *surface);

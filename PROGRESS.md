@@ -561,6 +561,9 @@
   handling.
 - Rust owns compositor FIFO barrier membership and ordered release.
   Native actor and transaction adapters retain the pinned release policy.
+- Rust owns timed transaction membership, ordering and deadlines. It
+  detaches due entries before native apply. The maintained deadline
+  fallback source remains a separate upstream integration.
 - The next slice is the compositor's frame callback deadline sources
   and their stage-view lifetime.
 
@@ -569,7 +572,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.02% |
+| Mutter core and backends | 8.06% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

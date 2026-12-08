@@ -830,6 +830,16 @@ registrations created while reconsidering an eligible surface. The
 paired native presentation probe sets a FIFO barrier on the first
 buffer commit and waits for it on the next commit.
 
+## Timed Wayland transactions
+
+The [timed transaction probe](checks/wayland-timed-transactions-parity.rs)
+compares 512 schedules with the archived Mutter 51.1 compositor and
+transaction release code linked to GLib. Directed cases check the
+deadline boundary, newest-first order for equal timestamps, duplicate
+registration, and continued FIFO or fence blocking after timed release.
+A GR8-only dispatch case checks withdrawal and replacement during the
+native apply effect.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the

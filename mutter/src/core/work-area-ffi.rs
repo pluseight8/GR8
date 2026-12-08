@@ -33,6 +33,8 @@ mod wayland_output_index;
 mod pending_configurations;
 #[path = "../wayland/presentation-queue.rs"]
 mod presentation_queue;
+#[path = "../wayland/timed-transactions.rs"]
+mod timed_transactions;
 #[path = "../wayland/xdg-foreign-exports.rs"]
 mod xdg_foreign_exports;
 #[path = "../wayland/xdg-foreign-imports.rs"]
