@@ -9,7 +9,7 @@ use std::{
 
 const PIN: &str = "9134e3a58";
 const SOURCE: &str = "src/wayland/meta-wayland-transaction.c";
-const FUNCTIONS: &[&str] = &[
+const ARCHIVED_ADAPTERS: &[&str] = &[
     "meta_wayland_transaction_dma_buf_dispatch",
     "ensure_buf_sources",
     "meta_wayland_transaction_add_dma_buf_source",
@@ -42,10 +42,10 @@ fn fixture() -> CString {
         .expect("end of buffer source declarations");
     capsule.push_str(declarations);
 
-    for name in FUNCTIONS {
+    for name in ARCHIVED_ADAPTERS {
         let mut code =
             function(&archived, name).replace("MetaWaylandTransaction", "LegacyTransaction");
-        for symbol in FUNCTIONS
+        for symbol in ARCHIVED_ADAPTERS
             .iter()
             .copied()
             .chain(["meta_wayland_transaction_maybe_apply"])
@@ -54,10 +54,32 @@ fn fixture() -> CString {
         }
         capsule.push_str(&code);
     }
-    for name in FUNCTIONS
-        .iter()
-        .filter(|name| **name != "ensure_buf_sources")
-    {
+    let (_, condition) = function(&archived, "meta_wayland_transaction_commit")
+        .split_once("          if (")
+        .expect("archived commit fence condition");
+    let (condition, _) = condition
+        .split_once(")\n            maybe_apply = FALSE;")
+        .expect("end of archived commit fence condition");
+    let condition = condition
+        .replace("entry->state->drm_syncobj.acquire", "acquire")
+        .replace(
+            "meta_wayland_transaction_add_drm_syncobj_source",
+            "legacy_meta_wayland_transaction_add_drm_syncobj_source",
+        )
+        .replace(
+            "meta_wayland_transaction_add_dma_buf_source",
+            "legacy_meta_wayland_transaction_add_dma_buf_source",
+        );
+    capsule.push_str(&format!(
+        "\nstatic gboolean legacy_admit (LegacyTransaction *transaction,\n\
+                                           MetaWaylandBuffer *buffer,\n\
+                                           MetaWaylandSyncPoint *acquire) {{\n\
+          return {condition};\n}}\n"
+    ));
+    for name in [
+        "meta_wayland_transaction_dma_buf_dispatch",
+        "meta_wayland_transaction_admit_buffer_source",
+    ] {
         capsule.push_str(function(&current, name));
     }
     capsule.push_str(DRIVER);
@@ -162,10 +184,12 @@ const HEADER: &str = r#"
 enum { NUM_BUFFERS = 8 };
 typedef struct _Gr8BufferSources Gr8BufferSources;
 typedef struct { guint index; gboolean implicit; gboolean explicit; } MetaWaylandBuffer;
-typedef struct { gpointer timeline; uint64_t sync_point; } MetaWaylandSyncPoint;
+typedef void MetaWaylandSyncobjTimeline;
+typedef struct { MetaWaylandSyncobjTimeline *timeline; uint64_t sync_point; } MetaWaylandSyncPoint;
 typedef struct { GHashTable *buf_sources; } LegacyTransaction;
 typedef struct { Gr8BufferSources *buf_sources; } MetaWaylandTransaction;
 typedef void (*Dispatch) (MetaWaylandBuffer *, gpointer);
+typedef Dispatch MetaWaylandDmaBufSourceDispatch;
 
 typedef struct {
   GSource base;
@@ -186,11 +210,15 @@ typedef struct {
   guint delivering;
   gboolean fail_attach;
   gboolean close_on_reconsider;
+  gboolean reenter_explicit;
 } Fixture;
 static Fixture *active;
 
 static void meta_wayland_transaction_maybe_apply (MetaWaylandTransaction *transaction);
 static void legacy_meta_wayland_transaction_maybe_apply (LegacyTransaction *transaction);
+static gboolean meta_wayland_transaction_admit_buffer_source (MetaWaylandTransaction *transaction,
+                                                               MetaWaylandBuffer *buffer,
+                                                               MetaWaylandSyncPoint *acquire);
 
 static gboolean dispatch (GSource *base, GSourceFunc callback, gpointer data) {
   BufferSource *source = (BufferSource *) base;
@@ -238,6 +266,10 @@ static GSource *meta_wayland_drm_syncobj_create_source (MetaWaylandBuffer *buffe
   g_assert_true (timeline == buffer);
   g_assert_cmpuint (sync_point, ==, 100 + buffer->index);
   g_string_append_printf (active->trace, "X%u;", buffer->index);
+  if (active->reenter_explicit) {
+    active->reenter_explicit = FALSE;
+    g_assert_true (meta_wayland_transaction_admit_buffer_source (transaction, buffer, NULL));
+  }
   return buffer->explicit ? create_source (buffer, callback, transaction, TRUE) : NULL;
 }
 
@@ -316,14 +348,10 @@ static gchar *finish (void) {
 static gboolean add (guint index, gboolean explicit) {
   MetaWaylandBuffer *buffer = &active->buffers[index];
   MetaWaylandSyncPoint acquire = { buffer, 100 + index };
-  if (active->port) {
-    if (explicit)
-      return meta_wayland_transaction_add_drm_syncobj_source (&active->current, buffer, &acquire);
-    return meta_wayland_transaction_add_dma_buf_source (&active->current, buffer);
-  }
-  if (explicit)
-    return legacy_meta_wayland_transaction_add_drm_syncobj_source (&active->original, buffer, &acquire);
-  return legacy_meta_wayland_transaction_add_dma_buf_source (&active->original, buffer);
+  if (active->port)
+    return meta_wayland_transaction_admit_buffer_source (&active->current, buffer,
+                                                         explicit ? &acquire : NULL);
+  return legacy_admit (&active->original, buffer, explicit ? &acquire : NULL);
 }
 
 static void fire (GSource *source) {
@@ -372,15 +400,12 @@ gchar *replay (guint seed, gboolean port) {
       g_string_append_printf (active->trace, "i:%d;", add (index, FALSE));
       break;
     case 5:
+      buffer->implicit = FALSE;
       g_string_append_printf (active->trace, "x:%d;", add (index, TRUE));
       break;
-    default: {
-      gboolean admitted = add (index, TRUE);
-      if (!admitted)
-        admitted = add (index, FALSE);
-      g_string_append_printf (active->trace, "a:%d;", admitted);
+    default:
+      g_string_append_printf (active->trace, "a:%d;", add (index, TRUE));
       break;
-    }
     }
     snapshot ();
   }
@@ -388,6 +413,15 @@ gchar *replay (guint seed, gboolean port) {
 }
 
 void verify_lifetime (void) {
+  init (TRUE);
+  g_assert_false (meta_wayland_transaction_admit_buffer_source (&active->current, NULL, NULL));
+  active->buffers[0].implicit = TRUE;
+  active->reenter_explicit = TRUE;
+  g_assert_false (add (0, TRUE));
+  g_assert_true (contains (&active->buffers[0]));
+  g_assert_cmpstr (active->trace->str, ==, "X0;I0;+0;");
+  g_free (finish ());
+
   init (TRUE);
   active->buffers[0].explicit = TRUE;
   active->fail_attach = TRUE;
