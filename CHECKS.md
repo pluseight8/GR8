@@ -923,6 +923,11 @@ changed specifications, table order, lookup and retirement order. The
 fixture dispatches real GLib sources in a private thread-default context
 and advances their ready time. A GR8-only case closes the owner with
 pending timers and verifies that the output and sources are released.
+Two further GR8 cases inject a nested rebuild at global creation and in
+a GObject weak notification during update. They verify that the newer
+table stays visible, stale monitor work stops, and both detached tables
+release their outputs. The fixture models the synchronous callbacks in a
+private GLib context.
 
 ## Wayland presentation frame sequence
 

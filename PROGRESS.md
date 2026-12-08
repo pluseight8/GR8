@@ -547,7 +547,8 @@
   roles. Native pending lists hand off their existing intrusive nodes.
 - Rust owns the compositor's Wayland output index and timed hotplug
   retirement. The archive comparison includes GLib source dispatch and
-  cancellation. It and the paired native fixtures await hosted verification.
+  cancellation. Its rebuild generation preserves the published table
+  when an in-process callback applies a newer topology during assembly.
 - Rust owns pending buffer scale and transform, their applied snapshot,
   and committed scale for Wayland surfaces and subsurfaces.
 - Next action: migrate adjacent Wayland output observations while keeping

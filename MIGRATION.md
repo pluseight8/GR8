@@ -717,8 +717,12 @@ install the new table before emitting retirement signals for removed
 outputs. Each retired table has the original ten-second once source on
 the thread-default main context. GR8 cancels pending sources and releases
 their globals before the Wayland display is destroyed. Native readers
-borrow the active table through a private inline accessor. The affected
-paths match maintained `gnome-51` at `a9b9d117e9`.
+borrow the active table through a private inline accessor. An output
+rebuild keeps its generation across native effects. A synchronous
+replacement publishes immediately, and the superseded rebuild stops
+reading monitor state and retires its detached tables. A new output
+captures its monitor snapshot before announcing the global. The original
+rebuild and its adapters match maintained `gnome-51` at `a9b9d117e9`.
 
 Rust owns the per-surface presentation sequence and encodes presented
 frame metadata. It preserves per-output frame deduplication, hardware
@@ -1319,7 +1323,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 18710 | 220023 | 7.84% |
+| Mutter core and backends | 18729 | 220024 | 7.84% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

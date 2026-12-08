@@ -73,6 +73,7 @@ struct Retirement {
 struct OutputIndex {
     // The private compositor header lends C readers this prefix only.
     active: Cell<Table>,
+    rebuild_generation: Cell<u64>,
     retired: RefCell<Vec<Retirement>>,
 }
 
@@ -154,6 +155,7 @@ unsafe fn defer_retirement(
 extern "C" fn gr8_wayland_output_index_new() -> *const OutputIndex {
     Rc::into_raw(Rc::new(OutputIndex {
         active: Cell::new(ptr::null_mut()),
+        rebuild_generation: Cell::new(0),
         retired: RefCell::new(Vec::new()),
     }))
 }
@@ -173,6 +175,8 @@ unsafe extern "C" fn gr8_wayland_output_index_update(
         Rc::increment_strong_count(index);
         Rc::from_raw(index)
     };
+    let generation = index.rebuild_generation.get().wrapping_add(1);
+    index.rebuild_generation.set(generation);
     let mut inputs = Vec::new();
     while let Some(node) = unsafe { monitors.as_ref() } {
         // SAFETY: The manager retains its monitor list during collection.
@@ -191,32 +195,47 @@ unsafe extern "C" fn gr8_wayland_output_index_update(
     };
     let previous = index.active.replace(ptr::null_mut());
     for monitor in inputs {
-        // SAFETY: Each input keeps the monitor live until its iteration ends.
-        unsafe {
-            let spec = (services.spec)(monitor);
-            if (services.is_active)(monitor) != 0 {
-                let mut key = ptr::null_mut();
-                let mut output = ptr::null_mut();
-                if previous.is_null()
-                    || g_hash_table_steal_extended(previous, spec, &mut key, &mut output) == 0
-                {
-                    key = (services.clone_spec)(spec);
-                    output = (services.create)(compositor, monitor);
+        if index.rebuild_generation.get() == generation {
+            // SAFETY: Each input pins its monitor. Only the current rebuild
+            // consults monitor topology before running the native effects.
+            unsafe {
+                let spec = (services.spec)(monitor);
+                if (services.is_active)(monitor) != 0 {
+                    let mut key = ptr::null_mut();
+                    let mut output = ptr::null_mut();
+                    if previous.is_null()
+                        || g_hash_table_steal_extended(previous, spec, &mut key, &mut output) == 0
+                    {
+                        key = (services.clone_spec)(spec);
+                        output = (services.create)(compositor, monitor);
+                    }
+                    if index.rebuild_generation.get() == generation {
+                        (services.update)(output, monitor);
+                    }
+                    g_hash_table_insert(next, key, output);
                 }
-                (services.update)(output, monitor);
-                g_hash_table_insert(next, key, output);
             }
-            g_object_unref(monitor);
         }
+        // SAFETY: This releases the reference acquired during collection.
+        unsafe { g_object_unref(monitor) };
     }
 
-    index.active.set(next);
-    if !previous.is_null() {
-        // SAFETY: The new table is public before any retirement signal. A nested
-        // monitor update works on its own active table, not this detached batch.
-        unsafe { g_hash_table_foreach(previous, services.make_inert, ptr::null_mut()) };
+    let superseded = index.rebuild_generation.get() != generation;
+    if !superseded {
+        index.active.set(next);
+    }
+    for table in [
+        superseded.then_some(next),
+        (!previous.is_null()).then_some(previous),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        // SAFETY: The current table is public before retirement. These
+        // detached tables each own distinct outputs and never become active.
+        unsafe { g_hash_table_foreach(table, services.make_inert, ptr::null_mut()) };
         // SAFETY: Transfer the detached table into its own one-shot source.
-        unsafe { defer_retirement(&index, compositor, previous, services.timer) };
+        unsafe { defer_retirement(&index, compositor, table, services.timer) };
     }
 }
 

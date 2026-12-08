@@ -538,11 +538,13 @@ meta_wayland_output_new (MetaWaylandCompositor *compositor,
 
   wayland_output = g_object_new (META_TYPE_WAYLAND_OUTPUT, NULL);
   wayland_output->compositor = compositor;
+
+  /* Snapshot the monitor before advertising the global to protocol observers. */
+  meta_wayland_output_set_monitor (wayland_output, monitor);
   wayland_output->global = wl_global_create (compositor->wayland_display,
                                              &wl_output_interface,
                                              META_WL_OUTPUT_VERSION,
                                              wayland_output, bind_output);
-  meta_wayland_output_set_monitor (wayland_output, monitor);
 
   return wayland_output;
 }

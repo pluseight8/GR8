@@ -139,18 +139,22 @@ fn main() {
             g_free(original.cast());
             g_free(candidate.cast());
         }
-        let verify = dlsym(library, c"check_timer_shutdown".as_ptr());
-        assert!(!verify.is_null());
-        let verify: unsafe extern "C" fn() = mem::transmute(verify);
-        verify();
+        for name in [c"check_timer_shutdown", c"check_prepublication_reentry"] {
+            let verify = dlsym(library, name.as_ptr());
+            assert!(!verify.is_null());
+            let verify: unsafe extern "C" fn() = mem::transmute(verify);
+            verify();
+        }
         assert_eq!(dlclose(library), 0);
     }
-    println!("128 output index sequences and nested hotplug matched Mutter 51.1; shutdown passed");
+    println!("128 output index sequences and nested hotplug matched Mutter 51.1");
+    println!("Rust output index passed shutdown and two prepublication reentry cases");
 }
 
 const HEAD: &str = r#"
 #include <glib-object.h>
 #include <stdarg.h>
+#include <string.h>
 typedef struct _MetaWaylandCompositor MetaWaylandCompositor;
 typedef GObject MetaWaylandOutput;
 typedef GObject MetaMonitor;
@@ -180,10 +184,21 @@ static guint next_id;
 static guint living;
 static gboolean candidate;
 static gboolean reenter;
+static gboolean reenter_on_create;
+static GObject *mode_to_release;
 static MetaWaylandCompositor *current;
 static MetaMonitorManager manager;
 static MetaMonitor *nested_monitor;
 static void (*rebuild) (MetaWaylandCompositor *, MetaMonitorManager *);
+
+static void rebuild_with_nested_monitor (void) {
+  g_clear_list (&manager.monitors, NULL);
+  manager.monitors = g_list_prepend (NULL, nested_monitor);
+  rebuild (current, &manager);
+}
+static void mode_released (gpointer data, GObject *expired) {
+  rebuild_with_nested_monitor ();
+}
 
 G_GNUC_PRINTF (1, 2)
 static void note (const char *format, ...) {
@@ -220,20 +235,23 @@ static MetaWaylandOutput *meta_wayland_output_new (MetaWaylandCompositor *compos
   g_object_set_data (output, "id", GUINT_TO_POINTER (next_id));
   g_object_weak_ref (output, output_released, GUINT_TO_POINTER (next_id));
   note ("create %u for %u;", next_id, info (monitor)->id);
+  if (reenter_on_create) {
+    reenter_on_create = FALSE;
+    rebuild_with_nested_monitor ();
+  }
   return output;
 }
 static void wayland_output_update_for_output (MetaWaylandOutput *output, MetaMonitor *monitor) {
   g_assert_null (peek ());
   note ("update %u for %u;", output_id (output), info (monitor)->id);
+  g_clear_object (&mode_to_release);
 }
 static void make_output_inert (gpointer key, gpointer value, gpointer data) {
   g_assert_nonnull (peek ());
   note ("inert %u with %u active;", output_id (value), g_hash_table_size (peek ()));
   if (reenter) {
     reenter = FALSE;
-    g_clear_list (&manager.monitors, NULL);
-    manager.monitors = g_list_prepend (NULL, nested_monitor);
-    rebuild (current, &manager);
+    rebuild_with_nested_monitor ();
   }
 }
 static GSource *fixture_timer (guint interval) {
@@ -271,6 +289,7 @@ static void start (gboolean port) {
   next_id = 0;
   living = 0;
   reenter = FALSE;
+  reenter_on_create = FALSE;
   current = g_object_new (fixture_compositor_get_type (), NULL);
   if (port)
     current->output_index = gr8_wayland_output_index_new ();
@@ -338,6 +357,59 @@ char *run_output_index (guint seed, gboolean port) {
   g_main_context_pop_thread_default (context);
   g_main_context_unref (context);
   return g_string_free (trace, FALSE);
+}
+
+void check_prepublication_reentry (void) {
+  MonitorInfo infos[] = {
+    { {"A", "g", "p", "one"}, TRUE, 1 }, { {"B", "g", "p", "two"}, TRUE, 2 },
+    { {"C", "g", "p", "three"}, TRUE, 3 }, { {"D", "g", "p", "four"}, TRUE, 4 },
+  };
+  MetaMonitor *monitors[G_N_ELEMENTS (infos)];
+  GMainContext *context = g_main_context_new ();
+  g_main_context_push_thread_default (context);
+  for (guint i = 0; i < G_N_ELEMENTS (infos); i++) {
+    monitors[i] = g_object_new (G_TYPE_OBJECT, NULL);
+    g_object_set_data (monitors[i], "monitor", &infos[i]);
+  }
+
+  for (guint during_create = 0; during_create <= 1; during_create++) {
+    start (TRUE);
+    nested_monitor = monitors[3];
+    manager.monitors = g_list_append (NULL, monitors[0]);
+    if (during_create) {
+      reenter_on_create = TRUE;
+    } else {
+      manager.monitors = g_list_append (manager.monitors, monitors[1]);
+      rebuild (current, &manager);
+      manager.monitors = g_list_remove (manager.monitors, monitors[1]);
+      mode_to_release = g_object_new (G_TYPE_OBJECT, NULL);
+      g_object_weak_ref (mode_to_release, mode_released, NULL);
+    }
+    manager.monitors = g_list_append (manager.monitors, monitors[2]);
+    g_string_truncate (trace, 0);
+    rebuild (current, &manager);
+
+    g_assert_cmpuint (g_hash_table_size (peek ()), ==, 1);
+    g_assert_nonnull (meta_wayland_outputs_lookup (current, &infos[3].spec));
+    g_assert_null (meta_wayland_outputs_lookup (current, &infos[0].spec));
+    g_assert_null (strstr (trace->str, "spec 3;"));
+    if (during_create)
+      g_assert_null (strstr (trace->str, "update 1 for 1;"));
+    else
+      g_assert_nonnull (strstr (trace->str, "update 1 for 1;"));
+
+    g_assert_cmpuint (living, ==, during_create ? 2 : 3);
+    while (g_main_context_iteration (context, FALSE))
+      ;
+    g_assert_cmpuint (living, ==, 1);
+    finish ();
+    g_string_free (trace, TRUE);
+  }
+
+  for (guint i = 0; i < G_N_ELEMENTS (monitors); i++)
+    g_object_unref (monitors[i]);
+  g_main_context_pop_thread_default (context);
+  g_main_context_unref (context);
 }
 
 void check_timer_shutdown (void) {
