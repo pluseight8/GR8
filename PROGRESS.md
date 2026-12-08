@@ -2,10 +2,9 @@
 
 ## Current checkpoint
 
-- Previous hosted-green checkpoint: `bd9b504418207e03e6016f88035aa6e8c4eaf8f5`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48052655114)
-  passed both jobs for committed surface chains, buffer sources,
-  transaction retirement and native readiness dispatch.
+- Previous hosted-green checkpoint: `f3cb51970b8baaa81ec829b0d2c8f750f3c88c05`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48057630129)
+  passed both jobs for pending schedule, sync points, regions and attachments.
 - Display State Ownership is the active stage. Window and workspace
   lifecycle work continues at the display, compositor and shell boundaries.
 - Completed: workspace manager layout and three generations, work-area cache
@@ -590,6 +589,9 @@
 - Rust owns pending Wayland buffer attachment references, destruction
   observation, texture transfer and offsets. Native buffer import and
   use-count actions remain at the protocol and transaction boundary.
+- Rust owns pending subsurface placement order and each operation's
+  child and anchor references. The comparator and paired native
+  subsurface tests are configured in CI.
 - Continue pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
@@ -597,7 +599,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.70% |
+| Mutter core and backends | 8.74% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

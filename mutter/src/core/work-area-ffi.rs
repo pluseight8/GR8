@@ -35,6 +35,8 @@ mod wayland_output_index;
 mod pending_attachment;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
+#[path = "../wayland/pending-subsurface-placements.rs"]
+mod pending_subsurface_placements;
 #[path = "../wayland/pending-sync-points.rs"]
 mod pending_sync_points;
 #[path = "../wayland/presentation-queue.rs"]

@@ -436,8 +436,6 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
 
   gr8_pending_viewport_reset (&state->viewport);
 
-  state->subsurface_placement_ops = NULL;
-
   state->has_new_premult = FALSE;
   state->has_new_coeffs = FALSE;
   state->has_new_chroma_loc = FALSE;
@@ -480,9 +478,7 @@ meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
   wl_list_for_each_safe (cb, next, &state->frame_callback_list, link)
     wl_resource_destroy (cb->resource);
 
-  if (state->subsurface_placement_ops)
-    g_slist_free_full (state->subsurface_placement_ops,
-                       (GDestroyNotify) meta_wayland_subsurface_destroy_placement_op);
+  gr8_pending_subsurface_placements_clear (&state->subsurface_placement_ops);
 
   meta_wayland_surface_state_discard_presentation_feedback (state);
 }
@@ -513,21 +509,8 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
   gr8_pending_buffer_mapping_merge (&from->buffer_mapping, &to->buffer_mapping);
   gr8_pending_viewport_merge (&from->viewport, &to->viewport);
 
-  if (from->subsurface_placement_ops != NULL)
-    {
-      if (to->subsurface_placement_ops != NULL)
-        {
-          to->subsurface_placement_ops =
-            g_slist_concat (to->subsurface_placement_ops,
-                            from->subsurface_placement_ops);
-        }
-      else
-        {
-          to->subsurface_placement_ops = from->subsurface_placement_ops;
-        }
-
-      from->subsurface_placement_ops = NULL;
-    }
+  gr8_pending_subsurface_placements_merge (&from->subsurface_placement_ops,
+                                          &to->subsurface_placement_ops);
 
   gr8_pending_schedule_merge (&from->schedule, &to->schedule);
 
@@ -589,6 +572,7 @@ meta_wayland_surface_state_init (MetaWaylandSurfaceState *state)
   gr8_pending_viewport_init (&state->viewport);
   gr8_pending_schedule_init (&state->schedule);
   gr8_pending_sync_points_init (&state->sync_points);
+  gr8_pending_subsurface_placements_init (&state->subsurface_placement_ops);
   meta_wayland_surface_state_set_default (state);
 }
 
@@ -621,50 +605,53 @@ meta_wayland_surface_discard_presentation_feedback (MetaWaylandSurface *surface)
     }
 }
 
+static void
+apply_subsurface_placement (gpointer                                 context,
+                            const MetaWaylandSubsurfacePlacementOp *op)
+{
+  MetaWaylandSurface *parent = context;
+  MetaWaylandSurface *surface = op->surface;
+  GNode *sibling_node;
+
+  if (!op->sibling)
+    {
+      surface->applied_state.parent = NULL;
+      meta_wayland_surface_set_main_monitor (surface, NULL);
+      return;
+    }
+
+  surface->applied_state.parent = parent;
+
+  g_node_unlink (surface->applied_state.subsurface_branch_node);
+
+  if (op->sibling == parent)
+    sibling_node = parent->applied_state.subsurface_leaf_node;
+  else
+    sibling_node = op->sibling->applied_state.subsurface_branch_node;
+
+  switch (op->placement)
+    {
+    case META_WAYLAND_SUBSURFACE_PLACEMENT_ABOVE:
+      g_node_insert_after (parent->applied_state.subsurface_branch_node,
+                           sibling_node,
+                           surface->applied_state.subsurface_branch_node);
+      break;
+    case META_WAYLAND_SUBSURFACE_PLACEMENT_BELOW:
+      g_node_insert_before (parent->applied_state.subsurface_branch_node,
+                            sibling_node,
+                            surface->applied_state.subsurface_branch_node);
+      break;
+    }
+
+  meta_wayland_surface_set_main_monitor (surface, parent->main_monitor);
+}
+
 void
 meta_wayland_surface_apply_placement_ops (MetaWaylandSurface      *parent,
                                           MetaWaylandSurfaceState *state)
 {
-  GSList *l;
-
-  for (l = state->subsurface_placement_ops; l; l = l->next)
-    {
-      MetaWaylandSubsurfacePlacementOp *op = l->data;
-      MetaWaylandSurface *surface = op->surface;
-      GNode *sibling_node;
-
-      if (!op->sibling)
-        {
-          surface->applied_state.parent = NULL;
-          meta_wayland_surface_set_main_monitor (surface, NULL);
-          continue;
-        }
-
-      surface->applied_state.parent = parent;
-
-      g_node_unlink (surface->applied_state.subsurface_branch_node);
-
-      if (op->sibling == parent)
-        sibling_node = parent->applied_state.subsurface_leaf_node;
-      else
-        sibling_node = op->sibling->applied_state.subsurface_branch_node;
-
-      switch (op->placement)
-        {
-        case META_WAYLAND_SUBSURFACE_PLACEMENT_ABOVE:
-          g_node_insert_after (parent->applied_state.subsurface_branch_node,
-                               sibling_node,
-                               surface->applied_state.subsurface_branch_node);
-          break;
-        case META_WAYLAND_SUBSURFACE_PLACEMENT_BELOW:
-          g_node_insert_before (parent->applied_state.subsurface_branch_node,
-                                sibling_node,
-                                surface->applied_state.subsurface_branch_node);
-          break;
-        }
-
-      meta_wayland_surface_set_main_monitor (surface, parent->main_monitor);
-    }
+  gr8_pending_subsurface_placements_visit (&state->subsurface_placement_ops,
+                                          parent, apply_subsurface_placement);
 }
 
 static int
@@ -919,7 +906,7 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
         }
     }
 
-  if (state->subsurface_placement_ops)
+  if (gr8_pending_subsurface_placements_has_pending (&state->subsurface_placement_ops))
     meta_wayland_surface_notify_subsurface_state_changed (surface);
 
   /* If we need to hold the newly attached buffer, drop its reference from the

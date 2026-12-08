@@ -209,7 +209,7 @@ meta_wayland_transaction_apply (MetaWaylandTransaction   *transaction,
       entry = meta_wayland_transaction_get_entry (transaction, surface);
       meta_wayland_transaction_apply_subsurface_position (surface, entry);
 
-      if (entry->state && entry->state->subsurface_placement_ops)
+      if (entry->state)
         meta_wayland_surface_apply_placement_ops (surface, entry->state);
     }
 
@@ -378,20 +378,23 @@ meta_wayland_transaction_add_drm_syncobj_source (MetaWaylandTransaction *transac
 }
 
 static void
+ensure_placement_surfaces (gpointer                                 context,
+                           const MetaWaylandSubsurfacePlacementOp *op)
+{
+  MetaWaylandTransaction *transaction = context;
+
+  meta_wayland_transaction_ensure_entry (transaction, op->surface);
+
+  if (op->sibling)
+    meta_wayland_transaction_ensure_entry (transaction, op->sibling);
+}
+
+static void
 meta_wayland_transaction_add_placement_surfaces (MetaWaylandTransaction  *transaction,
                                                  MetaWaylandSurfaceState *state)
 {
-  GSList *l;
-
-  for (l = state->subsurface_placement_ops; l; l = l->next)
-    {
-      MetaWaylandSubsurfacePlacementOp *op = l->data;
-
-      meta_wayland_transaction_ensure_entry (transaction, op->surface);
-
-      if (op->sibling)
-        meta_wayland_transaction_ensure_entry (transaction, op->sibling);
-    }
+  gr8_pending_subsurface_placements_visit (&state->subsurface_placement_ops,
+                                          transaction, ensure_placement_surfaces);
 }
 
 void
@@ -428,7 +431,7 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
                   meta_wayland_transaction_add_dma_buf_source (transaction, buffer)))
             maybe_apply = FALSE;
 
-          if (entry->state->subsurface_placement_ops)
+          if (gr8_pending_subsurface_placements_has_pending (&entry->state->subsurface_placement_ops))
             {
               if (!placement_states)
                 placement_states = g_ptr_array_new ();
@@ -535,8 +538,7 @@ meta_wayland_transaction_add_placement_op (MetaWaylandTransaction           *tra
     entry->state = meta_wayland_surface_state_new ();
 
   state = entry->state;
-  state->subsurface_placement_ops =
-    g_slist_append (state->subsurface_placement_ops, op);
+  gr8_pending_subsurface_placements_push (&state->subsurface_placement_ops, *op);
 }
 
 void
