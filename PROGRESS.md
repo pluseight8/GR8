@@ -570,8 +570,9 @@
   stop, including commits without a frame clock.
 - Rust owns each surface's committed transaction chain. Native code
   still applies the surface state.
-- Rust owns per-transaction Wayland buffer source membership, attachment
-  and cancellation. The native adapters provide fence readiness.
+- Rust owns explicit-to-implicit Wayland fence selection and per-transaction
+  source membership, attachment and cancellation. Native adapters create
+  the two fence source types.
 - Rust owns compositor-wide committed Wayland transaction membership
   and FIFO shutdown. Shutdown detaches each entry before native retirement.
 - Rust dispatches transaction successors in commit order and checks
@@ -622,7 +623,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 9.05% |
+| Mutter core and backends | 9.07% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

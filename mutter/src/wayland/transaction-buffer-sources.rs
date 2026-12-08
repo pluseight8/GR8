@@ -10,9 +10,28 @@ use std::{
 type Buffer = *mut c_void;
 type Source = *mut c_void;
 type MainContext = *mut c_void;
+type Transaction = *mut c_void;
+type Timeline = *mut c_void;
+type Dispatch = unsafe extern "C" fn(Buffer, Transaction);
+type Reconsider = unsafe extern "C" fn(Transaction);
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct AcquireFence {
+    timeline: Timeline,
+    point: u64,
+}
+
+#[repr(C)]
+struct BufferSourceOps {
+    explicit: unsafe extern "C" fn(Buffer, Timeline, u64, Dispatch, Transaction) -> Source,
+    implicit: unsafe extern "C" fn(Buffer, Dispatch, Transaction) -> Source,
+    dispatch: Dispatch,
+}
 
 // SAFETY: These signatures match the GLib main context and source APIs.
 unsafe extern "C" {
+    fn g_main_current_source() -> Source;
     fn g_main_context_ref_thread_default() -> MainContext;
     fn g_main_context_unref(context: MainContext);
     fn g_source_attach(source: Source, context: MainContext) -> c_uint;
@@ -50,17 +69,11 @@ unsafe extern "C" fn gr8_transaction_buffer_sources_contains(
     )
 }
 
-/// # Safety
-/// The transaction lends its owner slot on the compositor thread. A non-null
-/// source transfers one fresh native reference and retains its buffer key.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_buffer_sources_add(
-    slot: *mut *mut BufferSources,
-    buffer: Buffer,
-    source: Source,
-) -> c_int {
+// SAFETY: The slot is live on the compositor thread. A non-null source
+// transfers one fresh reference and retains its buffer key.
+unsafe fn insert_source(slot: *mut *mut BufferSources, buffer: Buffer, source: Source) -> bool {
     if source.is_null() {
-        return 0;
+        return false;
     }
 
     // SAFETY: Source registration holds no native callback or Rust borrow.
@@ -79,7 +92,7 @@ unsafe extern "C" fn gr8_transaction_buffer_sources_add(
     if !inserted {
         // SAFETY: This new source was never registered or attached.
         unsafe { retire(source) };
-        return 0;
+        return false;
     }
 
     // SAFETY: The attached source dispatches on the owning main thread.
@@ -91,28 +104,81 @@ unsafe extern "C" fn gr8_transaction_buffer_sources_add(
         g_source_attach(source, context);
         g_main_context_unref(context);
     }
-    1
+    true
 }
 
 /// # Safety
-/// The transaction lends its owner on the compositor thread. The expected
-/// source is borrowed from its active GLib dispatch and used as an identity.
+/// The transaction lends a live slot, native buffer, and any supplied
+/// acquire fence on the compositor thread. Constructors return owned
+/// GSources or null and must not retire the transaction.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_buffer_sources_ready(
+unsafe extern "C" fn gr8_transaction_buffer_sources_admit(
+    slot: *mut *mut BufferSources,
+    buffer: Buffer,
+    acquire: *const AcquireFence,
+    transaction: Transaction,
+    ops: &BufferSourceOps,
+) -> c_int {
+    // SAFETY: The slot remains live across admission effects. A duplicate
+    // is already represented by the existing source.
+    if unsafe { gr8_transaction_buffer_sources_contains(*slot, buffer) } != 0 {
+        return 0;
+    }
+
+    // SAFETY: An optional acquire view is live and copied before construction.
+    if let Some(acquire) = unsafe { acquire.as_ref().copied() } {
+        // SAFETY: Native code lends the inputs for the duration of construction.
+        let source = unsafe {
+            (ops.explicit)(
+                buffer,
+                acquire.timeline,
+                acquire.point,
+                ops.dispatch,
+                transaction,
+            )
+        };
+        // SAFETY: The returned source is null or transfers an owned reference.
+        if unsafe { insert_source(slot, buffer, source) } {
+            return 1;
+        }
+        // SAFETY: An explicit failure can publish a source during native callbacks.
+        if unsafe { gr8_transaction_buffer_sources_contains(*slot, buffer) } != 0 {
+            return 0;
+        }
+    }
+
+    if buffer.is_null() {
+        return 0;
+    }
+    // SAFETY: The buffer is live and the constructor transfers its source.
+    let source = unsafe { (ops.implicit)(buffer, ops.dispatch, transaction) };
+    // SAFETY: Recheck ownership after the foreign call before attaching.
+    c_int::from(unsafe { insert_source(slot, buffer, source) })
+}
+
+/// # Safety
+/// The transaction lends its owner on the compositor thread. Reconsideration
+/// may destroy the transaction and its source registry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_transaction_buffer_sources_dispatch(
     sources: *mut BufferSources,
     buffer: Buffer,
-    expected: Source,
-) -> c_int {
+    transaction: Transaction,
+    reconsider: Reconsider,
+) {
+    // SAFETY: GLib returns the borrowed active source identity.
+    let expected = unsafe { g_main_current_source() };
     // SAFETY: Any mutable registry reference ends before a native effect.
     let entry = unsafe { sources.as_mut() }.map(|sources| sources.pending.entry(buffer));
     let source = match entry {
         Some(Entry::Occupied(entry)) if *entry.get() == expected => entry.remove(),
-        _ => return 0,
+        _ => return,
     };
     // SAFETY: The exact source is no longer visible in the registry. Release
     // it with no Rust borrow before the native transaction is reconsidered.
     unsafe { retire(source) };
-    1
+    // SAFETY: The native caller lends the live transaction until reconsidered.
+    unsafe { reconsider(transaction) };
 }
 
 /// # Safety

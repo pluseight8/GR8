@@ -112,17 +112,39 @@ void gr8_transaction_entries_free (Gr8TransactionEntries *entries);
 
 typedef struct _Gr8BufferSources Gr8BufferSources;
 
+typedef struct
+{
+  MetaWaylandSyncobjTimeline *timeline;
+  uint64_t point;
+} Gr8AcquireFence;
+
+typedef struct
+{
+  GSource * (* explicit) (MetaWaylandBuffer *,
+                          MetaWaylandSyncobjTimeline *,
+                          uint64_t,
+                          MetaWaylandDmaBufSourceDispatch,
+                          gpointer);
+  GSource * (* implicit) (MetaWaylandBuffer *,
+                          MetaWaylandDmaBufSourceDispatch,
+                          gpointer);
+  MetaWaylandDmaBufSourceDispatch dispatch;
+} Gr8BufferSourceOps;
+
 G_GNUC_INTERNAL
 gboolean gr8_transaction_buffer_sources_contains (const Gr8BufferSources *sources,
                                                   MetaWaylandBuffer     *buffer);
 G_GNUC_INTERNAL
-gboolean gr8_transaction_buffer_sources_add (Gr8BufferSources **sources,
-                                             MetaWaylandBuffer *buffer,
-                                             GSource           *source);
+gboolean gr8_transaction_buffer_sources_admit (Gr8BufferSources        **sources,
+                                               MetaWaylandBuffer        *buffer,
+                                               const Gr8AcquireFence    *acquire,
+                                               MetaWaylandTransaction   *transaction,
+                                               const Gr8BufferSourceOps *ops);
 G_GNUC_INTERNAL
-gboolean gr8_transaction_buffer_sources_ready (Gr8BufferSources *sources,
-                                               MetaWaylandBuffer *buffer,
-                                               GSource           *expected);
+void gr8_transaction_buffer_sources_dispatch (Gr8BufferSources        *sources,
+                                               MetaWaylandBuffer        *buffer,
+                                               MetaWaylandTransaction   *transaction,
+                                               void (* reconsider) (MetaWaylandTransaction *));
 G_GNUC_INTERNAL
 gboolean gr8_transaction_buffer_sources_pending (const Gr8BufferSources *sources);
 G_GNUC_INTERNAL
@@ -333,46 +355,29 @@ meta_wayland_transaction_dma_buf_dispatch (MetaWaylandBuffer *buffer,
 {
   MetaWaylandTransaction *transaction = user_data;
 
-  if (!gr8_transaction_buffer_sources_ready (transaction->buf_sources, buffer,
-                                               g_main_current_source ()))
-    return;
-
-  meta_wayland_transaction_maybe_apply (transaction);
+  gr8_transaction_buffer_sources_dispatch (transaction->buf_sources, buffer,
+                                           transaction,
+                                           meta_wayland_transaction_maybe_apply);
 }
 
 static gboolean
-meta_wayland_transaction_add_dma_buf_source (MetaWaylandTransaction *transaction,
-                                             MetaWaylandBuffer      *buffer)
+meta_wayland_transaction_admit_buffer_source (MetaWaylandTransaction *transaction,
+                                              MetaWaylandBuffer      *buffer,
+                                              MetaWaylandSyncPoint   *acquire)
 {
-  GSource *source;
+  static const Gr8BufferSourceOps ops = {
+    .explicit = meta_wayland_drm_syncobj_create_source,
+    .implicit = meta_wayland_dma_buf_create_source,
+    .dispatch = meta_wayland_transaction_dma_buf_dispatch,
+  };
+  Gr8AcquireFence fence;
 
-  if (gr8_transaction_buffer_sources_contains (transaction->buf_sources, buffer))
-    return FALSE;
+  if (acquire)
+    fence = (Gr8AcquireFence) { acquire->timeline, acquire->sync_point };
 
-  source = meta_wayland_dma_buf_create_source (buffer,
-                                               meta_wayland_transaction_dma_buf_dispatch,
-                                               transaction);
-  return gr8_transaction_buffer_sources_add (&transaction->buf_sources, buffer,
-                                             source);
-}
-
-static gboolean
-meta_wayland_transaction_add_drm_syncobj_source (MetaWaylandTransaction *transaction,
-                                                 MetaWaylandBuffer      *buffer,
-                                                 MetaWaylandSyncPoint   *acquire)
-{
-  GSource *source;
-
-  if (gr8_transaction_buffer_sources_contains (transaction->buf_sources, buffer))
-    return FALSE;
-
-  source = meta_wayland_drm_syncobj_create_source (buffer,
-                                                   acquire->timeline,
-                                                   acquire->sync_point,
-                                                   meta_wayland_transaction_dma_buf_dispatch,
-                                                   transaction);
-  return gr8_transaction_buffer_sources_add (&transaction->buf_sources, buffer,
-                                             source);
+  return gr8_transaction_buffer_sources_admit (&transaction->buf_sources,
+                                               buffer, acquire ? &fence : NULL,
+                                               transaction, &ops);
 }
 
 static void
@@ -424,11 +429,8 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
             gr8_pending_sync_points_snapshot (&state->sync_points).acquire;
           int64_t target_time_us;
 
-          if ((acquire_point &&
-               meta_wayland_transaction_add_drm_syncobj_source (transaction, buffer,
-                                                                acquire_point))
-              || (buffer &&
-                  meta_wayland_transaction_add_dma_buf_source (transaction, buffer)))
+          if (meta_wayland_transaction_admit_buffer_source (transaction, buffer,
+                                                           acquire_point))
             maybe_apply = FALSE;
 
           if (gr8_pending_subsurface_placements_has_pending (&state->subsurface_placement_ops))
