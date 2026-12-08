@@ -947,6 +947,16 @@ The same probe compares all combinations of a FIFO request, actor and
 frame clock with the 51.1 publication block. It asserts the intentional
 publication difference from maintained commit `f4154ec260` separately.
 
+The live subsurface timing probe runs on both native builds with XWayland
+enabled and disabled. A synchronized child caches an explicit zero and
+then a future timestamp before the parent commits. Both builds must
+preserve the same buffer retirement and frame callback order. GR8 checks
+the presented timestamp against the later target, then sets a new timestamp
+on the reused pending state and checks its presentation after desync.
+Pinned 51.1 must instead return `wp_commit_timer_v1.timestamp_exists`
+for the new request. The workflow records these expected outcomes
+separately.
+
 ## Pending Wayland color payloads
 
 The [color probe](checks/wayland-pending-color-parity.rs) compares

@@ -963,6 +963,14 @@ jobs:
           GR8_SUBSURFACE_CACHE_TRACE=1 "$workspace/build/focus-client/debug/examples/wayland-config-trace" \
             > "$log-subsurface-cache.log" 2> "$log-subsurface-cache-client.log"
           test "$(grep -c '^subsurface ' "$log-subsurface-cache.log")" -eq 3
+          GR8_SUBSURFACE_TIMING_TRACE="$1" "$workspace/build/focus-client/debug/examples/wayland-config-trace" \
+            > "$log-subsurface-timing.log" 2> "$log-subsurface-timing-client.log"
+          if [[ "$1" == original ]]; then
+            grep -Fx 'subsurface-timing pinned pending state rejected the next timestamp' "$log-subsurface-timing.log"
+          else
+            grep -Fx 'subsurface-timing merged presentation honored the later timestamp' "$log-subsurface-timing.log"
+            grep -Fx 'subsurface-timing reused pending state honored a new timestamp' "$log-subsurface-timing.log"
+          fi
           if [[ "$1" == mutter ]]; then
             GR8_PRESENTATION_TRACE=1 GR8_PRESENTATION_TIMING_FALLBACK=1 \
               "$workspace/build/focus-client/debug/examples/wayland-config-trace" \
@@ -980,6 +988,8 @@ jobs:
               "build/focus-activation-live/mutter/$mode-presentation.log" || status=1
             diff -u <(grep '^subsurface ' "build/focus-activation-live/original/$mode-subsurface-cache.log") \
               <(grep '^subsurface ' "build/focus-activation-live/mutter/$mode-subsurface-cache.log") || status=1
+            diff -u <(grep -E '^subsurface (cached replacement|parent commit) ' "build/focus-activation-live/original/$mode-subsurface-timing.log") \
+              <(grep -E '^subsurface (cached replacement|parent commit) ' "build/focus-activation-live/mutter/$mode-subsurface-timing.log") || status=1
           done
           diff -u build/focus-activation-live/{original,mutter}/wayland-replay-gtk-trace.log || status=1
           exit "$status"
