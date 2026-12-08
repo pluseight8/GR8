@@ -200,13 +200,7 @@ unset_pending_color_representation (MetaWaylandSurface *surface)
   if (!pending)
     return;
 
-  pending->premult = META_MULTI_TEXTURE_ALPHA_MODE_NONE;
-  pending->coeffs = META_MULTI_TEXTURE_COEFFICIENTS_NONE;
-  pending->chroma_loc = META_MULTI_TEXTURE_CHROMA_LOC_NONE;
-
-  pending->has_new_premult = TRUE;
-  pending->has_new_coeffs = TRUE;
-  pending->has_new_chroma_loc = TRUE;
+  gr8_pending_color_unset_representation (&pending->color);
 }
 
 static void
@@ -270,8 +264,7 @@ color_representation_surface_set_alpha_mode (struct wl_client                   
     }
 
   pending = meta_wayland_surface_get_pending_state (surface);
-  pending->premult = premult;
-  pending->has_new_premult = TRUE;
+  gr8_pending_color_set_field (&pending->color, GR8_COLOR_PREMULT, premult);
 }
 
 static void
@@ -315,8 +308,7 @@ color_representation_surface_set_coefficients_and_range (struct wl_client       
     }
 
   pending = meta_wayland_surface_get_pending_state (surface);
-  pending->coeffs = surface_coeffs;
-  pending->has_new_coeffs = TRUE;
+  gr8_pending_color_set_field (&pending->color, GR8_COLOR_COEFFICIENTS, surface_coeffs);
 }
 
 static void
@@ -356,8 +348,7 @@ color_representation_surface_set_chroma_location (struct wl_client              
     }
 
   pending = meta_wayland_surface_get_pending_state (surface);
-  pending->chroma_loc = loc;
-  pending->has_new_chroma_loc = TRUE;
+  gr8_pending_color_set_field (&pending->color, GR8_COLOR_CHROMA, loc);
 }
 
 static const struct wp_color_representation_surface_v1_interface

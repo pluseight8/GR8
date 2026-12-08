@@ -593,6 +593,9 @@
 - Rust owns pending Wayland buffer attachment references, destruction
   observation, texture transfer and offsets. Native buffer import and
   use-count actions remain at the protocol and transaction boundary.
+- Rust owns pending Wayland color descriptions and per-field
+  representation changes. The native path validates texture formats
+  and consumes the committed and applied values.
 - Continue pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
@@ -600,7 +603,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.71% |
+| Mutter core and backends | 8.77% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

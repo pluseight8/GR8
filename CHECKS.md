@@ -897,6 +897,14 @@ The same probe compares all combinations of a FIFO request, actor and
 frame clock with the 51.1 publication block. It asserts the intentional
 publication difference from maintained commit `f4154ec260` separately.
 
+## Pending Wayland color payloads
+
+The [color probe](checks/wayland-pending-color-parity.rs) compares
+256 deterministic request, merge, apply, commit and reset traces with
+the archived 51.1 code. GObject weak notifications record reference
+retirement order. The native `wayland-color-representation` suite
+checks the protocol and committed representation on both builds.
+
 ## Pending Wayland explicit synchronization
 
 The [pending sync point probe](checks/wayland-pending-sync-points-parity.rs)

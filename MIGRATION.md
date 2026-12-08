@@ -737,6 +737,14 @@ Maintained commit `f4154ec260` also limits FIFO publication to surfaces
 with an actor frame clock. Rust applies the guard at the publication
 point, and the native adapter queries the surface's current actor.
 
+Rust owns pending Wayland color descriptions and representation fields
+for alpha mode, coefficients and chroma location. It overlays each
+requested field on the committed and applied state at the inherited
+steps. Description replacement and synchronized merge publish the new
+reference before retiring the previous GObject. Native protocols still
+validate requests and the committed buffer format. The scoped paths
+match Mutter 51.1 and maintained `gnome-51` at `a9b9d117e9`.
+
 Rust owns the ordered committed transaction chain for each surface. A
 transaction pins its entry surfaces while the queue stores borrowed
 identities. Native surface application still precedes each chain advance,
@@ -1464,7 +1472,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20988 | 220046 | 8.71% |
+| Mutter core and backends | 21155 | 220038 | 8.77% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

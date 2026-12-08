@@ -395,6 +395,47 @@ void gr8_pending_attachment_merge (Gr8PendingAttachment *from,
                                    void (*release_buffer) (MetaWaylandBuffer *));
 #pragma GCC visibility pop
 
+typedef struct
+{
+  gpointer reference_storage;
+  uint32_t flags_and_values[4];
+} Gr8PendingColor;
+
+enum
+{
+  GR8_COLOR_PREMULT,
+  GR8_COLOR_COEFFICIENTS,
+  GR8_COLOR_CHROMA,
+};
+
+G_STATIC_ASSERT (sizeof (MetaMultiTextureAlphaMode) == sizeof (unsigned int));
+G_STATIC_ASSERT (sizeof (MetaMultiTextureCoefficients) == sizeof (unsigned int));
+G_STATIC_ASSERT (sizeof (MetaMultiTextureChromaLoc) == sizeof (unsigned int));
+G_STATIC_ASSERT (META_MULTI_TEXTURE_ALPHA_MODE_NONE == 0);
+G_STATIC_ASSERT (META_MULTI_TEXTURE_COEFFICIENTS_NONE == 0);
+G_STATIC_ASSERT (META_MULTI_TEXTURE_CHROMA_LOC_NONE == 0);
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_color_init (Gr8PendingColor *state);
+void gr8_pending_color_clear (Gr8PendingColor *state);
+void gr8_pending_color_set_field (Gr8PendingColor *state,
+                                  unsigned int     field,
+                                  unsigned int     value);
+void gr8_pending_color_unset_representation (Gr8PendingColor *state);
+void gr8_pending_color_merge_representation (const Gr8PendingColor *from,
+                                             Gr8PendingColor       *to);
+void gr8_pending_color_apply_representation (const Gr8PendingColor        *state,
+                                             MetaMultiTextureAlphaMode    *premult,
+                                             MetaMultiTextureCoefficients *coefficients,
+                                             MetaMultiTextureChromaLoc    *chroma);
+void gr8_pending_color_set_description (Gr8PendingColor    *state,
+                                        ClutterColorState *description);
+void gr8_pending_color_merge_description (Gr8PendingColor *from,
+                                           Gr8PendingColor *to);
+void gr8_pending_color_apply_description (const Gr8PendingColor  *state,
+                                           ClutterColorState    **applied);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -432,18 +473,8 @@ struct _MetaWaylandSurfaceState
   /* Explicit Synchronization */
   Gr8PendingSyncPoints sync_points;
 
-  gboolean has_new_color_state;
-  ClutterColorState *color_state;
-
+  Gr8PendingColor color;
   Gr8PendingSchedule schedule;
-
-  /* color-representation */
-  gboolean has_new_premult;
-  MetaMultiTextureAlphaMode premult;
-  gboolean has_new_coeffs;
-  MetaMultiTextureCoefficients coeffs;
-  gboolean has_new_chroma_loc;
-  MetaMultiTextureChromaLoc chroma_loc;
 };
 
 struct _MetaWaylandDragDestFuncs

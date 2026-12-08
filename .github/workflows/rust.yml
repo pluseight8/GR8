@@ -45,6 +45,7 @@ jobs:
                 src/tests/wayland-xdg-shell-tests.c \
                 src/wayland/meta-cursor-wayland.c src/wayland/meta-pointer-lock-wayland.c src/wayland/meta-wayland-activation.c \
                 src/wayland/meta-wayland-actor-surface.c src/wayland/meta-wayland-background-effect.c src/wayland/meta-wayland-color-management.c \
+                src/wayland/meta-wayland-color-representation.c \
                 src/wayland/meta-wayland-commit-timing.c src/wayland/meta-wayland-cursor-surface.c \
                 src/wayland/meta-wayland-dnd-surface.c \
                 src/wayland/meta-wayland-fifo.c src/wayland/meta-wayland-fractional-scale.c src/wayland/meta-wayland-frame-callbacks-private.h \
@@ -125,6 +126,7 @@ jobs:
             checks/wayland-frame-deadlines-parity.rs mutter/src/wayland/frame-callback-sources.rs \
             checks/wayland-committed-transactions-parity.rs mutter/src/wayland/committed-transactions.rs \
             checks/wayland-pending-attachment-parity.rs mutter/src/wayland/pending-attachment.rs \
+            checks/wayland-pending-color-parity.rs mutter/src/wayland/pending-color.rs \
             checks/wayland-timed-transactions-parity.rs mutter/src/wayland/timed-transactions.rs \
             checks/wayland-pending-schedule-parity.rs mutter/src/wayland/pending-schedule.rs \
             checks/wayland-pending-sync-points-parity.rs mutter/src/wayland/pending-sync-points.rs \
@@ -298,7 +300,7 @@ jobs:
             focus-activation focus-appearance focus-selection fractional-scale gtk-shell-resources gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition presentation-feedback presentation-queue startup-sequence sticky-focus viewport \
             wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-committed-transactions wayland-configure-queue wayland-configure-snapshots \
-            wayland-frame-callback-surfaces wayland-frame-callbacks wayland-frame-deadlines wayland-idle-inhibition wayland-output-index wayland-output-snapshot wayland-pending-attachment wayland-pending-schedule wayland-pending-sync-points wayland-surface-regions wayland-suspend-observation wayland-timed-transactions wayland-transaction-buffer-sources wayland-transaction-graph wayland-xdg-foreign \
+            wayland-frame-callback-surfaces wayland-frame-callbacks wayland-frame-deadlines wayland-idle-inhibition wayland-output-index wayland-output-snapshot wayland-pending-attachment wayland-pending-color wayland-pending-schedule wayland-pending-sync-points wayland-surface-regions wayland-suspend-observation wayland-timed-transactions wayland-transaction-buffer-sources wayland-transaction-graph wayland-xdg-foreign \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
@@ -375,7 +377,7 @@ jobs:
               client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale \
               wayland-xdg-foreign wayland-xdg-toplevel-tag \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding wayland-idle-inhibit \
-              wayland-xdg-shell wayland-subsurface viewport-tests wayland-cursor wayland-x11-interop xwayland || status=1
+              wayland-xdg-shell wayland-subsurface viewport-tests wayland-cursor wayland-color-representation wayland-x11-interop xwayland || status=1
             meson test --no-rebuild -C "build/$tree" --print-errorlogs \
               --logbase wayland-buffer-transform --test-args="-p /wayland/buffer/transform" wayland-buffer || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \

@@ -438,15 +438,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
 
   state->subsurface_placement_ops = NULL;
 
-  state->has_new_premult = FALSE;
-  state->has_new_coeffs = FALSE;
-  state->has_new_chroma_loc = FALSE;
-
   wl_list_init (&state->presentation_feedback_list);
-
-
-  state->has_new_color_state = FALSE;
-  state->color_state = NULL;
 
   gr8_pending_schedule_reset (&state->schedule);
 }
@@ -470,7 +462,7 @@ meta_wayland_surface_state_clear (MetaWaylandSurfaceState *state)
 
   gr8_pending_attachment_set_texture (&state->attachment, NULL);
   gr8_pending_sync_points_clear (&state->sync_points);
-  g_clear_object (&state->color_state);
+  gr8_pending_color_clear (&state->color);
 
   gr8_pending_surface_regions_clear (&state->regions);
   gr8_pending_popup_reposition_clear (&state->popup_reposition);
@@ -531,23 +523,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
 
   gr8_pending_schedule_merge (&from->schedule, &to->schedule);
 
-  if (from->has_new_premult)
-    {
-      to->premult = from->premult;
-      to->has_new_premult = TRUE;
-    }
-
-  if (from->has_new_coeffs)
-    {
-      to->coeffs = from->coeffs;
-      to->has_new_coeffs = TRUE;
-    }
-
-  if (from->has_new_chroma_loc)
-    {
-      to->chroma_loc = from->chroma_loc;
-      to->has_new_chroma_loc = TRUE;
-    }
+  gr8_pending_color_merge_representation (&from->color, &to->color);
 
   /*
    * A new commit indicates a new content update, so any previous
@@ -562,13 +538,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
 
   gr8_pending_sync_points_merge (&from->sync_points, &to->sync_points);
 
-  if (from->has_new_color_state)
-    {
-      g_set_object (&to->color_state, from->color_state);
-      g_clear_object (&from->color_state);
-
-      to->has_new_color_state = TRUE;
-    }
+  gr8_pending_color_merge_description (&from->color, &to->color);
 }
 
 static void
@@ -589,6 +559,7 @@ meta_wayland_surface_state_init (MetaWaylandSurfaceState *state)
   gr8_pending_viewport_init (&state->viewport);
   gr8_pending_schedule_init (&state->schedule);
   gr8_pending_sync_points_init (&state->sync_points);
+  gr8_pending_color_init (&state->color);
   meta_wayland_surface_state_set_default (state);
 }
 
@@ -818,14 +789,10 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
                                                    surface);
     }
 
-  if (state->has_new_premult)
-    surface->applied_state.premult = state->premult;
-
-  if (state->has_new_coeffs)
-    surface->applied_state.coeffs = state->coeffs;
-
-  if (state->has_new_chroma_loc)
-    surface->applied_state.chroma_loc = state->chroma_loc;
+  gr8_pending_color_apply_representation (&state->color,
+                                           &surface->applied_state.premult,
+                                           &surface->applied_state.coeffs,
+                                           &surface->applied_state.chroma_loc);
 
   gr8_surface_buffer_mapping_apply_transform (&surface->buffer_mapping,
                                                &state->buffer_mapping);
@@ -886,8 +853,7 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
                                      surface,
                                      get_region_input_scale);
 
-  if (state->has_new_color_state)
-    g_set_object (&surface->color_state, state->color_state);
+  gr8_pending_color_apply_description (&state->color, &surface->color_state);
 
   /*
    * A new commit indicates a new content update, so any previous
@@ -1070,14 +1036,10 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
         }
     }
 
-  if (pending->has_new_premult)
-    surface->committed_state.premult = pending->premult;
-
-  if (pending->has_new_coeffs)
-    surface->committed_state.coeffs = pending->coeffs;
-
-  if (pending->has_new_chroma_loc)
-    surface->committed_state.chroma_loc = pending->chroma_loc;
+  gr8_pending_color_apply_representation (&pending->color,
+                                           &surface->committed_state.premult,
+                                           &surface->committed_state.coeffs,
+                                           &surface->committed_state.chroma_loc);
 
   if (!meta_wayland_color_representation_commit_check (surface))
     return;

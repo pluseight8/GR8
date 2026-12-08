@@ -830,8 +830,7 @@ set_image_description (MetaWaylandColorManagementSurface *cm_surface,
 
   g_assert (new_color_state);
 
-  pending->has_new_color_state = TRUE;
-  g_set_object (&pending->color_state, new_color_state);
+  gr8_pending_color_set_description (&pending->color, new_color_state);
 }
 
 static void
