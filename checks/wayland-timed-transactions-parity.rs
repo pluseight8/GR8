@@ -220,6 +220,7 @@ enum { GR8_PENDING_FIFO_WAIT = 2 };
 typedef struct { gboolean fifo_wait; guint schedule; } MetaWaylandSurfaceState;
 #define gr8_pending_schedule_fifo(schedule) (*(schedule))
 typedef struct { MetaWaylandSurfaceState *state; } MetaWaylandTransactionEntry;
+#define gr8_transaction_entry_get_state(entry) ((entry) ? (entry)->state : NULL)
 typedef MetaWaylandSurface MetaSurfaceActor;
 #define CLUTTER_ACTOR(actor) (actor)
 

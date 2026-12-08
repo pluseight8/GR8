@@ -765,6 +765,17 @@ The live synchronized subsurface comparison covers buffer retirement
 while merging cached commits, replacement presentation, callback order
 after the parent commit and the cached-state flush on desynchronization.
 
+Rust owns each Wayland transaction entry's surface-state reference and
+optional subsurface position. The first commit transfers the pending
+reference and publishes an empty state for subsequent requests. Later
+commits merge into the queued state and reset the pending object in
+place. Merging transactions transfers an entire state when the
+destination is empty, otherwise it releases the source reference after
+the native payload merge. Retirement releases any remaining buffer use
+before unrefing the state. Native adapters construct the GObject,
+perform buffer effects and store the popup reposition payload. The
+scoped archived paths match maintained `gnome-51` at `a9b9d117e9`.
+
 Rust owns each Wayland transaction's pending buffer sources. It admits a
 single source per buffer, retains the native GSource reference, and attaches
 it to the thread-default context. Dispatch removes the exact source before
@@ -1511,7 +1522,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 21571 | 219997 | 8.93% |
+| Mutter core and backends | 21734 | 219983 | 8.99% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

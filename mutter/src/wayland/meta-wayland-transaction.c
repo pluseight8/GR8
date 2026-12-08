@@ -59,6 +59,26 @@ void gr8_wayland_transaction_apply (MetaWaylandTransaction   *transaction,
                                       void (* prepare) (MetaWaylandTransaction *, MetaWaylandSurface *),
                                       gboolean (* apply) (MetaWaylandTransaction *, Gr8TransactionCandidates *, MetaWaylandSurface *),
                                       void (* synchronize) (MetaWaylandSurface *));
+MetaWaylandTransactionEntry * gr8_transaction_entry_new (void);
+void gr8_transaction_entry_free (MetaWaylandTransactionEntry *entry,
+                                  void (* release_buffer) (MetaWaylandSurfaceState *));
+MetaWaylandSurfaceState * gr8_transaction_entry_get_state (const MetaWaylandTransactionEntry *entry);
+MetaWaylandSurfaceState * gr8_transaction_entry_ensure_state (MetaWaylandTransactionEntry *entry,
+                                                               MetaWaylandSurfaceState * (* create) (void));
+void gr8_transaction_entry_set_position (MetaWaylandTransactionEntry *entry,
+                                          int x,
+                                          int y);
+void gr8_transaction_entry_apply_position (const MetaWaylandTransactionEntry *entry,
+                                            int *x,
+                                            int *y);
+void gr8_transaction_entry_merge (MetaWaylandTransactionEntry *from,
+                                   MetaWaylandTransactionEntry *to,
+                                   void (* merge) (MetaWaylandSurfaceState *, MetaWaylandSurfaceState *));
+void gr8_transaction_entry_merge_pending (MetaWaylandTransactionEntry *entry,
+                                           MetaWaylandSurfaceState **pending,
+                                           MetaWaylandSurfaceState * (* create) (void),
+                                           void (* merge) (MetaWaylandSurfaceState *, MetaWaylandSurfaceState *),
+                                           void (* reset) (MetaWaylandSurfaceState *));
 #pragma GCC visibility pop
 
 static void free_transaction (MetaWaylandTransaction *transaction,
@@ -97,16 +117,6 @@ struct _MetaWaylandTransaction
   Gr8BufferSources *buf_sources;
 };
 
-struct _MetaWaylandTransactionEntry
-{
-  MetaWaylandSurfaceState *state;
-
-  /* Sub-surface position */
-  gboolean has_sub_pos;
-  int x;
-  int y;
-};
-
 static MetaWaylandTransactionEntry *
 meta_wayland_transaction_get_entry (MetaWaylandTransaction *transaction,
                                     MetaWaylandSurface     *surface)
@@ -142,11 +152,7 @@ static void
 meta_wayland_transaction_apply_subsurface_position (MetaWaylandSurface          *surface,
                                                     MetaWaylandTransactionEntry *entry)
 {
-  if (!entry->has_sub_pos)
-    return;
-
-  surface->sub.x = entry->x;
-  surface->sub.y = entry->y;
+  gr8_transaction_entry_apply_position (entry, &surface->sub.x, &surface->sub.y);
 }
 
 MetaWaylandSurface *
@@ -161,10 +167,11 @@ prepare_transaction_surface (MetaWaylandTransaction *transaction,
 {
   MetaWaylandTransactionEntry *entry =
     meta_wayland_transaction_get_entry (transaction, surface);
+  MetaWaylandSurfaceState *state = gr8_transaction_entry_get_state (entry);
 
   meta_wayland_transaction_apply_subsurface_position (surface, entry);
-  if (entry->state)
-    meta_wayland_surface_apply_placement_ops (surface, entry->state);
+  if (state)
+    meta_wayland_surface_apply_placement_ops (surface, state);
 }
 
 static gboolean
@@ -174,7 +181,7 @@ apply_transaction_surface (MetaWaylandTransaction   *transaction,
 {
   MetaWaylandTransactionEntry *entry =
     meta_wayland_transaction_get_entry (transaction, surface);
-  MetaWaylandSurfaceState *state = entry->state;
+  MetaWaylandSurfaceState *state = gr8_transaction_entry_get_state (entry);
   MetaWaylandTransaction *next_transaction;
 
   if (state)
@@ -228,11 +235,13 @@ has_dependencies (MetaWaylandTransaction *transaction)
                                         (gpointer *) &entry))
     {
       MetaSurfaceActor *actor;
+      MetaWaylandSurfaceState *state;
 
       if (gr8_surface_transactions_front (surface->transaction_queue) != transaction)
         return TRUE;
 
-      if (!entry || !entry->state)
+      state = gr8_transaction_entry_get_state (entry);
+      if (!state)
         continue;
 
       actor = meta_wayland_surface_get_actor (surface);
@@ -240,7 +249,7 @@ has_dependencies (MetaWaylandTransaction *transaction)
           !clutter_actor_is_mapped (CLUTTER_ACTOR (actor)))
         continue;
 
-      if ((gr8_pending_schedule_fifo (&entry->state->schedule) & GR8_PENDING_FIFO_WAIT) &&
+      if ((gr8_pending_schedule_fifo (&state->schedule) & GR8_PENDING_FIFO_WAIT) &&
           surface->fifo_barrier)
         return TRUE;
     }
@@ -379,12 +388,14 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
   while (g_hash_table_iter_next (&iter,
                                  (gpointer *) &surface, (gpointer *) &entry))
     {
-      if (entry && entry->state)
+      MetaWaylandSurfaceState *state = gr8_transaction_entry_get_state (entry);
+
+      if (state)
         {
           MetaWaylandBuffer *buffer =
-            gr8_pending_attachment_buffer (&entry->state->attachment);
+            gr8_pending_attachment_buffer (&state->attachment);
           MetaWaylandSyncPoint *acquire_point =
-            gr8_pending_sync_points_snapshot (&entry->state->sync_points).acquire;
+            gr8_pending_sync_points_snapshot (&state->sync_points).acquire;
           int64_t target_time_us;
 
           if ((acquire_point &&
@@ -394,16 +405,16 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
                   meta_wayland_transaction_add_dma_buf_source (transaction, buffer)))
             maybe_apply = FALSE;
 
-          if (gr8_pending_subsurface_placements_has_pending (&entry->state->subsurface_placement_ops))
+          if (gr8_pending_subsurface_placements_has_pending (&state->subsurface_placement_ops))
             {
               if (!placement_states)
                 placement_states = g_ptr_array_new ();
 
-              g_ptr_array_add (placement_states, entry->state);
+              g_ptr_array_add (placement_states, state);
               num_placement_states++;
             }
 
-          if (gr8_pending_schedule_target (&entry->state->schedule, &target_time_us) &&
+          if (gr8_pending_schedule_target (&state->schedule, &target_time_us) &&
               target_time_us > max_time_us)
             {
               max_time_us = target_time_us;
@@ -464,27 +475,25 @@ meta_wayland_transaction_ensure_entry (MetaWaylandTransaction *transaction,
   surface = g_object_ref (surface);
   g_return_val_if_fail (surface, NULL);
 
-  entry = g_new0 (MetaWaylandTransactionEntry, 1);
+  entry = gr8_transaction_entry_new ();
   g_hash_table_insert (transaction->entries, surface, entry);
 
   return entry;
 }
 
 static void
+release_entry_buffer (MetaWaylandSurfaceState *state)
+{
+  MetaWaylandBuffer *buffer = gr8_pending_attachment_buffer (&state->attachment);
+
+  if (buffer)
+    meta_wayland_buffer_dec_use_count (buffer);
+}
+
+static void
 meta_wayland_transaction_entry_free (MetaWaylandTransactionEntry *entry)
 {
-  if (entry->state)
-    {
-      MetaWaylandBuffer *buffer =
-        gr8_pending_attachment_buffer (&entry->state->attachment);
-
-      if (buffer)
-        meta_wayland_buffer_dec_use_count (buffer);
-
-      g_clear_object (&entry->state);
-    }
-
-  g_free (entry);
+  gr8_transaction_entry_free (entry, release_entry_buffer);
 }
 
 void
@@ -497,10 +506,7 @@ meta_wayland_transaction_add_placement_op (MetaWaylandTransaction           *tra
 
   entry = meta_wayland_transaction_ensure_entry (transaction, surface);
 
-  if (!entry->state)
-    entry->state = meta_wayland_surface_state_new ();
-
-  state = entry->state;
+  state = gr8_transaction_entry_ensure_state (entry, meta_wayland_surface_state_new);
   gr8_pending_subsurface_placements_push (&state->subsurface_placement_ops, *op);
 }
 
@@ -513,9 +519,7 @@ meta_wayland_transaction_add_subsurface_position (MetaWaylandTransaction *transa
   MetaWaylandTransactionEntry *entry;
 
   entry = meta_wayland_transaction_ensure_entry (transaction, surface);
-  entry->x = x;
-  entry->y = y;
-  entry->has_sub_pos = TRUE;
+  gr8_transaction_entry_set_position (entry, x, y);
 }
 
 void
@@ -525,13 +529,12 @@ meta_wayland_transaction_add_xdg_popup_reposition (MetaWaylandTransaction *trans
                                                    uint32_t               token)
 {
   MetaWaylandTransactionEntry *entry;
+  MetaWaylandSurfaceState *state;
 
   entry = meta_wayland_transaction_ensure_entry (transaction, surface);
 
-  if (!entry->state)
-    entry->state = meta_wayland_surface_state_new ();
-
-  gr8_pending_popup_reposition_store (&entry->state->popup_reposition,
+  state = gr8_transaction_entry_ensure_state (entry, meta_wayland_surface_state_new);
+  gr8_pending_popup_reposition_store (&state->popup_reposition,
                                       xdg_positioner, token);
 }
 
@@ -539,25 +542,7 @@ static void
 meta_wayland_transaction_entry_merge_into (MetaWaylandTransactionEntry *from,
                                            MetaWaylandTransactionEntry *to)
 {
-  if (from->has_sub_pos)
-    {
-      to->x = from->x;
-      to->y = from->y;
-      to->has_sub_pos = TRUE;
-    }
-
-  if (from->state)
-    {
-      if (to->state)
-        {
-          meta_wayland_surface_state_merge_into (from->state, to->state);
-          g_clear_object (&from->state);
-        }
-      else
-        {
-          to->state = g_steal_pointer (&from->state);
-        }
-    }
+  gr8_transaction_entry_merge (from, to, meta_wayland_surface_state_merge_into);
 }
 
 void
@@ -591,20 +576,13 @@ void
 meta_wayland_transaction_merge_pending_state (MetaWaylandTransaction *transaction,
                                               MetaWaylandSurface     *surface)
 {
-  MetaWaylandSurfaceState *pending = surface->pending_state;
   MetaWaylandTransactionEntry *entry;
 
   entry = meta_wayland_transaction_ensure_entry (transaction, surface);
-
-  if (!entry->state)
-    {
-      entry->state = pending;
-      surface->pending_state = meta_wayland_surface_state_new ();
-      return;
-    }
-
-  meta_wayland_surface_state_merge_into (pending, entry->state);
-  meta_wayland_surface_state_reset (pending);
+  gr8_transaction_entry_merge_pending (entry, &surface->pending_state,
+                                         meta_wayland_surface_state_new,
+                                         meta_wayland_surface_state_merge_into,
+                                         meta_wayland_surface_state_reset);
 }
 
 MetaWaylandTransaction *
