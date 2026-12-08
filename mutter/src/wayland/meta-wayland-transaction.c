@@ -395,96 +395,105 @@ meta_wayland_transaction_add_placement_surfaces (MetaWaylandTransaction  *transa
                                           transaction, ensure_placement_surfaces);
 }
 
-void
-meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
+typedef struct
 {
-  gboolean maybe_apply = TRUE;
-  GHashTableIter iter;
-  MetaWaylandSurface *surface;
-  MetaWaylandTransactionEntry *entry;
-  g_autoptr (GPtrArray) placement_states = NULL;
-  unsigned int num_placement_states = 0;
-  int i;
-  gint64 max_time_us = 0;
-  gboolean has_time_constraint;
-  MetaWaylandSurface *max_time_surface = NULL;
-  ClutterFrameClock *frame_clock = NULL;
+  MetaWaylandSurfaceState *placement_state;
+  int64_t target_time_us;
+  gboolean buffer_source_pending;
+} Gr8TransactionCommitEntry;
 
-  gr8_transaction_entries_iter (transaction->entries, &iter);
-  while (g_hash_table_iter_next (&iter,
-                                 (gpointer *) &surface, (gpointer *) &entry))
-    {
-      MetaWaylandSurfaceState *state = gr8_transaction_entry_get_state (entry);
+typedef struct
+{
+  Gr8TransactionCommitEntry (*inspect) (MetaWaylandTransaction *, MetaWaylandSurface *);
+  void (*add_placement_surfaces) (MetaWaylandTransaction *, MetaWaylandSurfaceState *);
+  gint64 (*now) (void);
+  ClutterFrameClock *(*frame_clock) (MetaWaylandSurface *);
+  void (*publish) (MetaWaylandTransaction *);
+  gboolean (*link) (MetaWaylandTransaction *, MetaWaylandSurface *);
+  void (*add_timed) (MetaWaylandTransaction *, int64_t);
+  void (*schedule_frame_clock) (ClutterFrameClock *, int64_t);
+  void (*maybe_apply) (MetaWaylandTransaction *);
+} Gr8TransactionCommitOps;
 
-      if (state)
-        {
-          MetaWaylandBuffer *buffer =
-            gr8_pending_attachment_buffer (&state->attachment);
-          MetaWaylandSyncPoint *acquire_point =
-            gr8_pending_sync_points_snapshot (&state->sync_points).acquire;
-          int64_t target_time_us;
+G_GNUC_INTERNAL
+void gr8_wayland_transaction_commit (MetaWaylandTransaction     *transaction,
+                                      Gr8TransactionEntries      *entries,
+                                      const Gr8TransactionCommitOps *ops);
 
-          if ((acquire_point &&
-               meta_wayland_transaction_add_drm_syncobj_source (transaction, buffer,
-                                                                acquire_point))
-              || (buffer &&
-                  meta_wayland_transaction_add_dma_buf_source (transaction, buffer)))
-            maybe_apply = FALSE;
+static Gr8TransactionCommitEntry
+inspect_commit_entry (MetaWaylandTransaction *transaction,
+                      MetaWaylandSurface     *surface)
+{
+  MetaWaylandTransactionEntry *entry =
+    meta_wayland_transaction_get_entry (transaction, surface);
+  MetaWaylandSurfaceState *state = gr8_transaction_entry_get_state (entry);
+  Gr8TransactionCommitEntry result = { 0 };
+  MetaWaylandBuffer *buffer;
+  MetaWaylandSyncPoint *acquire_point;
 
-          if (gr8_pending_subsurface_placements_has_pending (&state->subsurface_placement_ops))
-            {
-              if (!placement_states)
-                placement_states = g_ptr_array_new ();
+  if (!state)
+    return result;
 
-              g_ptr_array_add (placement_states, state);
-              num_placement_states++;
-            }
+  buffer = gr8_pending_attachment_buffer (&state->attachment);
+  acquire_point = gr8_pending_sync_points_snapshot (&state->sync_points).acquire;
+  result.buffer_source_pending =
+    (acquire_point &&
+     meta_wayland_transaction_add_drm_syncobj_source (transaction, buffer, acquire_point)) ||
+    (buffer && meta_wayland_transaction_add_dma_buf_source (transaction, buffer));
 
-          if (gr8_pending_schedule_target (&state->schedule, &target_time_us) &&
-              target_time_us > max_time_us)
-            {
-              max_time_us = target_time_us;
-              max_time_surface = surface;
-            }
-        }
-    }
+  if (gr8_pending_subsurface_placements_has_pending (&state->subsurface_placement_ops))
+    result.placement_state = state;
+  gr8_pending_schedule_target (&state->schedule, &result.target_time_us);
+  return result;
+}
 
-  for (i = 0; i < num_placement_states; i++)
-    {
-      MetaWaylandSurfaceState *placement_state;
+static ClutterFrameClock *
+get_commit_frame_clock (MetaWaylandSurface *surface)
+{
+  MetaSurfaceActor *actor = meta_wayland_surface_get_actor (surface);
 
-      placement_state = g_ptr_array_index (placement_states, i);
-      meta_wayland_transaction_add_placement_surfaces (transaction,
-                                                       placement_state);
-    }
+  return actor ? clutter_actor_pick_frame_clock (CLUTTER_ACTOR (actor), NULL) : NULL;
+}
 
-  has_time_constraint = max_time_us > g_get_monotonic_time ();
-  if (has_time_constraint)
-    {
-      MetaSurfaceActor *actor = meta_wayland_surface_get_actor (max_time_surface);
-      if (actor)
-        frame_clock = clutter_actor_pick_frame_clock (CLUTTER_ACTOR (actor), NULL);
-    }
+static void
+publish_committed_transaction (MetaWaylandTransaction *transaction)
+{
   transaction->committed_owner =
     meta_wayland_compositor_get_committed_transactions (transaction->compositor);
   gr8_committed_transactions_add (transaction->committed_owner, transaction);
+}
 
-  gr8_transaction_entries_iter (transaction->entries, &iter);
-  while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
-    {
-      if (!gr8_surface_transactions_append (&surface->transaction_queue, transaction))
-        maybe_apply = FALSE;
-    }
+static gboolean
+link_committed_transaction (MetaWaylandTransaction *transaction,
+                            MetaWaylandSurface     *surface)
+{
+  return gr8_surface_transactions_append (&surface->transaction_queue, transaction);
+}
 
-  if (has_time_constraint)
-    {
-      meta_wayland_compositor_add_timed_transaction (transaction->compositor,
-                                                     transaction, max_time_us);
-      if (frame_clock)
-        clutter_frame_clock_add_future_time (frame_clock, max_time_us);
-    }
-  else if (maybe_apply)
-    meta_wayland_transaction_maybe_apply (transaction);
+static void
+add_timed_commit (MetaWaylandTransaction *transaction,
+                  int64_t                 target_time_us)
+{
+  meta_wayland_compositor_add_timed_transaction (transaction->compositor,
+                                                 transaction, target_time_us);
+}
+
+void
+meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
+{
+  static const Gr8TransactionCommitOps ops = {
+    .inspect = inspect_commit_entry,
+    .add_placement_surfaces = meta_wayland_transaction_add_placement_surfaces,
+    .now = g_get_monotonic_time,
+    .frame_clock = get_commit_frame_clock,
+    .publish = publish_committed_transaction,
+    .link = link_committed_transaction,
+    .add_timed = add_timed_commit,
+    .schedule_frame_clock = clutter_frame_clock_add_future_time,
+    .maybe_apply = meta_wayland_transaction_maybe_apply,
+  };
+
+  gr8_wayland_transaction_commit (transaction, transaction->entries, &ops);
 }
 
 MetaWaylandTransactionEntry *
