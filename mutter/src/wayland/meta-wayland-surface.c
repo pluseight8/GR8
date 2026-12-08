@@ -1726,6 +1726,19 @@ meta_wayland_surface_dispose (GObject *object)
   G_OBJECT_CLASS (meta_wayland_surface_parent_class)->dispose (object);
 }
 
+G_GNUC_INTERNAL
+void gr8_surface_transactions_free (Gr8SurfaceTransactions *owner);
+
+static void
+meta_wayland_surface_finalize (GObject *object)
+{
+  MetaWaylandSurface *surface = META_WAYLAND_SURFACE (object);
+
+  g_clear_pointer (&surface->transaction_queue, gr8_surface_transactions_free);
+
+  G_OBJECT_CLASS (meta_wayland_surface_parent_class)->finalize (object);
+}
+
 static void
 wl_surface_destructor (struct wl_resource *resource)
 {
@@ -2057,6 +2070,7 @@ meta_wayland_surface_class_init (MetaWaylandSurfaceClass *klass)
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
   object_class->dispose = meta_wayland_surface_dispose;
+  object_class->finalize = meta_wayland_surface_finalize;
   object_class->get_property = meta_wayland_surface_get_property;
   object_class->set_property = meta_wayland_surface_set_property;
 

@@ -837,6 +837,14 @@ registrations created while reconsidering an eligible surface. The
 paired native presentation probe sets a FIFO barrier on the first
 buffer commit and waits for it on the next commit.
 
+## Wayland surface transaction chains
+
+The [surface transaction probe](checks/wayland-transaction-graph-parity.rs)
+compares 512 seeded sequences of 96 operations using the archived Mutter
+51.1 commit and application order. It checks same-surface ordering, shared
+successors and independent progress across surfaces. Directed cases cover
+commit during apply, exact withdrawal and stale head rejection.
+
 ## Timed Wayland transactions
 
 The [timed transaction probe](checks/wayland-timed-transactions-parity.rs)
