@@ -199,7 +199,7 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
       meta_shaped_texture_set_texture (stex, texture);
       meta_shaped_texture_set_color_state (stex, color_state);
       meta_shaped_texture_set_is_y_inverted (stex, is_y_inverted);
-      meta_shaped_texture_set_buffer_scale (stex, surface->applied_state.scale);
+      meta_shaped_texture_set_buffer_scale (stex, meta_wayland_surface_get_buffer_scale (surface));
       meta_shaped_texture_set_color_repr (stex,
                                           surface->applied_state.premult,
                                           surface->applied_state.coeffs);
@@ -267,7 +267,7 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
       }
   }
 
-  meta_shaped_texture_set_transform (stex, surface->buffer_transform);
+  meta_shaped_texture_set_transform (stex, meta_wayland_surface_get_buffer_transform (surface));
 
   viewport = meta_wayland_surface_get_viewport (surface);
   if (viewport.has_src_rect)
