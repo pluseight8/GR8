@@ -819,6 +819,15 @@ still identifies the output and client bindings, publishes events and
 reports the one-time diagnostic. Those functions match `gnome-51` at
 `a9b9d117e9`.
 
+Rust owns presentation feedback from the pending request through cached
+state merge, applied surface handoff and frame scheduling. Requests insert
+newest first. A commit retires superseded feedback before transferring its
+own list, including commits with no feedback. Reset and disposal drain
+the live list, and native resource destruction unlinks the same record.
+Native code retains resource creation, surface references and wire
+events. The pending lifecycle matches Mutter 51.1 and maintained
+`gnome-51` at `a9b9d117e9`.
+
 Rust owns scheduled presentation feedback by stage view and frame. It
 preserves GLib's traversal order, Wayland list splicing, and discard of
 older frames on presentation. A monitor change replaces the view table
@@ -1461,7 +1470,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20974 | 220036 | 8.70% |
+| Mutter core and backends | 21046 | 220018 | 8.73% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

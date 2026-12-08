@@ -949,12 +949,12 @@ jobs:
               > "$log-trace.log" 2> "$log-client.log"
           fi
           GR8_PRESENTATION_TRACE=1 "$workspace/build/focus-client/debug/examples/wayland-config-trace" \
-            | sed -n '/^presentation frame /p' > "$log-presentation.log"
-          test "$(wc -l < "$log-presentation.log")" -eq 2
+            | sed -n '/^presentation /p' > "$log-presentation.log"
+          test "$(wc -l < "$log-presentation.log")" -eq 3
           if [[ "$1" == mutter ]]; then
             GR8_PRESENTATION_TRACE=1 GR8_PRESENTATION_TIMING_FALLBACK=1 \
               "$workspace/build/focus-client/debug/examples/wayland-config-trace" \
-              | sed -n '/^presentation frame /p' > "$log-timing-fallback.log"
+              | sed -n '/^presentation /p' > "$log-timing-fallback.log"
             diff -u "$log-presentation.log" "$log-timing-fallback.log"
           fi
           kill -0 "$compositor"

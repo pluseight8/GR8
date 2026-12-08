@@ -22,6 +22,11 @@ const SET_PRIMARY_VIEW: u32 = 9;
 const AFTER_PAINT: u32 = 10;
 const REPLACE_ON_QUERY: u32 = 11;
 const RESET_ON_QUERY: u32 = 12;
+const REQUEST_PENDING: u32 = 13;
+const MERGE_PENDING: u32 = 14;
+const APPLY_PENDING: u32 = 15;
+const RESET_PENDING: u32 = 16;
+const RESET_APPLIED: u32 = 17;
 const DISCARD: u32 = 1;
 const SHOWN: u32 = 2;
 const LOOKUP: u32 = 4;
@@ -94,6 +99,113 @@ fn original() -> String {
     extracted
 }
 
+fn section<'a>(source: &'a str, begin: &str, end: &str) -> &'a str {
+    let source = &source[source.find(begin).expect(begin)..];
+    &source[..source.find(end).expect(end)]
+}
+
+fn matching_line<'a>(source: &'a str, text: &str) -> &'a str {
+    source.lines().find(|line| line.contains(text)).expect(text)
+}
+
+fn lifecycle(port: bool) -> String {
+    let source = |file: &str| {
+        if port {
+            fs::read_to_string(format!("mutter/{file}")).expect("read GR8 source")
+        } else {
+            archive(file)
+        }
+    };
+    let presentation = source(SOURCE);
+    let surface = source("src/wayland/meta-wayland-surface.c");
+    let request = function(&presentation, "static void\nwp_presentation_feedback (");
+    let destructor = function(
+        &presentation,
+        "static void\nwp_presentation_feedback_destructor (",
+    );
+    let reset = function(&surface, "static void\nmeta_wayland_surface_state_clear (");
+    let dispose = function(&surface, "static void\nmeta_wayland_surface_dispose (");
+    let merge = function(&surface, "void\nmeta_wayland_surface_state_merge_into (");
+    let apply = function(&surface, "void\nmeta_wayland_surface_apply_state (");
+    let mut code = if port {
+        let header =
+            fs::read_to_string("mutter/src/wayland/meta-wayland-presentation-time-private.h")
+                .expect("read GR8 feedback declarations");
+        section(
+            &header,
+            "void gr8_presentation_feedback_init",
+            "#pragma GCC visibility pop",
+        )
+        .to_owned()
+    } else {
+        format!(
+            "{}{}",
+            function(
+                &surface,
+                "static void\nmeta_wayland_surface_state_discard_presentation_feedback ("
+            ),
+            function(
+                &surface,
+                "static void\nmeta_wayland_surface_discard_presentation_feedback ("
+            )
+        )
+    };
+    let (pending_clear, surface_clear, merge_begin, apply_begin) = if port {
+        (
+            section(reset, "  gr8_presentation_feedback_discard_all", "\n}"),
+            section(dispose, "  gr8_presentation_feedback_discard_all", "\n\n"),
+            "  gr8_presentation_feedback_replace",
+            "  if (gr8_presentation_feedback_replace",
+        )
+    } else {
+        (
+            matching_line(
+                reset,
+                "meta_wayland_surface_state_discard_presentation_feedback (state)",
+            ),
+            matching_line(
+                dispose,
+                "meta_wayland_surface_discard_presentation_feedback (surface)",
+            ),
+            "  meta_wayland_surface_state_discard_presentation_feedback (to)",
+            "  meta_wayland_surface_discard_presentation_feedback (surface)",
+        )
+    };
+    let remove = matching_line(
+        destructor,
+        if port {
+            "gr8_presentation_feedback_unlink"
+        } else {
+            "wl_list_remove"
+        },
+    );
+    let head_init = |field: &str| {
+        let helper = if port {
+            "gr8_presentation_feedback_init"
+        } else {
+            "wl_list_init"
+        };
+        matching_line(&surface, &format!("{helper} (&{field});"))
+    };
+    code.push_str(&format!(
+        "\nstatic void init_feedback (MetaWaylandSurface *surface, MetaWaylandSurfaceState *state) {{\n{}\n{}\n}}\n\
+         static void request_feedback (MetaWaylandSurfaceState *pending, MetaWaylandPresentationFeedback *feedback) {{\n{}\n{}\n}}\n\
+         static void unlink_feedback (MetaWaylandPresentationFeedback *feedback) {{\n{remove}\n}}\n\
+         static void clear_pending_feedback (MetaWaylandSurfaceState *state) {{\n{pending_clear}\n}}\n\
+         static void clear_applied_feedback (MetaWaylandSurface *surface) {{\n{surface_clear}\n}}\n\
+         static void merge_feedback (MetaWaylandSurfaceState *from, MetaWaylandSurfaceState *to) {{\n{}\n}}\n\
+         #define meta_wayland_compositor_add_presentation_feedback_surface add_surface\n\
+         static void apply_feedback (MetaWaylandSurface *surface, MetaWaylandSurfaceState *state) {{\n{}\n}}\n",
+        head_init("surface->presentation_time.feedback_list"),
+        head_init("state->presentation_feedback_list"),
+        matching_line(request, " (&feedback->link);"),
+        matching_line(request, "&pending->presentation_feedback_list"),
+        section(merge, merge_begin, "\n\n"),
+        section(apply, apply_begin, "\n  if (surface->role)"),
+    ));
+    code
+}
+
 fn fixture(name: &str, native: &str, port: bool) -> CString {
     let directory = Path::new("build/presentation-queue-parity");
     fs::create_dir_all(directory).expect("fixture directory");
@@ -102,8 +214,9 @@ fn fixture(name: &str, native: &str, port: bool) -> CString {
     fs::write(
         &source,
         format!(
-            "#define PORT {}\n{NATIVE}\n{native}\n{DRIVER}",
-            u8::from(port)
+            "#define PORT {}\n{NATIVE}\n{native}\n{}\n{DRIVER}",
+            u8::from(port),
+            lifecycle(port)
         ),
     )
     .expect("write fixture");
@@ -229,6 +342,68 @@ fn generated(seed: u32) -> Vec<Step> {
         ));
     }
     operations
+}
+
+fn pending_lifecycle(original: &Library, candidate: &Library) {
+    for seed in 0..512 {
+        let mut operations = generated(seed);
+        for (index, operation) in operations.iter_mut().enumerate() {
+            operation.kind = match operation.kind {
+                REQUEST => REQUEST_PENDING,
+                SCHEDULE if index % 2 == 0 => APPLY_PENDING,
+                SCHEDULE => {
+                    let distance = 1 + operation.frame.rem_euclid(4) as u32;
+                    operation.frame = i64::from((operation.surface + distance) % 5);
+                    MERGE_PENDING
+                }
+                EMPTY_PAINT => AFTER_PAINT,
+                RESET if index % 2 == 0 => RESET_PENDING,
+                RESET => RESET_APPLIED,
+                kind => kind,
+            };
+        }
+        assert_eq!(
+            candidate.replay(&operations),
+            original.replay(&operations),
+            "pending seed {seed}"
+        );
+    }
+
+    let operations = [
+        step(REQUEST_PENDING, 0, 0, 1, 0),
+        step(REQUEST_PENDING, 0, 0, 2, 0),
+        step(APPLY_PENDING, 0, 0, 0, 0),
+        step(REQUEST_PENDING, 0, 0, 3, 0),
+        step(REQUEST_PENDING, 1, 0, 4, 0),
+        step(REQUEST_PENDING, 1, 0, 5, 0),
+        step(CLIENT_DESTROY, 1, 0, 4, 0),
+        step(MERGE_PENDING, 1, 0, 0, 0),
+        step(APPLY_PENDING, 0, 0, 0, 0),
+        step(AFTER_PAINT, 0, 0, 0, 2),
+        step(PRESENT, 0, 0, 0, 2),
+        step(REQUEST_PENDING, 0, 0, 6, 0),
+        step(MERGE_PENDING, 2, 0, 0, 0),
+        step(REQUEST_PENDING, 0, 0, 7, 0),
+        step(RESET_PENDING, 0, 0, 0, 0),
+    ];
+    let actual = candidate.replay(&operations);
+    assert_eq!(actual, original.replay(&operations));
+    let terminal: Vec<_> = actual
+        .iter()
+        .filter(|event| matches!(event.outcome, DISCARD | SHOWN))
+        .map(|event| (event.step, event.feedback, event.outcome))
+        .collect();
+    assert_eq!(
+        terminal,
+        [
+            (7, 3, DISCARD),
+            (8, 2, DISCARD),
+            (8, 1, DISCARD),
+            (10, 5, SHOWN),
+            (12, 6, DISCARD),
+            (14, 7, DISCARD),
+        ],
+    );
 }
 
 fn dropped_before_next_present(original: &Library, candidate: &Library) {
@@ -382,6 +557,8 @@ fn main() {
             "waiting seed {seed}"
         );
     }
+    pending_lifecycle(&original, &candidate);
+    println!("512 pending feedback traces and directed retirement matched Mutter 51.1");
     waiting_membership(&original, &candidate);
     obsolete_view_query(&candidate);
     println!(
@@ -400,7 +577,8 @@ const NATIVE: &str = r#"
 #include <wayland-util.h>
 
 enum { REQUEST, SCHEDULE, EMPTY_PAINT, PRESENT, RESET, CLIENT_DESTROY, RESET_ON_PRESENT,
-       ADD_SURFACE, REMOVE_SURFACE, SET_PRIMARY_VIEW, AFTER_PAINT, REPLACE_ON_QUERY, RESET_ON_QUERY };
+       ADD_SURFACE, REMOVE_SURFACE, SET_PRIMARY_VIEW, AFTER_PAINT, REPLACE_ON_QUERY, RESET_ON_QUERY,
+       REQUEST_PENDING, MERGE_PENDING, APPLY_PENDING, RESET_PENDING, RESET_APPLIED };
 enum { DISCARD = 1, SHOWN, CLIENT_DESTROYED, LOOKUP, QUERY };
 enum { SURFACES = 5, FEEDBACKS = 97, VIEWS = 3 };
 
@@ -422,8 +600,13 @@ typedef struct { int64_t view_frame_counter; } ClutterFrameInfo;
 typedef struct { int64_t frame_count; } ClutterFrame;
 
 typedef struct {
+  struct wl_list presentation_feedback_list;
+} MetaWaylandSurfaceState;
+typedef struct {
   GObject parent;
   struct { struct wl_list feedback_list; } presentation_time;
+  MetaWaylandSurfaceState pending;
+  gpointer compositor;
   ClutterStageView *primary_view;
   guint slot;
 } MetaWaylandSurface;
@@ -479,11 +662,13 @@ static gboolean meta_surface_actor_wayland_is_view_primary (MetaSurfaceActor *ac
   return view == actor->primary_view;
 }
 
+static void unlink_feedback (MetaWaylandPresentationFeedback *feedback);
+
 static void retire (guint outcome, MetaWaylandPresentationFeedback *feedback, int64_t frame) {
   g_assert_true (feedback->live);
   record (outcome, feedback->id, frame);
   feedback->live = FALSE;
-  wl_list_remove (&feedback->link);
+  unlink_feedback (feedback);
   wl_list_init (&feedback->link);
 }
 
@@ -658,7 +843,8 @@ size_t replay (const Step *steps, size_t count, Event *events, size_t capacity) 
     surfaces[i] = surface;
     surface->slot = i;
     surface->primary_view = i == SURFACES - 1 ? NULL : (ClutterStageView *) (uintptr_t) (i % VIEWS + 1);
-    wl_list_init (&surface->presentation_time.feedback_list);
+    surface->compositor = &queue;
+    init_feedback (surface, &surface->pending);
     g_object_weak_ref (G_OBJECT (surface), on_surface_finalized, &live_surfaces);
   }
   init (&queue);
@@ -673,11 +859,28 @@ size_t replay (const Step *steps, size_t count, Event *events, size_t capacity) 
 
     switch (step->kind) {
     case REQUEST:
+    case REQUEST_PENDING:
       g_assert_false (feedback->live);
       feedback->id = step->feedback;
       feedback->live = TRUE;
       feedback->surface = surface;
-      wl_list_insert (pending, &feedback->link);
+      if (step->kind == REQUEST_PENDING)
+        request_feedback (&surface->pending, feedback);
+      else
+        wl_list_insert (pending, &feedback->link);
+      break;
+    case MERGE_PENDING:
+      merge_feedback (&surface->pending, &surfaces[step->frame]->pending);
+      break;
+    case APPLY_PENDING:
+      apply_feedback (surface, &surface->pending);
+      break;
+    case RESET_PENDING:
+      clear_pending_feedback (&surface->pending);
+      break;
+    case RESET_APPLIED:
+      remove_surface (&queue, surface);
+      clear_applied_feedback (surface);
       break;
     case SCHEDULE:
       schedule (&queue, view, step->frame, pending);
@@ -718,11 +921,8 @@ size_t replay (const Step *steps, size_t count, Event *events, size_t capacity) 
   trace.view = VIEWS;
   fini (&queue);
   for (unsigned int i = 0; i < SURFACES; i++) {
-    struct wl_list *head = &surfaces[i]->presentation_time.feedback_list;
-    while (!wl_list_empty (head)) {
-      MetaWaylandPresentationFeedback *feedback = wl_container_of (head->next, feedback, link);
-      meta_wayland_presentation_feedback_discard (feedback);
-    }
+    clear_pending_feedback (&surfaces[i]->pending);
+    clear_applied_feedback (surfaces[i]);
     g_object_unref (surfaces[i]);
   }
   g_assert_cmpuint (live_surfaces, ==, 0);

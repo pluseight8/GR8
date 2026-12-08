@@ -590,6 +590,9 @@
 - Rust owns pending Wayland buffer attachment references, destruction
   observation, texture transfer and offsets. Native buffer import and
   use-count actions remain at the protocol and transaction boundary.
+- Rust owns pending and applied Wayland presentation feedback. The
+  differential probe covers replacement, reset and resource destruction,
+  and the live wire probe checks pending discard order.
 - Continue pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
@@ -597,7 +600,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.70% |
+| Mutter core and backends | 8.73% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
