@@ -323,25 +323,24 @@ is_valid_sibling (MetaWaylandSurface *surface,
   return FALSE;
 }
 
-static MetaWaylandSubsurfacePlacementOp *
+static MetaWaylandSubsurfacePlacementOp
 get_subsurface_placement_op (MetaWaylandSurface             *surface,
                              MetaWaylandSurface             *sibling,
                              MetaWaylandSubsurfacePlacement  placement)
 {
   MetaWaylandSurface *parent = surface->committed_state.parent;
-  MetaWaylandSubsurfacePlacementOp *op =
-    g_new0 (MetaWaylandSubsurfacePlacementOp, 1);
+  MetaWaylandSubsurfacePlacementOp op = {
+    .placement = placement,
+    .surface = g_object_ref (surface),
+  };
   GNode *sibling_node;
-
-  op->placement = placement;
-  op->surface = g_object_ref (surface);
 
   g_node_unlink (surface->committed_state.subsurface_branch_node);
 
   if (!sibling)
     return op;
 
-  op->sibling = g_object_ref (sibling);
+  op.sibling = g_object_ref (sibling);
 
   if (sibling == parent)
     sibling_node = parent->committed_state.subsurface_leaf_node;
@@ -365,14 +364,6 @@ get_subsurface_placement_op (MetaWaylandSurface             *surface,
   return op;
 }
 
-void
-meta_wayland_subsurface_destroy_placement_op (MetaWaylandSubsurfacePlacementOp *op)
-{
-  g_clear_object (&op->surface);
-  g_clear_object (&op->sibling);
-  g_free (op);
-}
-
 static void
 subsurface_place (struct wl_client               *client,
                   struct wl_resource             *resource,
@@ -382,7 +373,7 @@ subsurface_place (struct wl_client               *client,
   MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
   MetaWaylandSurface *sibling = wl_resource_get_user_data (sibling_resource);
   MetaWaylandSurfaceState *pending_state;
-  MetaWaylandSubsurfacePlacementOp *op;
+  MetaWaylandSubsurfacePlacementOp op;
 
   if (!is_valid_sibling (surface, sibling))
     {
@@ -401,8 +392,7 @@ subsurface_place (struct wl_client               *client,
 
   pending_state =
     meta_wayland_surface_get_pending_state (surface->committed_state.parent);
-  pending_state->subsurface_placement_ops =
-    g_slist_append (pending_state->subsurface_placement_ops, op);
+  gr8_pending_subsurface_placements_push (&pending_state->subsurface_placement_ops, op);
 }
 
 static void
@@ -426,7 +416,7 @@ wl_subsurface_place_below (struct wl_client   *client,
 static void
 permanently_unmap_subsurface (MetaWaylandSurface *surface)
 {
-  MetaWaylandSubsurfacePlacementOp *op;
+  MetaWaylandSubsurfacePlacementOp op;
   MetaWaylandTransaction *transaction;
   MetaSurfaceActor *surface_actor;
 
@@ -435,7 +425,7 @@ permanently_unmap_subsurface (MetaWaylandSurface *surface)
 
   transaction = meta_wayland_transaction_new (surface->compositor);
   meta_wayland_transaction_add_placement_op (transaction,
-                                             surface->committed_state.parent, op);
+                                             surface->committed_state.parent, &op);
   meta_wayland_transaction_add_subsurface_position (transaction, surface, 0, 0);
   meta_wayland_transaction_commit (transaction);
 
@@ -538,7 +528,7 @@ wl_subcompositor_get_subsurface (struct wl_client   *client,
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
   MetaWaylandSurface *parent = wl_resource_get_user_data (parent_resource);
   MetaWaylandSurfaceState *pending_state;
-  MetaWaylandSubsurfacePlacementOp *op;
+  MetaWaylandSubsurfacePlacementOp op;
   MetaWaylandSurface *reference;
   MetaWindow *toplevel_window;
 
@@ -596,8 +586,7 @@ wl_subcompositor_get_subsurface (struct wl_client   *client,
                                     META_WAYLAND_SUBSURFACE_PLACEMENT_ABOVE);
 
   pending_state = meta_wayland_surface_get_pending_state (parent);
-  pending_state->subsurface_placement_ops =
-    g_slist_append (pending_state->subsurface_placement_ops, op);
+  gr8_pending_subsurface_placements_push (&pending_state->subsurface_placement_ops, op);
 }
 
 static const struct wl_subcompositor_interface meta_wayland_subcompositor_interface = {

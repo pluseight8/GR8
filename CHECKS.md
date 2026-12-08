@@ -929,6 +929,16 @@ offset-only merges, superseded use counts and texture transfer.
 The fixture uses stand-ins for native import and uses bounded offsets
 within the defined range of the original C arithmetic.
 
+## Pending Wayland subsurface placement
+
+The [subsurface placement probe](checks/wayland-subsurface-placements-parity.rs)
+compares 256 deterministic sequences with the archived Mutter 51.1
+enqueue, merge, transaction dependency traversal and retirement paths.
+It checks empty queues, both merge directions, child-before-anchor
+registration, optional anchors, and destruction order with real GObject
+weak notifications. The paired native `wayland-subsurface` suite covers
+reparenting, unmapping, and invalid placement requests.
+
 ## Wayland transaction buffer source readiness
 
 The [buffer source probe](checks/wayland-transaction-buffer-sources-parity.rs)

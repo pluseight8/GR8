@@ -868,6 +868,15 @@ from `a164c54e63` in both the Mutter 51.1 pin and maintained
 `gnome-51` at `a9b9d117e9`. Rust defines the pending offset merge as
 32-bit wrapping when the sum exceeds the signed range.
 
+Rust owns ordered pending subsurface placements and the strong child and
+optional anchor references held by each operation. A synchronized merge
+appends the source operations after the destination and leaves the source
+empty. The transaction visits these operations for dependency registration
+and geometry application. Reset detaches and retires the operations in
+order. Native code still validates protocol requests, updates the
+committed and applied GNode trees, and publishes monitor changes. The
+placement paths match maintained `gnome-51` at `a9b9d117e9`.
+
 Rust owns the pending buffer scale and transform and the surface's applied
 mapping and committed client scale. Synchronized transactions merge scale
 and transform independently. The committed scale is recorded before
@@ -1482,7 +1491,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 21257 | 220025 | 8.81% |
+| Mutter core and backends | 21363 | 220022 | 8.85% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

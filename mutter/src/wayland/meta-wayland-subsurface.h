@@ -44,7 +44,18 @@ void meta_wayland_subsurface_union_geometry (MetaWaylandSubsurface *subsurface,
                                              int                    parent_y,
                                              MtkRectangle          *out_geometry);
 
-void meta_wayland_subsurface_destroy_placement_op (MetaWaylandSubsurfacePlacementOp *op);
+#pragma GCC visibility push(hidden)
+void gr8_pending_subsurface_placements_init (Gr8PendingSubsurfacePlacements *queue);
+void gr8_pending_subsurface_placements_push (Gr8PendingSubsurfacePlacements *queue,
+                                             MetaWaylandSubsurfacePlacementOp  placement);
+void gr8_pending_subsurface_placements_merge (Gr8PendingSubsurfacePlacements *from,
+                                              Gr8PendingSubsurfacePlacements *to);
+gboolean gr8_pending_subsurface_placements_has_pending (const Gr8PendingSubsurfacePlacements *queue);
+void gr8_pending_subsurface_placements_visit (const Gr8PendingSubsurfacePlacements *queue,
+                                              gpointer                            context,
+                                              void (*visit) (gpointer, const MetaWaylandSubsurfacePlacementOp *));
+void gr8_pending_subsurface_placements_clear (Gr8PendingSubsurfacePlacements *queue);
+#pragma GCC visibility pop
 
 void meta_wayland_subsurface_parent_destroyed (MetaWaylandSurface *surface);
 

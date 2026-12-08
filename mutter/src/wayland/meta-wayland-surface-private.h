@@ -437,6 +437,11 @@ void gr8_pending_color_apply_description (const Gr8PendingColor  *state,
                                            ClutterColorState    **applied);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  uintptr_t storage[3];
+} Gr8PendingSubsurfacePlacements;
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -459,7 +464,7 @@ struct _MetaWaylandSurfaceState
 
   Gr8PendingViewport viewport;
 
-  GSList *subsurface_placement_ops;
+  Gr8PendingSubsurfacePlacements subsurface_placement_ops;
 
   /* presentation-time */
   struct wl_list presentation_feedback_list;

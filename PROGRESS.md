@@ -602,14 +602,18 @@
 - Rust owns pending and applied Wayland presentation feedback. The
   differential probe covers replacement, reset and resource destruction,
   and the live wire probe checks pending discard order.
-- Continue pending surface state and its commit-time merge.
+- Rust owns pending subsurface placement order and each operation's
+  child and anchor references. The comparator and paired native
+  subsurface tests are configured in CI.
+- The next slice is transaction entry ownership and pending-state
+  transfer, including cached commits with synchronized subsurfaces.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.81% |
+| Mutter core and backends | 8.85% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
