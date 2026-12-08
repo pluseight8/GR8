@@ -326,86 +326,98 @@ meta_window_xwayland_process_property_notify (MetaWindow     *window,
     meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
 }
 
+typedef struct
+{
+  float source[2];
+  int destination[2];
+  int buffer[2];
+  int surface_scale;
+  gboolean has_source;
+  gboolean rotated;
+} Gr8XwaylandViewport;
+
+G_STATIC_ASSERT (MTK_ROUNDING_STRATEGY_SHRINK == 0);
+G_STATIC_ASSERT (MTK_ROUNDING_STRATEGY_GROW == 1);
+G_STATIC_ASSERT (MTK_ROUNDING_STRATEGY_ROUND == 2);
+
+G_GNUC_INTERNAL gboolean gr8_xwayland_convert_point (int                 x,
+                                                    int                 y,
+                                                    int                 xwayland_scale,
+                                                    MtkRoundingStrategy rounding,
+                                                    gboolean            to_stage,
+                                                    int                *out_x,
+                                                    int                *out_y);
+G_GNUC_INTERNAL void gr8_xwayland_convert_size (int                        width,
+                                               int                        height,
+                                               int                        xwayland_scale,
+                                               gboolean                   to_stage,
+                                               const Gr8XwaylandViewport *viewport,
+                                               int                       *out_width,
+                                               int                       *out_height);
+
 static int
-scale_and_handle_overflow (int                 input,
-                           float               scale,
-                           MtkRoundingStrategy rounding_strategy)
+get_window_effective_scale (MetaWindow *window)
 {
-  float value;
+  MetaDisplay *display = meta_window_get_display (window);
+  MetaContext *context = meta_display_get_context (display);
+  MetaWaylandCompositor *compositor = meta_context_get_wayland_compositor (context);
 
-  switch (rounding_strategy)
-    {
-    case MTK_ROUNDING_STRATEGY_SHRINK:
-      value = floorf (input * scale);
-      break;
-    case MTK_ROUNDING_STRATEGY_GROW:
-      value = ceilf (input * scale);
-      break;
-    case MTK_ROUNDING_STRATEGY_ROUND:
-      value = roundf (input * scale);
-      break;
-    default:
-      g_return_val_if_reached (NAN);
-    }
-
-  if (value >= (float) INT_MAX)
-    return INT_MAX;
-  else if (value <= (float) INT_MIN)
-    return INT_MIN;
-  else
-    return (int) value;
+  return meta_xwayland_get_effective_scale (&compositor->xwayland_manager);
 }
 
-static float
-get_viewport_scale_x (MetaWaylandSurface *surface)
+static void
+convert_window_coordinates (MetaWindow          *window,
+                            int                  x,
+                            int                  y,
+                            MtkRoundingStrategy  rounding,
+                            gboolean             to_stage,
+                            int                 *out_x,
+                            int                 *out_y)
 {
-  int buffer_width;
+  gboolean converted = gr8_xwayland_convert_point (x, y,
+                                                   get_window_effective_scale (window),
+                                                   rounding, to_stage, out_x, out_y);
 
-  if (surface->viewport.has_src_rect)
-    {
-      float src_width;
-
-      if (mtk_monitor_transform_is_rotated (surface->buffer_transform))
-        src_width = surface->viewport.src_rect.size.height;
-      else
-        src_width = surface->viewport.src_rect.size.width;
-
-      return surface->viewport.dst_width / src_width;
-    }
-
-  if (mtk_monitor_transform_is_rotated (surface->buffer_transform))
-    buffer_width = meta_wayland_surface_get_buffer_height (surface);
-  else
-    buffer_width = meta_wayland_surface_get_buffer_width (surface);
-
-  return (float) surface->viewport.dst_width * surface->applied_state.scale
-         / buffer_width;
+  g_warn_if_fail (converted);
 }
 
-static float
-get_viewport_scale_y (MetaWaylandSurface *surface)
+static void
+convert_window_size (MetaWindow *window,
+                     int         width,
+                     int         height,
+                     gboolean    to_stage,
+                     int        *out_width,
+                     int        *out_height)
 {
-  int buffer_height;
+  int scale = get_window_effective_scale (window);
+  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
+  Gr8XwaylandViewport viewport = { 0 };
+  const Gr8XwaylandViewport *snapshot = NULL;
 
-  if (surface->viewport.has_src_rect)
+  if (surface && surface->viewport.has_dst_size && (out_width || out_height))
     {
-      float src_height;
+      viewport.has_source = surface->viewport.has_src_rect;
+      viewport.rotated = mtk_monitor_transform_is_rotated (surface->buffer_transform);
+      viewport.destination[0] = surface->viewport.dst_width;
+      viewport.destination[1] = surface->viewport.dst_height;
+      viewport.surface_scale = surface->applied_state.scale;
 
-      if (mtk_monitor_transform_is_rotated (surface->buffer_transform))
-        src_height = surface->viewport.src_rect.size.width;
+      if (viewport.has_source)
+        {
+          viewport.source[0] = surface->viewport.src_rect.size.width;
+          viewport.source[1] = surface->viewport.src_rect.size.height;
+        }
       else
-        src_height = surface->viewport.src_rect.size.height;
+        {
+          viewport.buffer[0] = meta_wayland_surface_get_buffer_width (surface);
+          viewport.buffer[1] = meta_wayland_surface_get_buffer_height (surface);
+        }
 
-      return surface->viewport.dst_height / src_height;
+      snapshot = &viewport;
     }
 
-  if (mtk_monitor_transform_is_rotated (surface->buffer_transform))
-    buffer_height = meta_wayland_surface_get_buffer_width (surface);
-  else
-    buffer_height = meta_wayland_surface_get_buffer_height (surface);
-
-  return (float) surface->viewport.dst_height * surface->applied_state.scale
-         / buffer_height;
+  gr8_xwayland_convert_size (width, height, scale, to_stage, snapshot,
+                             out_width, out_height);
 }
 
 static void
@@ -416,25 +428,8 @@ meta_window_xwayland_stage_to_protocol (MetaWindow          *window,
                                         int                 *protocol_y,
                                         MtkRoundingStrategy  rounding_strategy)
 {
-  MetaDisplay *display = meta_window_get_display (window);
-  MetaContext *context = meta_display_get_context (display);
-  MetaWaylandCompositor *wayland_compositor =
-    meta_context_get_wayland_compositor (context);
-  MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
-  float scale;
-
-  scale = meta_xwayland_get_effective_scale (xwayland_manager);
-
-  if (protocol_x)
-    {
-      *protocol_x = scale_and_handle_overflow (stage_x, scale,
-                                               rounding_strategy);
-    }
-  if (protocol_y)
-    {
-      *protocol_y = scale_and_handle_overflow (stage_y, scale,
-                                               rounding_strategy);
-    }
+  convert_window_coordinates (window, stage_x, stage_y, rounding_strategy,
+                              FALSE, protocol_x, protocol_y);
 }
 
 static void
@@ -444,36 +439,7 @@ meta_window_xwayland_stage_to_protocol_size (MetaWindow *window,
                                              int        *protocol_w,
                                              int        *protocol_h)
 {
-  MetaDisplay *display = meta_window_get_display (window);
-  MetaContext *context = meta_display_get_context (display);
-  MetaWaylandCompositor *wayland_compositor =
-    meta_context_get_wayland_compositor (context);
-  MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
-  MetaWaylandSurface *surface;
-  float scale_w, scale_h;
-
-  scale_w = scale_h = meta_xwayland_get_effective_scale (xwayland_manager);
-
-  surface = meta_window_get_wayland_surface (window);
-  if (surface && surface->viewport.has_dst_size)
-    {
-      if (protocol_w)
-        scale_w /= get_viewport_scale_x (surface);
-
-      if (protocol_h)
-        scale_h /= get_viewport_scale_y (surface);
-    }
-
-  if (protocol_w)
-    {
-      *protocol_w = scale_and_handle_overflow (stage_w, scale_w,
-                                               MTK_ROUNDING_STRATEGY_GROW);
-    }
-  if (protocol_h)
-    {
-      *protocol_h = scale_and_handle_overflow (stage_h, scale_h,
-                                               MTK_ROUNDING_STRATEGY_GROW);
-    }
+  convert_window_size (window, stage_w, stage_h, FALSE, protocol_w, protocol_h);
 }
 
 static void
@@ -484,27 +450,8 @@ meta_window_xwayland_protocol_to_stage (MetaWindow          *window,
                                         int                 *stage_y,
                                         MtkRoundingStrategy  rounding_strategy)
 {
-  MetaDisplay *display = meta_window_get_display (window);
-  MetaContext *context = meta_display_get_context (display);
-  MetaWaylandCompositor *wayland_compositor =
-    meta_context_get_wayland_compositor (context);
-  MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
-  int xwayland_scale;
-  float scale;
-
-  xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
-  scale = 1.0f / xwayland_scale;
-
-  if (stage_x)
-    {
-      *stage_x = scale_and_handle_overflow (protocol_x, scale,
-                                            rounding_strategy);
-    }
-  if (stage_y)
-    {
-      *stage_y = scale_and_handle_overflow (protocol_y, scale,
-                                            rounding_strategy);
-    }
+  convert_window_coordinates (window, protocol_x, protocol_y, rounding_strategy,
+                              TRUE, stage_x, stage_y);
 }
 
 static void
@@ -514,38 +461,7 @@ meta_window_xwayland_protocol_to_stage_size (MetaWindow *window,
                                              int        *stage_w,
                                              int        *stage_h)
 {
-  MetaDisplay *display = meta_window_get_display (window);
-  MetaContext *context = meta_display_get_context (display);
-  MetaWaylandCompositor *wayland_compositor =
-    meta_context_get_wayland_compositor (context);
-  MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
-  MetaWaylandSurface *surface;
-  int xwayland_scale;
-  float scale_w, scale_h;
-
-  xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
-  scale_w = scale_h = 1.0f / xwayland_scale;
-
-  surface = meta_window_get_wayland_surface (window);
-  if (surface && surface->viewport.has_dst_size)
-    {
-      if (stage_w)
-        scale_w *= get_viewport_scale_x (surface);
-
-      if (stage_h)
-        scale_h *= get_viewport_scale_y (surface);
-    }
-
-  if (stage_w)
-    {
-      *stage_w = scale_and_handle_overflow (protocol_w, scale_w,
-                                            MTK_ROUNDING_STRATEGY_GROW);
-    }
-  if (stage_h)
-    {
-      *stage_h = scale_and_handle_overflow (protocol_h, scale_h,
-                                            MTK_ROUNDING_STRATEGY_GROW);
-    }
+  convert_window_size (window, protocol_w, protocol_h, TRUE, stage_w, stage_h);
 }
 
 void

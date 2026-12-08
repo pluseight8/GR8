@@ -676,6 +676,15 @@ native surface commit still applies the stored geometry. Hence destroying
 the viewport clears the pending viewport for the next `wl_surface.commit`.
 The pinned handlers match maintained `gnome-51` at `a9b9d117e9`.
 
+Rust converts XWayland points and extents between stage and protocol
+coordinates. The native bridge provides the effective scale and an
+optional snapshot of the viewport and buffer dimensions. Rust preserves
+the single-precision operation order, rotated source axis, Mtk rounding
+and signed saturation from Mutter 51.1. A zero extent with a bufferless
+viewport axis is defined as zero when the multiplication produces NaN.
+The original conversion functions match maintained `gnome-51` at
+`a9b9d117e9`.
+
 ### Geometry operation identities
 
 | Counter | Advances when | Used to |
@@ -1237,7 +1246,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 17134 | 220033 | 7.22% |
+| Mutter core and backends | 17236 | 219964 | 7.27% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

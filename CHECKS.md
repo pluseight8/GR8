@@ -887,6 +887,16 @@ A Rust-only check verifies that detaching a retired resource leaves the
 current binding live. The paired stable-rounding and viewporter buffer tests
 continue to cover committed geometry.
 
+## XWayland coordinate conversion
+
+The [source probe](checks/xwayland-coordinates-parity.rs) compares 32,768
+seeded point and size scenarios through the four exact archived and actual
+XWayland entry points. It covers both directions, the three Mtk rounding
+strategies, rotated and unrotated crop sizes, buffer scale, absent outputs,
+and signed saturation. A separate Rust case verifies a zero extent with a
+bufferless viewport axis. Paired native XWayland geometry and viewport
+tests continue to exercise the effect of conversions on managed windows.
+
 ## Applied Wayland geometry scale
 
 The scale probe compares 2,048 sequences of eight factor, reconciliation
