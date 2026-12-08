@@ -12,7 +12,9 @@ use std::{
 };
 
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
+    Connection, Dispatch, DispatchError, EventQueue, QueueHandle,
+    backend::WaylandError,
+    delegate_noop,
     protocol::{
         wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_registry, wl_seat,
         wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
@@ -880,6 +882,20 @@ fn create_timing_redraw() -> TestResult<(Window, EventQueue<Client>, Client)> {
     Ok((window, queue, client))
 }
 
+fn set_commit_timestamp(timer: &wp_commit_timer_v1::WpCommitTimerV1, micros: u64) -> (u64, u32) {
+    let seconds = micros / 1_000_000;
+    let nanoseconds = (micros % 1_000_000) as u32 * 1_000;
+    timer.set_timestamp((seconds >> 32) as u32, seconds as u32, nanoseconds);
+    (seconds, nanoseconds)
+}
+
+fn assert_presentation_deadline(frame: Presented, timestamp: (u64, u32)) {
+    assert!(
+        (frame.seconds, frame.nanoseconds) >= timestamp,
+        "frame occurred before the requested commit timestamp",
+    );
+}
+
 fn run_presentation_probe() -> TestResult {
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
@@ -920,10 +936,7 @@ fn run_presentation_probe() -> TestResult {
             }
             fifo.wait_barrier();
             let target_us = u64::try_from(gtk::glib::monotonic_time())? + 350_000;
-            let seconds = target_us / 1_000_000;
-            let nanoseconds = (target_us % 1_000_000) as u32 * 1_000;
-            timer.set_timestamp((seconds >> 32) as u32, seconds as u32, nanoseconds);
-            Some((target_us, seconds, nanoseconds))
+            Some((target_us, set_commit_timestamp(&timer, target_us)))
         };
         let slot = 2 * frame;
         let _v1 = presentation[0].feedback(&window.surface, &handle, slot);
@@ -946,11 +959,8 @@ fn run_presentation_probe() -> TestResult {
                 if frame > 0 {
                     assert!(v1.sequence >= client.presented[0].unwrap().sequence);
                 }
-                if let Some((_, seconds, nanoseconds)) = target {
-                    assert!(
-                        (v1.seconds, v1.nanoseconds) >= (seconds, nanoseconds),
-                        "frame occurred before the requested commit timestamp"
-                    );
+                if let Some((_, timestamp)) = target {
+                    assert_presentation_deadline(v1, timestamp);
                 }
                 println!(
                     "presentation frame {} versions 1/2 sync-output and feedback matched",
@@ -958,7 +968,7 @@ fn run_presentation_probe() -> TestResult {
                 );
                 break;
             }
-            if let Some((target_us, _, _)) = target
+            if let Some((target_us, _)) = target
                 && !requested_redraw
                 && u64::try_from(gtk::glib::monotonic_time())? >= target_us
                 && let Some((window, queue, client)) = redraw.as_mut()
@@ -998,7 +1008,7 @@ fn wait_for_subsurface_commit(
     client: &mut Client,
     expected: &[SubsurfaceEvent],
     feedback_slot: usize,
-) -> TestResult {
+) -> TestResult<Presented> {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         queue.roundtrip(client)?;
@@ -1007,9 +1017,11 @@ fn wait_for_subsurface_commit(
             "unexpected release or frame order: {:?}",
             client.subsurface_events,
         );
-        if client.subsurface_events == expected && client.presented[feedback_slot].is_some() {
+        if client.subsurface_events == expected
+            && let Some(presented) = client.presented[feedback_slot]
+        {
             assert_eq!(client.synced_outputs[feedback_slot], 1);
-            return Ok(());
+            return Ok(presented);
         }
         if Instant::now() >= deadline {
             return Err(format!(
@@ -1023,7 +1035,14 @@ fn wait_for_subsurface_commit(
     }
 }
 
-fn run_subsurface_cache_probe() -> TestResult {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SubsurfaceTiming {
+    Unconstrained,
+    Reference,
+    Maintained,
+}
+
+fn run_subsurface_cache_probe(timing: SubsurfaceTiming) -> TestResult {
     use SubsurfaceEvent::{Frame, Release};
 
     let connection = Connection::connect_to_env()?;
@@ -1067,11 +1086,31 @@ fn run_subsurface_cache_probe() -> TestResult {
         Ok::<_, Box<dyn std::error::Error>>(buffer)
     };
 
+    let timer = if timing == SubsurfaceTiming::Unconstrained {
+        None
+    } else {
+        Some(
+            client
+                .timing_manager
+                .as_ref()
+                .ok_or("missing wp_commit_timing_manager_v1")?
+                .get_timer(&child, &handle, ()),
+        )
+    };
+    if let Some(timer) = &timer {
+        set_commit_timestamp(timer, 0);
+    }
     let first = cache_commit(&client, 1, 32, 4)?;
     queue.roundtrip(&mut client)?;
     assert!(client.subsurface_events.is_empty());
     assert!(client.discarded_pending_feedback.is_empty());
 
+    let merged_target = if let Some(timer) = &timer {
+        let target_us = u64::try_from(gtk::glib::monotonic_time())? + 1_000_000;
+        Some((target_us, set_commit_timestamp(timer, target_us)))
+    } else {
+        None
+    };
     let second = cache_commit(&client, 2, 48, 0)?;
     queue.roundtrip(&mut client)?;
     assert_eq!(client.subsurface_events, [Release(1)]);
@@ -1079,12 +1118,44 @@ fn run_subsurface_cache_probe() -> TestResult {
     assert!(client.presented[0].is_none());
     println!("subsurface cached replacement released and discarded only the first commit");
 
+    if let Some((target_us, _)) = merged_target {
+        assert!(
+            u64::try_from(gtk::glib::monotonic_time())? < target_us,
+            "cached commits exhausted the test deadline before the parent commit",
+        );
+    }
     parent.surface.commit();
     let committed = [Release(1), Release(2), Frame(2), Frame(1)];
-    wait_for_subsurface_commit(&mut queue, &mut client, &committed, 0)?;
+    let presented = wait_for_subsurface_commit(&mut queue, &mut client, &committed, 0)?;
+    if timing == SubsurfaceTiming::Maintained {
+        let (_, target) = merged_target.expect("maintained timing requires a target");
+        assert_presentation_deadline(presented, target);
+        println!("subsurface-timing merged presentation honored the later timestamp");
+    }
     println!(
         "subsurface parent commit presented the replacement and completed callbacks newest first"
     );
+
+    let reused_target = if let Some(timer) = &timer {
+        let target_us = u64::try_from(gtk::glib::monotonic_time())? + 500_000;
+        Some(set_commit_timestamp(timer, target_us))
+    } else {
+        None
+    };
+    if timing == SubsurfaceTiming::Reference {
+        let Err(DispatchError::Backend(WaylandError::Protocol(error))) =
+            queue.roundtrip(&mut client)
+        else {
+            panic!("pinned Mutter should reject a timestamp on the reused pending state");
+        };
+        assert_eq!(error.object_interface, "wp_commit_timer_v1");
+        assert_eq!(
+            error.code,
+            wp_commit_timer_v1::Error::TimestampExists as u32
+        );
+        println!("subsurface-timing pinned pending state rejected the next timestamp");
+        return Ok(());
+    }
 
     let third = cache_commit(&client, 3, 64, 1)?;
     queue.roundtrip(&mut client)?;
@@ -1099,9 +1170,16 @@ fn run_subsurface_cache_probe() -> TestResult {
         Release(3),
         Frame(3),
     ];
-    wait_for_subsurface_commit(&mut queue, &mut client, &desynced, 1)?;
+    let presented = wait_for_subsurface_commit(&mut queue, &mut client, &desynced, 1)?;
+    if let Some(target) = reused_target {
+        assert_presentation_deadline(presented, target);
+        println!("subsurface-timing reused pending state honored a new timestamp");
+    }
     println!("subsurface desync released and presented the remaining commit");
 
+    if let Some(timer) = timer {
+        timer.destroy();
+    }
     subsurface.destroy();
     child.destroy();
     for buffer in [first, second, third] {
@@ -1116,8 +1194,15 @@ fn run_subsurface_cache_probe() -> TestResult {
 
 fn run() -> TestResult {
     check_sandbox()?;
+    if let Ok(tree) = env::var("GR8_SUBSURFACE_TIMING_TRACE") {
+        return run_subsurface_cache_probe(match tree.as_str() {
+            "original" => SubsurfaceTiming::Reference,
+            "mutter" => SubsurfaceTiming::Maintained,
+            _ => return Err(format!("unknown subsurface timing reference {tree}").into()),
+        });
+    }
     if env::var_os("GR8_SUBSURFACE_CACHE_TRACE").is_some() {
-        return run_subsurface_cache_probe();
+        return run_subsurface_cache_probe(SubsurfaceTiming::Unconstrained);
     }
     if env::var_os("GR8_PRESENTATION_TRACE").is_some() {
         return run_presentation_probe();
