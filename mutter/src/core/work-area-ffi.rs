@@ -55,6 +55,8 @@ mod transaction_apply_order;
 mod transaction_buffer_sources;
 #[path = "../wayland/transaction-entry.rs"]
 mod transaction_entry;
+#[path = "../wayland/transaction-entries.rs"]
+mod transaction_entries;
 #[path = "../wayland/committed-transactions.rs"]
 pub(crate) mod committed_transactions;
 #[path = "../wayland/xdg-foreign-exports.rs"]

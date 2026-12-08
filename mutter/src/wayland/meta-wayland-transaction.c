@@ -85,6 +85,25 @@ static void free_transaction (MetaWaylandTransaction *transaction,
                               gboolean                withdraw_surface_links);
 
 typedef struct _Gr8BufferSources Gr8BufferSources;
+typedef struct _Gr8TransactionEntries Gr8TransactionEntries;
+
+#pragma GCC visibility push(hidden)
+Gr8TransactionEntries *gr8_transaction_entries_new (void (*retire) (MetaWaylandTransactionEntry *));
+MetaWaylandTransactionEntry *gr8_transaction_entries_lookup (Gr8TransactionEntries *entries,
+                                                              MetaWaylandSurface    *surface);
+MetaWaylandTransactionEntry *gr8_transaction_entries_ensure (Gr8TransactionEntries *entries,
+                                                              MetaWaylandSurface    *surface,
+                                                              MetaWaylandTransactionEntry *(*create) (void));
+MetaWaylandSurface **gr8_transaction_entries_keys (Gr8TransactionEntries *entries,
+                                                    unsigned int          *length);
+void gr8_transaction_entries_iter (Gr8TransactionEntries *entries,
+                                    GHashTableIter        *iter);
+void gr8_transaction_entries_merge (Gr8TransactionEntries *from,
+                                     Gr8TransactionEntries *to,
+                                     void (*merge) (MetaWaylandTransactionEntry *, MetaWaylandTransactionEntry *),
+                                     void (*retire) (MetaWaylandTransactionEntry *));
+void gr8_transaction_entries_free (Gr8TransactionEntries *entries);
+#pragma GCC visibility pop
 
 G_GNUC_INTERNAL
 gboolean gr8_transaction_buffer_sources_contains (const Gr8BufferSources *sources,
@@ -111,7 +130,7 @@ struct _MetaWaylandTransaction
    * Keys:   All surfaces referenced in the transaction
    * Values: Pointer to MetaWaylandTransactionEntry for the surface
    */
-  GHashTable *entries;
+  Gr8TransactionEntries *entries;
 
   /* Sources for buffers which are not ready yet */
   Gr8BufferSources *buf_sources;
@@ -121,7 +140,7 @@ static MetaWaylandTransactionEntry *
 meta_wayland_transaction_get_entry (MetaWaylandTransaction *transaction,
                                     MetaWaylandSurface     *surface)
 {
-  return g_hash_table_lookup (transaction->entries, surface);
+  return gr8_transaction_entries_lookup (transaction->entries, surface);
 }
 
 static void
@@ -200,18 +219,14 @@ meta_wayland_transaction_apply (MetaWaylandTransaction   *transaction,
                                 Gr8TransactionCandidates *candidates)
 {
   g_autofree MetaWaylandSurface **surfaces = NULL;
+  unsigned int num_surfaces;
 
-  if (g_hash_table_size (transaction->entries) > 0)
-    {
-      unsigned int num_surfaces;
-
-      surfaces = (MetaWaylandSurface **)
-        g_hash_table_get_keys_as_array (transaction->entries, &num_surfaces);
-      gr8_wayland_transaction_apply (transaction, candidates, surfaces,
-                                      num_surfaces, prepare_transaction_surface,
-                                      apply_transaction_surface,
-                                      meta_wayland_transaction_sync_child_states);
-    }
+  surfaces = gr8_transaction_entries_keys (transaction->entries, &num_surfaces);
+  if (num_surfaces > 0)
+    gr8_wayland_transaction_apply (transaction, candidates, surfaces,
+                                    num_surfaces, prepare_transaction_surface,
+                                    apply_transaction_surface,
+                                    meta_wayland_transaction_sync_child_states);
 
   free_transaction (transaction, FALSE);
 }
@@ -230,7 +245,7 @@ has_dependencies (MetaWaylandTransaction *transaction)
   if (gr8_transaction_buffer_sources_pending (transaction->buf_sources))
     return TRUE;
 
-  g_hash_table_iter_init (&iter, transaction->entries);
+  gr8_transaction_entries_iter (transaction->entries, &iter);
   while (g_hash_table_iter_next (&iter, (gpointer *) &surface,
                                         (gpointer *) &entry))
     {
@@ -384,7 +399,7 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
   MetaWaylandSurface *max_time_surface = NULL;
   ClutterFrameClock *frame_clock = NULL;
 
-  g_hash_table_iter_init (&iter, transaction->entries);
+  gr8_transaction_entries_iter (transaction->entries, &iter);
   while (g_hash_table_iter_next (&iter,
                                  (gpointer *) &surface, (gpointer *) &entry))
     {
@@ -443,7 +458,7 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
     meta_wayland_compositor_get_committed_transactions (transaction->compositor);
   gr8_committed_transactions_add (transaction->committed_owner, transaction);
 
-  g_hash_table_iter_init (&iter, transaction->entries);
+  gr8_transaction_entries_iter (transaction->entries, &iter);
   while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
     {
       if (!gr8_surface_transactions_append (&surface->transaction_queue, transaction))
@@ -465,20 +480,9 @@ MetaWaylandTransactionEntry *
 meta_wayland_transaction_ensure_entry (MetaWaylandTransaction *transaction,
                                        MetaWaylandSurface     *surface)
 {
-  MetaWaylandTransactionEntry *entry;
-
-  entry = meta_wayland_transaction_get_entry (transaction, surface);
-  if (entry)
-    return entry;
-
   g_return_val_if_fail (surface, NULL);
-  surface = g_object_ref (surface);
-  g_return_val_if_fail (surface, NULL);
-
-  entry = gr8_transaction_entry_new ();
-  g_hash_table_insert (transaction->entries, surface, entry);
-
-  return entry;
+  return gr8_transaction_entries_ensure (transaction->entries, surface,
+                                          gr8_transaction_entry_new);
 }
 
 static void
@@ -549,26 +553,9 @@ void
 meta_wayland_transaction_merge_into (MetaWaylandTransaction *from,
                                      MetaWaylandTransaction *to)
 {
-  GHashTableIter iter;
-  MetaWaylandSurface *surface;
-  MetaWaylandTransactionEntry *from_entry, *to_entry;
-
-  g_hash_table_iter_init (&iter, from->entries);
-  while (g_hash_table_iter_next (&iter, (gpointer *) &surface,
-                                 (gpointer *) &from_entry))
-    {
-      to_entry = meta_wayland_transaction_get_entry (to, surface);
-      if (!to_entry)
-        {
-          g_hash_table_iter_steal (&iter);
-          g_hash_table_insert (to->entries, surface, from_entry);
-          continue;
-        }
-
-      meta_wayland_transaction_entry_merge_into (from_entry, to_entry);
-      g_hash_table_iter_remove (&iter);
-    }
-
+  gr8_transaction_entries_merge (from->entries, to->entries,
+                                  meta_wayland_transaction_entry_merge_into,
+                                  meta_wayland_transaction_entry_free);
   meta_wayland_transaction_free (from);
 }
 
@@ -593,8 +580,7 @@ meta_wayland_transaction_new (MetaWaylandCompositor *compositor)
   transaction = g_new0 (MetaWaylandTransaction, 1);
 
   transaction->compositor = compositor;
-  transaction->entries = g_hash_table_new_full (NULL, NULL, g_object_unref,
-                                                (GDestroyNotify) meta_wayland_transaction_entry_free);
+  transaction->entries = gr8_transaction_entries_new (meta_wayland_transaction_entry_free);
 
   return transaction;
 }
@@ -603,7 +589,7 @@ static void
 free_transaction_storage (MetaWaylandTransaction *transaction)
 {
   g_clear_pointer (&transaction->buf_sources, gr8_transaction_buffer_sources_free);
-  g_hash_table_destroy (transaction->entries);
+  g_clear_pointer (&transaction->entries, gr8_transaction_entries_free);
   g_free (transaction);
 }
 
@@ -617,7 +603,7 @@ free_detached_committed_transaction (MetaWaylandTransaction *transaction,
       GHashTableIter iter;
       MetaWaylandSurface *surface;
 
-      g_hash_table_iter_init (&iter, transaction->entries);
+      gr8_transaction_entries_iter (transaction->entries, &iter);
       while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
         gr8_surface_transactions_withdraw (surface->transaction_queue, transaction);
     }

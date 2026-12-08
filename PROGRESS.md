@@ -613,15 +613,16 @@
   transaction until parent merge, desync or resource destruction.
 - Rust owns transaction entry state and subsurface positions, including
   pending-state transfer, coalescing cached commits and ordered state
-  retirement. The transaction table still owns membership and keys.
-- The next slice is transaction entry table ownership.
+  retirement. Rust also owns membership and strong surface keys.
+- The next slice is transaction commit readiness and preparation,
+  including FIFO, buffer fences and placement dependencies.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.99% |
+| Mutter core and backends | 9.05% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
