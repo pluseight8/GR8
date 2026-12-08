@@ -510,6 +510,9 @@
   startup sequence through workspace and focus effects and completion.
 - Rust owns deferred Wayland activation requests and retires the window
   observers. The queue detaches a pending batch before dispatch.
+- Rust dispatches GTK Wayland launch, startup completion and focus
+  requests. The archive comparison and the paired launch/completion wire
+  test cover the vendor path.
 - Next action: move the Wayland activation token registry into Rust while
   keeping resource adapters native.
 
@@ -518,7 +521,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.82% |
+| Mutter core and backends | 6.87% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

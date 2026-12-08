@@ -91,6 +91,7 @@ jobs:
             checks/popup-reposition-parity.rs \
             checks/wayland-activation-dispatch-parity.rs mutter/src/wayland/activation-dispatch.rs \
             checks/wayland-activation-queue-parity.rs mutter/src/wayland/activation-queue.rs \
+            checks/gtk-shell-startup-parity.rs mutter/src/wayland/gtk-shell-startup.rs \
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
             checks/wayland-suspend-observation-parity.rs \
             checks/window-dispatch-parity.rs \
@@ -249,7 +250,7 @@ jobs:
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry display-event-state display-ping display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp drag-tile-preview \
-            focus-activation focus-appearance focus-selection launch-context \
+            focus-activation focus-appearance focus-selection gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition startup-sequence sticky-focus \
             wayland-activation-dispatch wayland-activation-queue wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
@@ -878,6 +879,11 @@ jobs:
           if [[ "$2" == wayland-replay ]]; then
             WAYLAND_DEBUG=client "$workspace/build/focus-client/debug/examples/wayland-activation-replay" \
               > "$log-trace.log" 2> "$log-client.log"
+            env WAYLAND_DEBUG=client GDK_BACKEND=wayland GDK_WAYLAND_DISABLE=xdg_activation_v1 \
+              GR8_GTK_SHELL_LAUNCH=1 "$workspace/build/focus-client/debug/examples/wayland-activation-replay" \
+              > "$log-gtk-trace.log" 2> "$log-gtk-client.log"
+            test "$(grep -Ec 'gtk_shell1(@|#)[0-9]+\.notify_launch\(' "$log-gtk-client.log")" -eq 1
+            test "$(grep -Ec 'gtk_shell1(@|#)[0-9]+\.set_startup_id\(' "$log-gtk-client.log")" -eq 1
           else
             DISPLAY=$(sed -nE 's/.*Using public X11 display (:[[:digit:]]+),.*/\1/p' "$log-compositor.log")
             XAUTHORITY=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type f -name '.mutter-Xwaylandauth.*')
@@ -897,6 +903,7 @@ jobs:
             diff -u "build/focus-activation-live/original/$mode-trace.log" \
               "build/focus-activation-live/mutter/$mode-trace.log" || status=1
           done
+          diff -u build/focus-activation-live/{original,mutter}/wayland-replay-gtk-trace.log || status=1
           exit "$status"
       - name: Compare workspace manager lifecycle on native Mutter
         if: ${{ !cancelled() && (steps.native-scenarios.outcome == 'success' || steps.native-scenarios.outcome == 'failure') }}

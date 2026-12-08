@@ -624,6 +624,18 @@ wire resources. The activation source is identical at the Mutter 51.1 pin
 and maintained
 `gnome-51` tip `a9b9d117e9`.
 
+Rust dispatches the GTK Wayland shell startup and focus requests. A focus
+request snapshots workspace and time before completing and removing the
+sequence. It then moves and activates the target, or requests attention if
+the lookup finds no sequence. The launch notification checks for a
+duplicate ID before the timestamp round trip and sequence creation.
+`set_startup_id` only completes the matching sequence. The protocol objects
+and native callbacks retain their interfaces. The adapter holds scoped
+references during effects, skips window effects after retirement, and
+avoids sequence creation if the display closes during the round trip.
+The three handlers are unchanged in the maintained `gnome-51` tip
+`a9b9d117e9` compared with Mutter 51.1.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1173,7 +1185,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 16107 | 219897 | 6.82% |
+| Mutter core and backends | 16222 | 219956 | 6.87% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -296,12 +296,37 @@ fn start_virtual_keyboard() -> gio::DBusConnection {
     bus
 }
 
+fn gtk_shell_launch() {
+    use gtk::{gdk, prelude::*};
+
+    gtk::init().expect("GTK initialization in disposable compositor");
+    let display = gdk::Display::default().expect("Wayland GDK display");
+    let context = display.app_launch_context();
+    let info = gio::AppInfo::create_from_commandline(
+        "/usr/bin/true",
+        Some("GR8 GTK launch probe"),
+        gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION,
+    )
+    .expect("launch metadata");
+    let id = context
+        .startup_notify_id(Some(&info), &[])
+        .expect("GTK shell startup ID");
+    #[allow(deprecated)]
+    display.notify_startup_complete(&id);
+    display.sync();
+    println!("GTK shell launch and completion sent");
+}
+
 fn main() {
     assert_eq!(env::var("XDG_RUNTIME_DIR").as_deref(), Ok("/run/test"));
     assert_eq!(env::var("GSETTINGS_BACKEND").as_deref(), Ok("memory"));
     assert_eq!(env::var("HOME").as_deref(), Ok("/home/test"));
     for path in ["/run/user", "/dev/input", "/dev/dri"] {
         assert!(!Path::new(path).exists());
+    }
+    if env::var_os("GR8_GTK_SHELL_LAUNCH").is_some() {
+        gtk_shell_launch();
+        return;
     }
     let _keyboard_session = start_virtual_keyboard();
     let connection = Connection::connect_to_env().expect("private Wayland connection");
