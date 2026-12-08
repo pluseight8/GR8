@@ -92,7 +92,7 @@ static guint signals[N_SIGNALS];
 
 static char *_display_name_override;
 
-typedef struct _Gr8FrameCallbackSurfaces Gr8FrameCallbackSurfaces;
+typedef struct _Gr8ReadySurfaces Gr8ReadySurfaces;
 
 typedef struct _MetaWaylandCompositorPrivate
 {
@@ -100,7 +100,8 @@ typedef struct _MetaWaylandCompositorPrivate
 
   MetaWaylandFilterManager *filter_manager;
   GHashTable *frame_callback_sources;
-  Gr8FrameCallbackSurfaces *frame_callback_surfaces;
+  Gr8ReadySurfaces *frame_callback_surfaces;
+  Gr8ReadySurfaces *barrier_surfaces;
 } MetaWaylandCompositorPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaWaylandCompositor, meta_wayland_compositor,
@@ -182,18 +183,23 @@ wayland_event_source_new (struct wl_display *display)
 }
 
 #pragma GCC visibility push(hidden)
-Gr8FrameCallbackSurfaces * gr8_frame_callback_surfaces_new (void);
-void gr8_frame_callback_surfaces_free (const Gr8FrameCallbackSurfaces *surfaces);
-void gr8_frame_callback_surfaces_add (const Gr8FrameCallbackSurfaces *surfaces,
-                                      MetaWaylandSurface             *surface);
-void gr8_frame_callback_surfaces_remove (const Gr8FrameCallbackSurfaces *surfaces,
-                                         MetaWaylandSurface             *surface);
-void gr8_frame_callback_surfaces_emit (const Gr8FrameCallbackSurfaces *surfaces,
-                                       ClutterStageView               *stage_view,
-                                       uint32_t                        timestamp_ms,
+Gr8ReadySurfaces * gr8_ready_surfaces_new (void);
+void gr8_ready_surfaces_free (const Gr8ReadySurfaces *surfaces);
+void gr8_ready_surfaces_add (const Gr8ReadySurfaces *surfaces,
+                             MetaWaylandSurface    *surface);
+void gr8_ready_surfaces_remove (const Gr8ReadySurfaces *surfaces,
+                                MetaWaylandSurface    *surface);
+void gr8_frame_callback_surfaces_emit (const Gr8ReadySurfaces *surfaces,
+                                       ClutterStageView       *stage_view,
+                                       uint32_t                timestamp_ms,
                                        gboolean (* is_ready) (MetaWaylandSurface *,
                                                               ClutterStageView *),
                                        void (* emit) (MetaWaylandSurface *, uint32_t));
+void gr8_barrier_surfaces_clear (const Gr8ReadySurfaces *surfaces,
+                                 ClutterStageView       *stage_view,
+                                 gboolean (* is_ready) (MetaWaylandSurface *,
+                                                        ClutterStageView *),
+                                 void (* unblock) (MetaWaylandSurface *));
 #pragma GCC visibility pop
 
 static gboolean
@@ -400,34 +406,31 @@ clear_time_constraints_for_stage_view_transactions (MetaWaylandCompositor *compo
   return cleared;
 }
 
+static gboolean
+surface_barrier_is_ready (MetaWaylandSurface *surface,
+                          ClutterStageView   *stage_view)
+{
+  MetaSurfaceActor *actor = meta_wayland_surface_get_actor (surface);
+
+  /* Invisible surfaces can unblock on any stage view. */
+  return !actor ||
+         meta_surface_actor_is_effectively_obscured (actor) ||
+         !clutter_actor_is_mapped (CLUTTER_ACTOR (actor)) ||
+         meta_surface_actor_wayland_is_view_primary (actor, stage_view);
+}
+
 static void
 clear_barrier_for_stage_view_surfaces (MetaWaylandCompositor *compositor,
                                        ClutterStageView      *stage_view)
 {
-  GList *l;
+  g_autoptr (MetaWaylandCompositor) held_compositor = g_object_ref (compositor);
+  g_autoptr (ClutterStageView) held_view = g_object_ref (stage_view);
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (held_compositor);
 
-  l = compositor->barrier_surfaces;
-  while (l)
-    {
-      GList *l_cur = l;
-      MetaWaylandSurface *surface = l->data;
-      MetaSurfaceActor *actor;
-
-      l = l->next;
-
-      /* If the surface is not visible, the fifo condition should be
-       * unblocked, even if it wasn't on this stage view */
-      actor = meta_wayland_surface_get_actor (surface);
-      if (actor && !meta_surface_actor_is_effectively_obscured (actor) &&
-          clutter_actor_is_mapped (CLUTTER_ACTOR (actor)) &&
-          !meta_surface_actor_wayland_is_view_primary (actor, stage_view))
-        continue;
-
-      compositor->barrier_surfaces =
-        g_list_delete_link (compositor->barrier_surfaces, l_cur);
-
-      meta_wayland_transaction_unblock_surface (surface);
-    }
+  gr8_barrier_surfaces_clear (priv->barrier_surfaces, held_view,
+                              surface_barrier_is_ready,
+                              meta_wayland_transaction_unblock_surface);
 }
 
 static void
@@ -608,7 +611,7 @@ meta_wayland_compositor_add_frame_callback_surface (MetaWaylandCompositor *compo
     meta_wayland_compositor_get_instance_private (compositor);
 
   if (priv->frame_callback_surfaces)
-    gr8_frame_callback_surfaces_add (priv->frame_callback_surfaces, surface);
+    gr8_ready_surfaces_add (priv->frame_callback_surfaces, surface);
 }
 
 void
@@ -619,7 +622,7 @@ meta_wayland_compositor_remove_frame_callback_surface (MetaWaylandCompositor *co
     meta_wayland_compositor_get_instance_private (compositor);
 
   if (priv->frame_callback_surfaces)
-    gr8_frame_callback_surfaces_remove (priv->frame_callback_surfaces, surface);
+    gr8_ready_surfaces_remove (priv->frame_callback_surfaces, surface);
 }
 
 void
@@ -670,19 +673,22 @@ void
 meta_wayland_compositor_add_barrier_surface (MetaWaylandCompositor *compositor,
                                              MetaWaylandSurface    *surface)
 {
-  if (g_list_find (compositor->barrier_surfaces, surface))
-    return;
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (compositor);
 
-  compositor->barrier_surfaces =
-    g_list_prepend (compositor->barrier_surfaces, surface);
+  if (priv->barrier_surfaces)
+    gr8_ready_surfaces_add (priv->barrier_surfaces, surface);
 }
 
 void
 meta_wayland_compositor_remove_barrier_surface (MetaWaylandCompositor *compositor,
                                                 MetaWaylandSurface    *surface)
 {
-  compositor->barrier_surfaces =
-    g_list_remove (compositor->barrier_surfaces, surface);
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (compositor);
+
+  if (priv->barrier_surfaces)
+    gr8_ready_surfaces_remove (priv->barrier_surfaces, surface);
 }
 
 GQueue *
@@ -831,7 +837,8 @@ meta_wayland_compositor_finalize (GObject *object)
 
   g_clear_pointer (&priv->filter_manager, meta_wayland_filter_manager_free);
   g_clear_pointer (&priv->frame_callback_sources, g_hash_table_destroy);
-  g_clear_pointer (&priv->frame_callback_surfaces, gr8_frame_callback_surfaces_free);
+  g_clear_pointer (&priv->frame_callback_surfaces, gr8_ready_surfaces_free);
+  g_clear_pointer (&priv->barrier_surfaces, gr8_ready_surfaces_free);
 
   g_clear_pointer (&compositor->display_name, g_free);
   g_clear_pointer (&compositor->wayland_display, wl_display_destroy);
@@ -861,7 +868,8 @@ meta_wayland_compositor_init (MetaWaylandCompositor *compositor)
                                           &compositor->client_created_listener);
 
   priv->filter_manager = meta_wayland_filter_manager_new (compositor);
-  priv->frame_callback_surfaces = gr8_frame_callback_surfaces_new ();
+  priv->frame_callback_surfaces = gr8_ready_surfaces_new ();
+  priv->barrier_surfaces = gr8_ready_surfaces_new ();
   priv->frame_callback_sources =
     g_hash_table_new_full (NULL, NULL, NULL,
                            (GDestroyNotify) g_source_destroy);

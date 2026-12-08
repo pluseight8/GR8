@@ -559,6 +559,8 @@
 - Rust owns presentation surfaces awaiting paint. The frame callback and
   presentation collections share ordered registration and stale-member
   handling.
+- Rust owns compositor FIFO barrier membership and ordered release.
+  Native actor and transaction adapters retain the pinned release policy.
 - The next slice is the compositor's frame callback deadline sources
   and their stage-view lifetime.
 
@@ -567,7 +569,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.01% |
+| Mutter core and backends | 8.02% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

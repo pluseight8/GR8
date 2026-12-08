@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Port of Mutter 51.1's compositor callback and presentation surface dispatch.
+// Port of Mutter 51.1's compositor callback, presentation and FIFO surface dispatch.
 // Upstream notices remain in meta-wayland.c.
 
 use std::cell::{Cell, RefCell};
@@ -11,6 +11,7 @@ use std::rc::Rc;
 type Object = *mut c_void;
 type IsReady = unsafe extern "C" fn(Object, Object) -> c_int;
 type Emit = unsafe extern "C" fn(Object, u32);
+type Unblock = unsafe extern "C" fn(Object);
 
 // SAFETY: These signatures match the two GObject reference operations.
 unsafe extern "C" {
@@ -25,6 +26,16 @@ pub(super) struct ReadySurfaces {
 }
 
 impl ReadySurfaces {
+    /// # Safety
+    /// The caller lends a handle originally transferred by Rc::into_raw.
+    unsafe fn retain(surfaces: *const Self) -> Rc<Self> {
+        // SAFETY: Take a separate reference for this effectful scope.
+        unsafe {
+            Rc::increment_strong_count(surfaces);
+            Rc::from_raw(surfaces)
+        }
+    }
+
     pub(super) fn add(&self, surface: Object) {
         if let Entry::Vacant(slot) = self.pending.borrow_mut().entry(surface) {
             let identity = self.next_id.get();
@@ -83,7 +94,7 @@ impl ReadySurfaces {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn gr8_frame_callback_surfaces_new() -> *const ReadySurfaces {
+extern "C" fn gr8_ready_surfaces_new() -> *const ReadySurfaces {
     Rc::into_raw(Rc::new(ReadySurfaces::default()))
 }
 
@@ -91,7 +102,7 @@ extern "C" fn gr8_frame_callback_surfaces_new() -> *const ReadySurfaces {
 /// Consume the one native owner handle. The owner calls this on the compositor
 /// thread after disconnecting dispatch sources.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_frame_callback_surfaces_free(surfaces: *const ReadySurfaces) {
+unsafe extern "C" fn gr8_ready_surfaces_free(surfaces: *const ReadySurfaces) {
     // SAFETY: Take the exact reference transferred to C by new.
     let owner = unsafe { Rc::from_raw(surfaces) };
     owner.pending.borrow_mut().clear();
@@ -101,10 +112,7 @@ unsafe extern "C" fn gr8_frame_callback_surfaces_free(surfaces: *const ReadySurf
 /// The compositor lends its live registry and a surface that unregisters on
 /// disposal. All changes happen on the same thread.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_frame_callback_surfaces_add(
-    surfaces: *const ReadySurfaces,
-    surface: Object,
-) {
+unsafe extern "C" fn gr8_ready_surfaces_add(surfaces: *const ReadySurfaces, surface: Object) {
     // SAFETY: The caller owns a live registry. Registration itself has no effects.
     unsafe { &*surfaces }.add(surface);
 }
@@ -113,10 +121,7 @@ unsafe extern "C" fn gr8_frame_callback_surfaces_add(
 /// The compositor lends its live registry. The surface address is a key and
 /// need not be dereferenced.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_frame_callback_surfaces_remove(
-    surfaces: *const ReadySurfaces,
-    surface: Object,
-) {
+unsafe extern "C" fn gr8_ready_surfaces_remove(surfaces: *const ReadySurfaces, surface: Object) {
     // SAFETY: The caller owns a live registry. Removal itself has no effects.
     unsafe { &*surfaces }.remove(surface);
 }
@@ -134,16 +139,33 @@ unsafe extern "C" fn gr8_frame_callback_surfaces_emit(
     emit: Emit,
 ) {
     // SAFETY: Take an additional reference for the effectful call scope.
-    let owner = unsafe {
-        Rc::increment_strong_count(surfaces);
-        Rc::from_raw(surfaces)
-    };
+    let owner = unsafe { ReadySurfaces::retain(surfaces) };
     // SAFETY: The dispatcher pins each surface and validates its registration
     // before native delivery. The caller pins the view for the full dispatch.
     unsafe {
         owner.dispatch(
             |surface| (is_ready(surface, stage_view) != 0).then_some(()),
             |surface, ()| emit(surface, timestamp_ms),
+        );
+    }
+}
+
+/// # Safety
+/// The compositor lends its live registry and pinned stage view. Both
+/// native effects accept pinned surfaces and may reenter during dispatch.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_barrier_surfaces_clear(
+    surfaces: *const ReadySurfaces,
+    stage_view: Object,
+    is_ready: IsReady,
+    unblock: Unblock,
+) {
+    // SAFETY: The native owner is live on this thread. The registry detaches
+    // each current registration before reconsidering the surface transaction.
+    unsafe {
+        ReadySurfaces::retain(surfaces).dispatch(
+            |surface| (is_ready(surface, stage_view) != 0).then_some(()),
+            |surface, ()| unblock(surface),
         );
     }
 }

@@ -8,7 +8,7 @@ use std::{fs, path::Path, process::Command};
 const PIN: &str = "9134e3a5869ce232bf95b77519005865747ba603";
 const SOURCE: &str = "src/wayland/meta-wayland.c";
 const MAX_EVENTS: usize = 4096;
-type Replay = unsafe extern "C" fn(c_int, *const u8, usize, *mut u64) -> usize;
+type Replay = unsafe extern "C" fn(c_int, c_int, *const u8, usize, *mut u64) -> usize;
 
 // SAFETY: Linux dynamic loader signatures.
 unsafe extern "C" {
@@ -36,23 +36,27 @@ fn fixture() -> CString {
         "emit_frame_callbacks_for_stage_view",
         "meta_wayland_compositor_add_frame_callback_surface",
         "meta_wayland_compositor_remove_frame_callback_surface",
+        "clear_barrier_for_stage_view_surfaces",
+        "meta_wayland_compositor_add_barrier_surface",
+        "meta_wayland_compositor_remove_barrier_surface",
     ];
     let mut capsule = HEADER.to_owned();
     for name in interfaces {
         capsule.push_str(&function(&original, name).replace(name, &format!("legacy_{name}")));
     }
     let declarations = current
-        .split_once("#pragma GCC visibility push(hidden)\nGr8FrameCallbackSurfaces")
+        .split_once("#pragma GCC visibility push(hidden)\nGr8ReadySurfaces")
         .expect("Rust registry declarations")
         .1
         .split_once("#pragma GCC visibility pop")
         .expect("end of Rust registry declarations")
         .0;
-    capsule.push_str("\nGr8FrameCallbackSurfaces");
+    capsule.push_str("\nGr8ReadySurfaces");
     capsule.push_str(declarations);
     for name in [
         "surface_has_frame_callbacks_for_view",
         "emit_surface_frame_callbacks",
+        "surface_barrier_is_ready",
     ]
     .into_iter()
     .chain(interfaces)
@@ -124,14 +128,20 @@ fn main() {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             *step = (seed >> 24) as u8;
         }
-        let mut expected = [0; MAX_EVENTS];
-        let mut actual = [0; MAX_EVENTS];
-        // SAFETY: Both trace allocations have the 4,096 entries expected by
-        // the fixture, and the step bytes remain live for both replays.
-        unsafe {
-            let before = replay(0, steps.as_ptr(), steps.len(), expected.as_mut_ptr());
-            let after = replay(1, steps.as_ptr(), steps.len(), actual.as_mut_ptr());
-            assert_eq!(expected[..before], actual[..after], "case {case}");
+        for fifo in 0..=1 {
+            let mut expected = [0; MAX_EVENTS];
+            let mut actual = [0; MAX_EVENTS];
+            // SAFETY: The trace allocations have the capacity expected by the
+            // fixture, and the step bytes remain live for both replays.
+            unsafe {
+                let before = replay(0, fifo, steps.as_ptr(), steps.len(), expected.as_mut_ptr());
+                let after = replay(1, fifo, steps.as_ptr(), steps.len(), actual.as_mut_ptr());
+                assert_eq!(
+                    expected[..before],
+                    actual[..after],
+                    "case {case}, FIFO {fifo}"
+                );
+            }
         }
     }
     // SAFETY: The modeled effects are contained in the native fixture.
@@ -141,17 +151,24 @@ fn main() {
     println!(
         "512 compositor frame callback surface sequences matched Mutter 51.1; 3 reentry cases passed"
     );
+    println!(
+        "512 FIFO barrier surface sequences matched Mutter 51.1; next barrier survived reentry"
+    );
 }
 
 const HEADER: &str = r#"
 #include <glib-object.h>
 #include <stdint.h>
 
-typedef struct _Gr8FrameCallbackSurfaces Gr8FrameCallbackSurfaces;
-typedef struct { Gr8FrameCallbackSurfaces *frame_callback_surfaces; } MetaWaylandCompositorPrivate;
+typedef struct _Gr8ReadySurfaces Gr8ReadySurfaces;
+typedef struct {
+  Gr8ReadySurfaces *frame_callback_surfaces;
+  Gr8ReadySurfaces *barrier_surfaces;
+} MetaWaylandCompositorPrivate;
 typedef struct {
   GObject parent;
   GList *frame_callback_surfaces;
+  GList *barrier_surfaces;
 } MetaWaylandCompositor;
 typedef GObjectClass MetaWaylandCompositorClass;
 G_DEFINE_TYPE_WITH_PRIVATE (MetaWaylandCompositor, meta_wayland_compositor, G_TYPE_OBJECT)
@@ -163,22 +180,28 @@ typedef struct {
   GObject parent;
   gpointer role;
   guint id, view;
-  gboolean has_actor, flush;
+  gboolean has_actor, flush, obscured, mapped;
 } MetaWaylandSurface;
 typedef GObjectClass MetaWaylandSurfaceClass;
 G_DEFINE_TYPE (MetaWaylandSurface, meta_wayland_surface, G_TYPE_OBJECT)
-static void meta_wayland_surface_init (MetaWaylandSurface *surface) { surface->role = surface; surface->has_actor = TRUE; }
+static void meta_wayland_surface_init (MetaWaylandSurface *surface) {
+  surface->role = surface;
+  surface->has_actor = TRUE;
+  surface->mapped = TRUE;
+}
 static void meta_wayland_surface_class_init (MetaWaylandSurfaceClass *klass) {}
 typedef MetaWaylandSurface MetaSurfaceActor;
 typedef MetaWaylandSurface MetaWaylandActorSurface;
 typedef GObject ClutterStageView;
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (ClutterStageView, g_object_unref)
 #define META_WAYLAND_ACTOR_SURFACE(role) ((MetaWaylandActorSurface *) (role))
+#define CLUTTER_ACTOR(actor) (actor)
 
 static uint64_t *events;
 static size_t trace_len;
 static int64_t clock_us;
 static void (*on_emit) (MetaWaylandSurface *surface);
+static void (*on_unblock) (MetaWaylandSurface *surface);
 
 static void record (guint effect, MetaWaylandSurface *surface, guint value) {
   g_assert_cmpuint (trace_len, <, 4096);
@@ -208,6 +231,19 @@ static void meta_wayland_actor_surface_emit_frame_callbacks (MetaWaylandActorSur
   if (on_emit)
     on_emit (actor);
 }
+static gboolean meta_surface_actor_is_effectively_obscured (MetaSurfaceActor *actor) {
+  record (5, actor, actor->obscured);
+  return actor->obscured;
+}
+static gboolean clutter_actor_is_mapped (MetaSurfaceActor *actor) {
+  record (6, actor, actor->mapped);
+  return actor->mapped;
+}
+static void meta_wayland_transaction_unblock_surface (MetaWaylandSurface *surface) {
+  record (7, surface, 0);
+  if (on_unblock)
+    on_unblock (surface);
+}
 "#;
 
 const DRIVER: &str = r#"
@@ -221,7 +257,8 @@ static Fixture fixture_new (void) {
   Fixture fixture = {0};
   fixture.compositor = g_object_new (meta_wayland_compositor_get_type (), NULL);
   MetaWaylandCompositorPrivate *priv = meta_wayland_compositor_get_instance_private (fixture.compositor);
-  priv->frame_callback_surfaces = gr8_frame_callback_surfaces_new ();
+  priv->frame_callback_surfaces = gr8_ready_surfaces_new ();
+  priv->barrier_surfaces = gr8_ready_surfaces_new ();
   for (guint i = 0; i < G_N_ELEMENTS (fixture.surfaces); i++) {
     MetaWaylandSurface *surface = g_object_new (meta_wayland_surface_get_type (), NULL);
     surface->id = i;
@@ -237,8 +274,10 @@ static Fixture fixture_new (void) {
 
 static void fixture_clear (Fixture *fixture) {
   MetaWaylandCompositorPrivate *priv = meta_wayland_compositor_get_instance_private (fixture->compositor);
-  gr8_frame_callback_surfaces_free (priv->frame_callback_surfaces);
+  gr8_ready_surfaces_free (priv->frame_callback_surfaces);
+  gr8_ready_surfaces_free (priv->barrier_surfaces);
   g_list_free (fixture->compositor->frame_callback_surfaces);
+  g_list_free (fixture->compositor->barrier_surfaces);
   g_object_unref (fixture->compositor);
   for (guint i = 0; i < G_N_ELEMENTS (fixture->surfaces); i++)
     g_clear_object (&fixture->surfaces[i]);
@@ -246,7 +285,7 @@ static void fixture_clear (Fixture *fixture) {
     g_object_unref (fixture->views[i]);
 }
 
-size_t replay (int port, const uint8_t *steps, size_t count, uint64_t *trace) {
+size_t replay (int port, int fifo, const uint8_t *steps, size_t count, uint64_t *trace) {
   Fixture f = fixture_new ();
   events = trace;
   trace_len = 0;
@@ -256,6 +295,11 @@ size_t replay (int port, const uint8_t *steps, size_t count, uint64_t *trace) {
     meta_wayland_compositor_remove_frame_callback_surface : legacy_meta_wayland_compositor_remove_frame_callback_surface;
   void (*emit) (MetaWaylandCompositor *, ClutterStageView *) = port ?
     emit_frame_callbacks_for_stage_view : legacy_emit_frame_callbacks_for_stage_view;
+  if (fifo) {
+    add = port ? meta_wayland_compositor_add_barrier_surface : legacy_meta_wayland_compositor_add_barrier_surface;
+    remove = port ? meta_wayland_compositor_remove_barrier_surface : legacy_meta_wayland_compositor_remove_barrier_surface;
+    emit = port ? clear_barrier_for_stage_view_surfaces : legacy_clear_barrier_for_stage_view_surfaces;
+  }
   for (size_t step = 0; step < count; step++) {
     guint action = steps[step] >> 5;
     guint slot = steps[step] & 7;
@@ -266,13 +310,20 @@ size_t replay (int port, const uint8_t *steps, size_t count, uint64_t *trace) {
       case 0: case 1: add (f.compositor, surface); break;
       case 2: remove (f.compositor, surface); break;
       case 3: surface->has_actor = value & 1; break;
-      case 4: surface->flush = value & 1; break;
+      case 4:
+        if (fifo) {
+          surface->mapped = value & 1;
+          surface->obscured = (value & 2) != 0;
+        } else {
+          surface->flush = value & 1;
+        }
+        break;
       case 5: surface->view = value % 3; break;
       default: emit (f.compositor, f.views[value % 3]); break;
     }
   }
   for (guint i = 0; i < G_N_ELEMENTS (f.surfaces); i++) {
-    f.surfaces[i]->has_actor = TRUE;
+    f.surfaces[i]->has_actor = !fifo;
     f.surfaces[i]->flush = TRUE;
   }
   emit (f.compositor, f.views[0]);
@@ -301,16 +352,43 @@ static void reenter_once (MetaWaylandSurface *surface) {
   }
 }
 
-static void assert_deliveries (const guint *expected, guint count) {
+static void assert_deliveries (guint effect, const guint *expected, guint count) {
   guint index = 0;
   for (size_t i = 0; i < trace_len; i++) {
-    if (events[i] >> 48 != 4)
+    if (events[i] >> 48 != effect)
       continue;
     g_assert_cmpuint (index, <, count);
     g_assert_cmpuint ((events[i] >> 32) & 0xffff, ==, expected[index]);
     index++;
   }
   g_assert_cmpuint (index, ==, count);
+}
+
+static void replace_barrier_once (MetaWaylandSurface *surface) {
+  MetaWaylandCompositor *compositor = active->compositor;
+  MetaWaylandSurface *next = active->surfaces[1];
+  g_assert_true (surface == active->surfaces[0]);
+  on_unblock = NULL;
+  meta_wayland_compositor_remove_barrier_surface (compositor, next);
+  meta_wayland_compositor_add_barrier_surface (compositor, next);
+  meta_wayland_compositor_add_barrier_surface (compositor, surface);
+}
+
+static void verify_barrier_reentry (void) {
+  Fixture fixture = fixture_new ();
+  active = &fixture;
+  fixture.surfaces[1]->view = 0;
+  meta_wayland_compositor_add_barrier_surface (fixture.compositor, fixture.surfaces[1]);
+  meta_wayland_compositor_add_barrier_surface (fixture.compositor, fixture.surfaces[0]);
+  on_unblock = replace_barrier_once;
+  trace_len = 0;
+  clear_barrier_for_stage_view_surfaces (fixture.compositor, fixture.views[0]);
+  assert_deliveries (7, (const guint[]) {0}, 1);
+  trace_len = 0;
+  clear_barrier_for_stage_view_surfaces (fixture.compositor, fixture.views[0]);
+  assert_deliveries (7, (const guint[]) {0, 1}, 2);
+  fixture_clear (&fixture);
+  active = NULL;
 }
 
 void verify_reentry (void) {
@@ -325,13 +403,14 @@ void verify_reentry (void) {
     trace_len = 0;
     on_emit = reenter_once;
     emit_frame_callbacks_for_stage_view (fixture.compositor, fixture.views[0]);
-    assert_deliveries ((const guint[]) {0, 1}, mode == 2 ? 2 : 1);
+    assert_deliveries (4, (const guint[]) {0, 1}, mode == 2 ? 2 : 1);
     trace_len = 0;
     emit_frame_callbacks_for_stage_view (fixture.compositor, fixture.views[0]);
-    assert_deliveries ((const guint[]) {0, 1}, mode == 0 ? 2 : 0);
+    assert_deliveries (4, (const guint[]) {0, 1}, mode == 0 ? 2 : 0);
     fixture_clear (&fixture);
     active = NULL;
   }
+  verify_barrier_reentry ();
   events = NULL;
 }
 "#;

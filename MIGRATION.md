@@ -688,6 +688,13 @@ in the registry. Surfaces unregister on disposal. Native stage-view
 sources, flush flags and frame deadlines retain their original timing.
 The migrated functions also match maintained `gnome-51` at `a9b9d117e9`.
 
+Rust owns compositor FIFO barrier surface membership through the shared
+ordered registry. Native adapters provide actor visibility, primary-view
+eligibility and transaction reconsideration. Rust detaches an eligible
+registration before that effect and preserves any replacement registered
+during dispatch. The inherited barrier functions match Mutter 51.1 and
+maintained `gnome-51` at `a9b9d117e9`.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1345,7 +1352,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 19156 | 220012 | 8.01% |
+| Mutter core and backends | 19176 | 220019 | 8.02% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
