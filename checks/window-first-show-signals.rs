@@ -66,18 +66,33 @@ unsafe extern "C" fn on_shown(window: Object, _: Object) {
             let title = symbol!(ptr::null_mut(), c"meta_window_get_title", Text)(window);
             let class = symbol!(ptr::null_mut(), c"meta_window_get_wm_class", Text)(window);
             let startup = symbol!(ptr::null_mut(), c"meta_window_get_startup_id", Text)(window);
+            let remote = symbol!(
+                ptr::null_mut(),
+                c"meta_window_is_remote",
+                unsafe extern "C" fn(Object) -> c_int
+            )(window);
             assert!(!title.is_null() && !class.is_null());
             assert!(CStr::from_ptr(title).to_bytes().starts_with(b"GR8"));
             assert_eq!(CStr::from_ptr(class), c"org.gnome.GR8.MetadataProbe");
             if std::env::var_os("GR8_FIRST_SHOW_X11").is_some() {
+                assert_ne!(remote, 0);
+                let host = b"gr8-remote.invalid";
+                assert!(
+                    CStr::from_ptr(title)
+                        .to_bytes()
+                        .windows(host.len())
+                        .any(|part| part == host)
+                );
                 assert!(!startup.is_null());
                 assert_eq!(CStr::from_ptr(startup), c"gr8-group-launch");
             } else {
+                assert_eq!(remote, 0);
                 assert!(startup.is_null());
             }
         }
         println!("window metadata published with client title and class");
         println!("window startup ID matches backend");
+        println!("window remote classification matches backend");
         assert!(!SHOWN.replace(true));
         println!("first show shown");
     }

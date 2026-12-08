@@ -974,6 +974,17 @@ class and instance. It observes their values during native notifications
 and checks description updates. Paired first-show fixtures supply X11
 WM_CLASS and Wayland app ID and inspect the public getters.
 
+## X11 client machine and remote titles
+
+The [source probe](checks/x11-client-machine-parity.rs) compares 512
+ordered sequences with the exact Mutter 51.1 reload and title functions.
+The traces include absent, matching and remote hostnames, raw bytes and
+hostname lookup failure. They also cover the previous classification in
+the diagnostic, title properties before and after the length boundary,
+multibyte titles and publication and deletion of the visible title.
+The paired first-show probes check the public remote flag and decorated
+title for an XWayland window. The Wayland window reports no remote host.
+
 ## Window tags, roles, Mutter hints and accessibility metadata
 
 The archive probe compares 1,024 seeded sequences of nullable metadata,

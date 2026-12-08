@@ -1962,8 +1962,6 @@ meta_window_constructed (GObject *object)
   window->wm_state_below = FALSE;
   window->wm_state_demands_attention = FALSE;
 
-  window->is_remote = FALSE;
-
   window->client_pid = 0;
 
   window->has_valid_cgroup = TRUE;
@@ -8605,7 +8603,17 @@ meta_window_unit_cgroup_equal (MetaWindow *window1,
 gboolean
 meta_window_is_remote (MetaWindow *window)
 {
-  return window->is_remote;
+#ifdef HAVE_XWAYLAND
+  if (META_IS_WINDOW_X11 (window))
+    {
+      MetaWindowX11Private *priv =
+        meta_window_x11_get_private (META_WINDOW_X11 (window));
+
+      return gr8_x11_client_machine_remote (&priv->client_machine);
+    }
+#endif
+
+  return FALSE;
 }
 
 /**

@@ -104,6 +104,7 @@ jobs:
             checks/window-sandboxed-id-parity.rs \
             checks/window-external-constraints-parity.rs \
             checks/window-metadata-annotations-parity.rs \
+            checks/x11-client-machine-parity.rs \
             checks/window-close-dialog-parity.rs \
             checks/window-mapped-inhibition-parity.rs checks/window-presentation-parity.rs \
             checks/window-requested-geometry-parity.rs \
@@ -251,7 +252,7 @@ jobs:
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-sandboxed-id window-startup window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
-            x11-group-owner x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
+            x11-client-machine x11-group-owner x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
             x11-window-property x11-workspace-requests; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
@@ -726,6 +727,7 @@ jobs:
             test "$(grep -Fxc 'window metadata published with client title and class' "$log-observer.log")" -eq 1
             test "$(grep -Fxc 'window sandbox identity absent for ordinary client' "$log-observer.log")" -eq 1
             test "$(grep -Fxc 'window startup ID matches backend' "$log-observer.log")" -eq 1
+            test "$(grep -Fxc 'window remote classification matches backend' "$log-observer.log")" -eq 1
           fi
           SESSION
               done

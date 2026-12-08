@@ -96,6 +96,9 @@ meta_window_x11_compute_group (MetaWindow *window);
 static void
 meta_window_x11_init (MetaWindowX11 *window_x11)
 {
+  MetaWindowX11Private *priv = meta_window_x11_get_instance_private (window_x11);
+
+  gr8_x11_client_machine_init (&priv->client_machine);
 }
 
 MetaWindowX11Private *
@@ -2035,7 +2038,7 @@ meta_window_x11_finalize (GObject *object)
   g_clear_pointer (&priv->shape_region, mtk_region_unref);
   g_clear_pointer (&priv->input_region, mtk_region_unref);
   g_clear_pointer (&priv->opaque_region, mtk_region_unref);
-  g_clear_pointer (&priv->wm_client_machine, g_free);
+  gr8_x11_client_machine_finalize (&priv->client_machine);
   g_clear_pointer (&priv->sm_client_id, g_free);
 
   G_OBJECT_CLASS (meta_window_x11_parent_class)->finalize (object);

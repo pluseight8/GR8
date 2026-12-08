@@ -2,11 +2,12 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `7e49693b0d`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47946118158)
-  passed both jobs for sandboxed application IDs. The
-  [startup registry run](https://github.com/pluseight8/GR8/actions/runs/47945505508)
-  also passed both jobs for its preceding revision.
+- Latest hosted-green revision: `d1c0f2681555ed79ee924d3d3779945ef5894dff`.
+  The [X11 group draft run](https://github.com/pluseight8/GR8/actions/runs/47949135217)
+  passed both jobs for this commit. The
+  [main run](https://github.com/pluseight8/GR8/actions/runs/47951872926)
+  passed the Rust checks. The Arch archive timed out while serving LLVM
+  during native dependency installation.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -483,10 +484,12 @@
   probe covers the native Wayland batch and X11 property notification rules.
 - Rust owns the startup sequence list and its polling source. The public
   borrowed list still uses GSList, and native code supplies the sequence
-  properties and GObject signals.
+  properties and GObject signals. Both
+  [startup registry jobs passed](https://github.com/pluseight8/GR8/actions/runs/47945505508).
 - The sandboxed application ID and resolver order are moved to Rust.
   The archive probe covers resolver order and paired native first-show
-  fixtures cover the nullable getter.
+  fixtures cover the nullable getter. Both
+  [sandbox identity jobs passed](https://github.com/pluseight8/GR8/actions/runs/47946118158).
 - Rust owns explicit startup IDs and the startup property assignment order.
   The archive probe and paired first-show fixtures cover inherited IDs and
   live startup values after completion.
@@ -498,15 +501,17 @@
   derived and reentrant completion.
 - Rust owns X11 group references, membership and startup/client machine
   metadata. Native XWayland supplies group selection and property reads.
-- Next action: move the remaining X11 client-machine and session-client
-  metadata into Rust.
+- Rust owns per-window X11 client-machine metadata and remote title
+  selection. The archive comparison and the paired first-show fixtures
+  await hosted verification.
+- Next action: move the X11 session client ID and leader lookup into Rust.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.57% |
+| Mutter core and backends | 6.62% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

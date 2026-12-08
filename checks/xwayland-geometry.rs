@@ -401,6 +401,17 @@ impl<'a> Client<'a> {
                     class.as_ptr(),
                     class.len() as c_int,
                 );
+                let machine = b"gr8-remote.invalid";
+                XChangeProperty(
+                    display,
+                    id,
+                    connection.atom(c"WM_CLIENT_MACHINE"),
+                    connection.atom(c"STRING"),
+                    8,
+                    0,
+                    machine.as_ptr(),
+                    machine.len() as c_int,
+                );
                 // A hidden group leader supplies an ID without setting the
                 // property on the managed first-show window.
                 let leader = XCreateSimpleWindow(display, root, 0, 0, 1, 1, 0, 0, 0);

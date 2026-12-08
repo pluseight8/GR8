@@ -1007,6 +1007,14 @@ public group list returns an independent container with borrowed windows.
 The layer pass traverses the owner’s rows while the stacks are frozen and
 uses a separate list when thawing can emit signals.
 
+Rust owns the X11 window's client-machine string and cached remote state.
+The reload replaces the name, reports the diagnostic, then consults the
+local hostname only for a present client name. The title policy preserves
+the byte-bounded truncation check before any remote decoration. The native
+adapter retains translation, X11 text decoding and visible-title property
+updates. Wayland keeps reporting a local window. The policy is unchanged
+between Mutter 51.1 and the maintained `gnome-51` tip `a9b9d117e9`.
+
 ## Display state map
 
 | State | Current ownership and boundary |
@@ -1133,7 +1141,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15460 | 219795 | 6.57% |
+| Mutter core and backends | 15587 | 219825 | 6.62% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

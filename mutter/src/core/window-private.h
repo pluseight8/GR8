@@ -460,9 +460,6 @@ struct _MetaWindow
   /* if TRUE, window is attached to its parent */
   guint attached : 1;
 
-  /* whether or not the window is from a program running on another machine */
-  guint is_remote : 1;
-
   /* Whether the window is alive */
   guint is_alive : 1;
 
