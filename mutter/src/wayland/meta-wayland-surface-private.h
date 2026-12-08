@@ -305,6 +305,59 @@ void gr8_pending_sync_points_merge (Gr8PendingSyncPoints *from,
                                     Gr8PendingSyncPoints *to);
 #pragma GCC visibility pop
 
+typedef struct
+{
+  uintptr_t storage[8];
+} Gr8PendingSurfaceRegions;
+
+typedef struct
+{
+  MtkRegion * (*create) (void);
+  void (*unref) (MtkRegion *);
+  MtkRegion * (*retain) (MtkRegion *);
+  MtkRegion * (*copy) (const MtkRegion *);
+  void (*merge) (MtkRegion *, const MtkRegion *);
+  void (*union_rectangle) (MtkRegion *, const MtkRectangle *);
+  gboolean (*is_empty) (const MtkRegion *);
+  MtkRegion * (*downscale) (MtkRegion *, int);
+} Gr8SurfaceRegionOps;
+
+typedef enum
+{
+  GR8_SURFACE_REGION_INPUT,
+  GR8_SURFACE_REGION_OPAQUE,
+  GR8_SURFACE_REGION_BLUR,
+} Gr8SurfaceRegionKind;
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_surface_regions_init (Gr8PendingSurfaceRegions *state,
+                                       const Gr8SurfaceRegionOps *ops);
+void gr8_pending_surface_regions_clear (Gr8PendingSurfaceRegions *state);
+void gr8_pending_surface_regions_merge (const Gr8PendingSurfaceRegions *from,
+                                        Gr8PendingSurfaceRegions       *to);
+void gr8_pending_surface_regions_set (Gr8PendingSurfaceRegions *state,
+                                      unsigned int              kind,
+                                      const MtkRegion          *region);
+void gr8_pending_surface_regions_damage (Gr8PendingSurfaceRegions *state,
+                                         gboolean                  buffer_coordinates,
+                                         int                       x,
+                                         int                       y,
+                                         int                       width,
+                                         int                       height);
+gboolean gr8_pending_surface_regions_get_damage (const Gr8PendingSurfaceRegions *state,
+                                                 MtkRegion                     **surface_damage,
+                                                 MtkRegion                     **buffer_damage);
+void gr8_pending_surface_regions_apply (const Gr8PendingSurfaceRegions *state,
+                                        MtkRegion                     **opaque,
+                                        MtkRegion                     **blur,
+                                        MtkRegion                     **input,
+                                        MetaWaylandSurface             *surface,
+                                        int (*input_scale) (MetaWaylandSurface *));
+void meta_wayland_surface_state_set_region_resource (MetaWaylandSurfaceState *state,
+                                                     Gr8SurfaceRegionKind     kind,
+                                                     struct wl_resource      *resource);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -319,17 +372,7 @@ struct _MetaWaylandSurfaceState
 
   Gr8PendingBufferMapping buffer_mapping;
 
-  /* wl_surface.damage */
-  MtkRegion *surface_damage;
-  /* wl_surface.damage_buffer */
-  MtkRegion *buffer_damage;
-
-  MtkRegion *input_region;
-  gboolean input_region_set;
-  MtkRegion *opaque_region;
-  gboolean opaque_region_set;
-  MtkRegion *background_blur_region;
-  gboolean background_blur_region_set;
+  Gr8PendingSurfaceRegions regions;
 
   /* wl_surface.frame */
   struct wl_list frame_callback_list;

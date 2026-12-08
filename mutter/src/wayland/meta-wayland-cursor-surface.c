@@ -181,8 +181,7 @@ meta_wayland_cursor_surface_apply_state (MetaWaylandSurfaceRole  *surface_role,
     meta_wayland_cursor_schedule_update (surface_role);
 
   if (pending->newly_attached &&
-      ((!mtk_region_is_empty (pending->surface_damage) ||
-        !mtk_region_is_empty (pending->buffer_damage)) ||
+      (gr8_pending_surface_regions_get_damage (&pending->regions, NULL, NULL) ||
        !priv->buffer))
     update_cursor_sprite_texture (META_WAYLAND_CURSOR_SURFACE (surface_role));
 

@@ -91,6 +91,8 @@ mod configure_snapshots;
 mod deferred_state_change;
 #[path = "../wayland/suspend-observation.rs"]
 mod suspend_observation;
+#[path = "../wayland/surface-regions.rs"]
+mod surface_regions;
 #[path = "../wayland/surface-resource.rs"]
 mod surface_resource;
 #[path = "../wayland/viewport.rs"]

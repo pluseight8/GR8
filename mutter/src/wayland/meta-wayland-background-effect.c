@@ -48,8 +48,9 @@ background_effect_surface_unset_pending_blur_region (MetaWaylandSurface *surface
   if (!pending)
     return;
 
-  g_clear_pointer (&pending->background_blur_region, mtk_region_unref);
-  pending->background_blur_region_set = TRUE;
+  meta_wayland_surface_state_set_region_resource (pending,
+                                                  GR8_SURFACE_REGION_BLUR,
+                                                  NULL);
 }
 
 static void
@@ -100,16 +101,9 @@ background_effect_surface_set_blur_region (struct wl_client   *client,
 
   pending = meta_wayland_surface_get_pending_state (surface);
 
-  g_clear_pointer (&pending->background_blur_region, mtk_region_unref);
-  if (region_resource)
-    {
-      MetaWaylandRegion *region = wl_resource_get_user_data (region_resource);
-      MtkRegion *mtk_region = meta_wayland_region_peek_region (region);
-
-      pending->background_blur_region = mtk_region_copy (mtk_region);
-    }
-
-  pending->background_blur_region_set = TRUE;
+  meta_wayland_surface_state_set_region_resource (pending,
+                                                  GR8_SURFACE_REGION_BLUR,
+                                                  region_resource);
 }
 
 static const struct ext_background_effect_surface_v1_interface

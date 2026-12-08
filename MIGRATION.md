@@ -867,6 +867,17 @@ native old-coordinate reads, Rust publication and new-coordinate effects
 in that order. Geometry readers take copied snapshots. The scoped paths
 match maintained `gnome-51` at `a9b9d117e9`.
 
+Rust owns pending surface and buffer damage and the pending input, opaque
+and background blur region references. It copies request resources,
+merges synchronized transactions, clears and resets ownership, and
+applies regions in opaque, blur and input order. Native code still owns
+the applied region fields and provides Mtk operations, renderer damage
+effects and the current XWayland buffer scale. Shared Mtk references
+preserve the Mutter 51.1 union semantics for input and opaque regions,
+including the native diagnostics on an explicit default update. Blur
+retains the latest update, including explicit unset. The scoped paths
+match maintained `gnome-51` at `a9b9d117e9`.
+
 Rust converts XWayland points and extents between stage and protocol
 coordinates. The native bridge provides the effective scale and an
 optional snapshot of the viewport and buffer dimensions. Rust preserves
@@ -1437,7 +1448,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20460 | 220050 | 8.51% |
+| Mutter core and backends | 20708 | 220028 | 8.60% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

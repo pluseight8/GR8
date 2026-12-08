@@ -582,14 +582,19 @@
   owner. The archived ownership comparison and the native test matrix
   are configured in CI. Physical DRM synchronization still needs
   validation on a capable device.
-- The next slice continues pending surface state and its commit-time merge.
+- Rust owns pending surface and buffer damage plus input, opaque and blur
+  region references through request, merge, apply and reset. The archived
+  source probe is registered in CI. It uses pinned Mtk for both paths and
+  compares native default-region diagnostics. The compositor still applies
+  renderer damage and owns the applied region fields.
+- Continue pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.51% |
+| Mutter core and backends | 8.60% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
