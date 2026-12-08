@@ -271,6 +271,8 @@ static MetaWaylandTransactionEntry *meta_wayland_transaction_ensure_entry (MetaW
 }
 
 static MetaWaylandSurfaceState *meta_wayland_surface_state_new (void) { return allocating; }
+#define gr8_transaction_entry_ensure_state(entry, create) \
+  ((entry)->state ? (entry)->state : ((entry)->state = (create) ()))
 static MetaWindow *meta_wayland_surface_get_window (MetaWaylandSurface *surface) { return surface; }
 
 static MetaPlacementRule meta_wayland_xdg_positioner_to_placement (MetaWaylandXdgPositioner *positioner, MetaWindow *parent) {
