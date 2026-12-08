@@ -592,22 +592,6 @@ meta_external_binding_name_for_action (guint keybinding_action)
   return g_strdup_printf ("external-grab-%u", keybinding_action);
 }
 
-char *
-meta_generate_random_id (GRand *rand,
-                         int    length)
-{
-  char *id;
-  int i;
-
-  /* Generate a random string of printable ASCII characters. */
-
-  id = g_new0 (char, length + 1);
-  for (i = 0; i < length; i++)
-    id[i] = (char) g_rand_int_range (rand, 32, 127);
-
-  return id;
-}
-
 void
 meta_add_debug_paint_flag (MetaDebugPaintFlag flag)
 {

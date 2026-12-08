@@ -655,6 +655,15 @@ when its Wayland resource has been destroyed. The idle inhibitor source
 is identical at the Mutter 51.1 pin and maintained `gnome-51` tip
 `a9b9d117e9`.
 
+Rust owns the xdg-foreign export registry shared by Wayland v1 and v2.
+The registry owns its random source and keys and borrows native exports.
+An export borrows its key until removal, and generated handles keep the
+inherited format and collision retries. Native code still owns protocol
+resources, the list of imports and transient relationships. It sends
+importer invalidations and detaches the exported resource before removing
+its key. The pinned Mutter 51.1 and maintained `gnome-51` revision
+`5d5d68da8a` have the same registry and handle generation.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1237,7 +1246,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 17134 | 220033 | 7.22% |
+| Mutter core and backends | 17261 | 219995 | 7.28% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

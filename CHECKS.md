@@ -790,6 +790,16 @@ payloads. A weak GObject observation separately verifies that successful
 retirement releases GR8's session proxy. The paired `wayland-idle-inhibit`
 suite runs Mutter's instant-destroy client against both compositors.
 
+## Wayland foreign surface exports
+
+The [archived-source probe](checks/wayland-xdg-foreign-parity.rs) compares
+128 seeded export lifecycles and three directed cases with Mutter 51.1.
+It checks handle bytes, collision retry and key reuse after retirement,
+role validation during import, newest-first invalidation, resource data
+clearing and removal order. The directed cases include failure of each
+Wayland global registration. The paired `wayland-xdg-foreign` suite
+exercises v1 and v2 transient chains and destruction of an imported child.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the
