@@ -855,6 +855,12 @@ surface state. A GR8-only case withdraws one transaction and registers
 another during the native shutdown effect, then checks the exact retirement
 order.
 
+The [dispatcher probe](checks/wayland-transaction-dispatch.rs) exercises
+the production Rust owner in isolation. It checks deduplicated successor
+order, blocked transactions, nested same-surface and independent dispatch,
+shutdown reentry, and stale tickets when a transaction address is reused
+during readiness or application.
+
 ## Timed Wayland transactions
 
 The [timed transaction probe](checks/wayland-timed-transactions-parity.rs)

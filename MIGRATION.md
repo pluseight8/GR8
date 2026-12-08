@@ -729,7 +729,7 @@ finalizing the committed transactions.
 Rust owns the ordered committed transaction chain for each surface. A
 transaction pins its entry surfaces while the queue stores borrowed
 identities. Native surface application still precedes each chain advance,
-and the next candidate retains the original commit sequence order.
+and Rust dispatches successors in the original commit sequence order.
 Withdrawal removes the exact queue membership before freeing the
 transaction. The surface finalizes its empty owner.
 
@@ -750,6 +750,15 @@ surface state. Committed transactions borrow the registry handle. Pending
 transaction disposal can still proceed without accessing the compositor.
 The archived insertion and destruction paths match maintained `gnome-51`
 at `a9b9d117e9`.
+
+Rust assigns the commit sequence and tracks active dispatch in the
+committed registry. Successor tickets are ordered and deduplicated.
+The dispatcher revalidates the registration after native readiness
+checks and suppresses recursive application of an active transaction.
+Withdrawal and reuse at the same address invalidate older tickets.
+The shutdown drain suppresses new application attempts. Native code
+still checks FIFO and buffer readiness and applies the
+surface payloads in the inherited order.
 
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
@@ -1408,7 +1417,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 20134 | 220023 | 8.38% |
+| Mutter core and backends | 20243 | 220001 | 8.43% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
