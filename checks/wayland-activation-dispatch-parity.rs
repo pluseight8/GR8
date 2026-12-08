@@ -217,6 +217,7 @@ static void *lookup_token(GHashTable *tokens, const void *key)
 }
 
 #define g_hash_table_lookup lookup_token
+#define gr8_wayland_activation_tokens_lookup lookup_token
 
 static MetaStartupSequence *meta_startup_notification_lookup_sequence(
     MetaStartupSequence *registry_slot, const char *name)
