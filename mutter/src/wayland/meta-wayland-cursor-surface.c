@@ -83,8 +83,8 @@ update_cursor_sprite_texture (MetaWaylandCursorSurface *cursor_surface)
         }
       else
         {
-          hotspot_scale_x = surface->applied_state.scale;
-          hotspot_scale_y = surface->applied_state.scale;
+          hotspot_scale_x = meta_wayland_surface_get_buffer_scale (surface);
+          hotspot_scale_y = hotspot_scale_x;
         }
 
       meta_cursor_wayland_set_texture (priv->cursor_sprite,

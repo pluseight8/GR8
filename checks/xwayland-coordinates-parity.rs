@@ -125,6 +125,7 @@ typedef struct {
   gboolean has_dst_size;
   int dst_width, dst_height;
 } Gr8ViewportSnapshot;
+typedef struct { int scale; gboolean transform; } Gr8SurfaceBufferSnapshot;
 typedef struct {
   Gr8ViewportSnapshot viewport;
   struct { int scale; } applied_state;
@@ -143,6 +144,9 @@ static MetaWaylandCompositor *meta_context_get_wayland_compositor (MetaContext *
 static int meta_xwayland_get_effective_scale (MetaXWaylandManager *manager) { return manager->scale; }
 static MetaWaylandSurface *meta_window_get_wayland_surface (MetaWindow *window) { return window->surface; }
 static Gr8ViewportSnapshot meta_wayland_surface_get_viewport (const MetaWaylandSurface *surface) { return surface->viewport; }
+static Gr8SurfaceBufferSnapshot meta_wayland_surface_get_buffer_mapping (const MetaWaylandSurface *surface) {
+  return (Gr8SurfaceBufferSnapshot) { surface->applied_state.scale, surface->buffer_transform };
+}
 static int meta_wayland_surface_get_buffer_width (MetaWaylandSurface *surface) { return surface->width; }
 static int meta_wayland_surface_get_buffer_height (MetaWaylandSurface *surface) { return surface->height; }
 static gboolean mtk_monitor_transform_is_rotated (gboolean rotated) { return rotated; }

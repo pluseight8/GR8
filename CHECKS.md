@@ -904,6 +904,15 @@ snapshot during a mode finalization callback. Hosted CI runs the existing
 paired fractional-scale, XWayland, mixed-scale resize and workspace
 hotplug fixtures.
 
+## Wayland buffer scale and transform
+
+The [source probe](checks/buffer-mapping-parity.rs) compares 1,024
+sequences with Mutter 51.1. It checks request validation, transaction reset
+and merge, commit-time scale and later application. The XWayland provider
+also records the transform visible at its scale lookup. Paired native CI
+runs the upstream eight-transform rendering fixture, cursor scaling,
+subsurfaces and the existing XWayland geometry tests.
+
 ## Wayland viewport requests
 
 The [source probe](checks/viewport-parity.rs) compares 2,136 `set_source`

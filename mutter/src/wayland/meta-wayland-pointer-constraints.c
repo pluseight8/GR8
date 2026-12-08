@@ -522,8 +522,10 @@ maybe_scale_for_xwayland (MetaWaylandSurface *surface,
 {
   if (meta_wayland_surface_is_xwayland (surface))
     {
-      *x /= surface->applied_state.scale;
-      *y /= surface->applied_state.scale;
+      int scale = meta_wayland_surface_get_buffer_scale (surface);
+
+      *x /= scale;
+      *y /= scale;
     }
 }
 

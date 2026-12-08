@@ -83,7 +83,7 @@ meta_cursor_wayland_prepare_at (ClutterCursor *cursor,
         surface_scale = meta_xwayland_get_x11_ui_scaling_factor (xwayland_manager);
       else
 #endif /* HAVE_XWAYLAND */
-        surface_scale = surface->applied_state.scale;
+        surface_scale = meta_wayland_surface_get_buffer_scale (surface);
 
       viewport = meta_wayland_surface_get_viewport (surface);
       if (viewport.has_dst_size)
@@ -95,7 +95,7 @@ meta_cursor_wayland_prepare_at (ClutterCursor *cursor,
                  surface_scale);
 
       clutter_cursor_set_scale (cursor, scale);
-      clutter_cursor_set_transform (cursor, surface->buffer_transform);
+      clutter_cursor_set_transform (cursor, meta_wayland_surface_get_buffer_transform (surface));
 
       viewport = meta_wayland_surface_get_viewport (surface);
       if (viewport.has_src_rect)

@@ -149,6 +149,62 @@ void gr8_pending_xdg_geometry_merge (const Gr8PendingXdgGeometry *from,
 gboolean gr8_pending_xdg_geometry_changed (const Gr8PendingXdgGeometry *state);
 #pragma GCC visibility pop
 
+/* Rust buffer scale and transform. */
+typedef struct
+{
+  int storage[2];
+} Gr8PendingBufferMapping;
+
+typedef struct
+{
+  int storage[3];
+} Gr8SurfaceBufferMapping;
+
+typedef struct
+{
+  int scale;
+  MtkMonitorTransform transform;
+} Gr8SurfaceBufferSnapshot;
+
+G_STATIC_ASSERT (MTK_MONITOR_TRANSFORM_NORMAL == 0);
+G_STATIC_ASSERT (sizeof (MtkMonitorTransform) == sizeof (int));
+G_STATIC_ASSERT (sizeof (Gr8SurfaceBufferSnapshot) == 2 * sizeof (int));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8SurfaceBufferSnapshot, transform) == sizeof (int));
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_buffer_mapping_reset (Gr8PendingBufferMapping *pending);
+void gr8_pending_buffer_mapping_set_scale (Gr8PendingBufferMapping *pending,
+                                           int                      scale);
+void gr8_pending_buffer_mapping_set_transform (Gr8PendingBufferMapping *pending,
+                                               int                      transform);
+void gr8_pending_buffer_mapping_merge (const Gr8PendingBufferMapping *from,
+                                       Gr8PendingBufferMapping       *to);
+void gr8_surface_buffer_mapping_init (Gr8SurfaceBufferMapping *state);
+void gr8_surface_buffer_mapping_commit (Gr8SurfaceBufferMapping       *state,
+                                         const Gr8PendingBufferMapping *pending);
+int gr8_surface_buffer_mapping_committed_scale (const Gr8SurfaceBufferMapping *state);
+void gr8_surface_buffer_mapping_apply_transform (Gr8SurfaceBufferMapping       *state,
+                                                 const Gr8PendingBufferMapping *pending);
+void gr8_surface_buffer_mapping_apply_client_scale (Gr8SurfaceBufferMapping       *state,
+                                                    const Gr8PendingBufferMapping *pending);
+void gr8_surface_buffer_mapping_refresh_xwayland_scale (Gr8SurfaceBufferMapping *state,
+                                                         int                      scale);
+Gr8SurfaceBufferSnapshot gr8_surface_buffer_mapping_snapshot (const Gr8SurfaceBufferMapping *state);
+Gr8SurfaceBufferSnapshot meta_wayland_surface_get_buffer_mapping (const MetaWaylandSurface *surface);
+#pragma GCC visibility pop
+
+static inline int
+meta_wayland_surface_get_buffer_scale (const MetaWaylandSurface *surface)
+{
+  return meta_wayland_surface_get_buffer_mapping (surface).scale;
+}
+
+static inline MtkMonitorTransform
+meta_wayland_surface_get_buffer_transform (const MetaWaylandSurface *surface)
+{
+  return meta_wayland_surface_get_buffer_mapping (surface).transform;
+}
+
 /* Rust viewport geometry and its copied native view. */
 typedef struct
 {
@@ -202,7 +258,7 @@ struct _MetaWaylandSurfaceState
   int32_t dx;
   int32_t dy;
 
-  int scale;
+  Gr8PendingBufferMapping buffer_mapping;
 
   /* wl_surface.damage */
   MtkRegion *surface_damage;
@@ -225,8 +281,6 @@ struct _MetaWaylandSurfaceState
   /* pending min/max size in window geometry coordinates */
   Gr8PendingSizeHints pending_size_hints;
 
-  gboolean has_new_buffer_transform;
-  MtkMonitorTransform buffer_transform;
   Gr8PendingViewport viewport;
 
   GSList *subsurface_placement_ops;
@@ -297,7 +351,7 @@ struct _MetaWaylandSurface
   MtkRegion *background_blur_region;
   int32_t offset_x, offset_y;
   GHashTable *outputs;
-  MtkMonitorTransform buffer_transform;
+  Gr8SurfaceBufferMapping buffer_mapping;
 
   int preferred_scale;
   MtkMonitorTransform preferred_transform;
@@ -326,7 +380,6 @@ struct _MetaWaylandSurface
     GNode *subsurface_branch_node;
     GNode *subsurface_leaf_node;
     MetaMultiTexture *texture;
-    int scale;
     gboolean is_valid;
     MetaMultiTextureAlphaMode premult;
     MetaMultiTextureCoefficients coeffs;

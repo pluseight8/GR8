@@ -322,7 +322,7 @@ surface_process_damage (MetaWaylandSurface *surface,
 
   if (!mtk_region_is_empty (surface_region))
     {
-      int surface_scale = surface->applied_state.scale;
+      int surface_scale = meta_wayland_surface_get_buffer_scale (surface);
       MtkRectangle surface_rect;
       g_autoptr (MtkRegion) scaled_region = NULL;
       g_autoptr (MtkRegion) transformed_region = NULL;
@@ -339,7 +339,7 @@ surface_process_damage (MetaWaylandSurface *surface,
       mtk_region_intersect_rectangle (surface_region, &surface_rect);
 
       /* The damage region must be in the same coordinate space as the buffer,
-       * i.e. scaled with surface->applied_state.scale. */
+       * i.e. scaled with the applied buffer scale. */
       Gr8ViewportSnapshot viewport = meta_wayland_surface_get_viewport (surface);
 
       if (viewport.has_src_rect)
@@ -350,7 +350,7 @@ surface_process_damage (MetaWaylandSurface *surface,
         {
           int width, height;
 
-          if (mtk_monitor_transform_is_rotated (surface->buffer_transform))
+          if (mtk_monitor_transform_is_rotated (meta_wayland_surface_get_buffer_transform (surface)))
             {
               width = meta_wayland_surface_get_buffer_height (surface);
               height = meta_wayland_surface_get_buffer_width (surface);
@@ -372,7 +372,7 @@ surface_process_damage (MetaWaylandSurface *surface,
                                                    surface_rect.height);
       scaled_region = mtk_region_scale (viewport_region, surface_scale);
       transformed_region = region_transform (scaled_region,
-                                             surface->buffer_transform,
+                                             meta_wayland_surface_get_buffer_transform (surface),
                                              buffer_rect.width,
                                              buffer_rect.height);
 
@@ -426,7 +426,7 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
   state->buffer_destroy_handler_id = 0;
   state->dx = 0;
   state->dy = 0;
-  state->scale = 0;
+  gr8_pending_buffer_mapping_reset (&state->buffer_mapping);
 
   state->input_region = NULL;
   state->input_region_set = FALSE;
@@ -443,7 +443,6 @@ meta_wayland_surface_state_set_default (MetaWaylandSurfaceState *state)
   gr8_pending_configure_ack_reset (&state->configure_ack);
   gr8_pending_size_hints_reset (&state->pending_size_hints);
 
-  state->has_new_buffer_transform = FALSE;
   gr8_pending_viewport_reset (&state->viewport);
 
   state->subsurface_placement_ops = NULL;
@@ -576,15 +575,7 @@ meta_wayland_surface_state_merge_into (MetaWaylandSurfaceState *from,
   gr8_pending_configure_ack_merge (&from->configure_ack, &to->configure_ack);
   gr8_pending_size_hints_merge (&from->pending_size_hints, &to->pending_size_hints);
 
-  if (from->scale > 0)
-    to->scale = from->scale;
-
-  if (from->has_new_buffer_transform)
-    {
-      to->buffer_transform = from->buffer_transform;
-      to->has_new_buffer_transform = TRUE;
-    }
-
+  gr8_pending_buffer_mapping_merge (&from->buffer_mapping, &to->buffer_mapping);
   gr8_pending_viewport_merge (&from->viewport, &to->viewport);
 
   if (from->subsurface_placement_ops != NULL)
@@ -761,7 +752,7 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
   if (window && meta_wayland_surface_is_xwayland (surface))
     update_xwayland = gr8_viewport_normalize_xwayland (&state->viewport,
                                                        &surface->viewport.geometry,
-                                                       surface->applied_state.scale);
+                                                       meta_wayland_surface_get_buffer_scale (surface));
 
   if (update_xwayland)
     {
@@ -879,8 +870,8 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
   if (state->has_new_chroma_loc)
     surface->applied_state.chroma_loc = state->chroma_loc;
 
-  if (state->has_new_buffer_transform)
-    surface->buffer_transform = state->buffer_transform;
+  gr8_surface_buffer_mapping_apply_transform (&surface->buffer_mapping,
+                                               &state->buffer_mapping);
 
   if (meta_wayland_surface_is_xwayland (surface))
     {
@@ -888,13 +879,14 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
       MetaXWaylandManager *xwayland_manager =
         &surface->compositor->xwayland_manager;
 
-      surface->applied_state.scale =
-        meta_xwayland_get_effective_scale (xwayland_manager);
+      gr8_surface_buffer_mapping_refresh_xwayland_scale (
+        &surface->buffer_mapping, meta_xwayland_get_effective_scale (xwayland_manager));
 #endif
     }
-  else if (state->scale > 0)
+  else
     {
-      surface->applied_state.scale = state->scale;
+      gr8_surface_buffer_mapping_apply_client_scale (&surface->buffer_mapping,
+                                                      &state->buffer_mapping);
     }
 
   if (gr8_pending_viewport_has_updates (&state->viewport))
@@ -952,14 +944,14 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
       if (state->input_region)
         {
           if (meta_wayland_surface_is_xwayland (surface) &&
-              surface->applied_state.scale > 1)
+              meta_wayland_surface_get_buffer_scale (surface) > 1)
             {
               /* Compensate for rootless Xwayland always calculating region based
                * on buffer scale 1
                */
               surface->input_region =
                 mtk_region_downscale (state->input_region,
-                                      surface->applied_state.scale);
+                                      meta_wayland_surface_get_buffer_scale (surface));
             }
           else
             {
@@ -1070,8 +1062,7 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
 
   surface->committed_state.is_valid = TRUE;
 
-  if (pending->scale > 0)
-    surface->committed_state.scale = pending->scale;
+  gr8_surface_buffer_mapping_commit (&surface->buffer_mapping, &pending->buffer_mapping);
 
   if (!meta_wayland_surface_explicit_sync_validate (surface, pending))
     return;
@@ -1114,7 +1105,7 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
   if (surface->committed_state.texture)
     {
       MetaMultiTexture *committed_texture = surface->committed_state.texture;
-      int committed_scale = surface->committed_state.scale;
+      int committed_scale = gr8_surface_buffer_mapping_committed_scale (&surface->buffer_mapping);
 
       if (((meta_multi_texture_get_width (committed_texture) % committed_scale != 0) ||
            (meta_multi_texture_get_height (committed_texture) % committed_scale != 0)) &&
@@ -1402,8 +1393,7 @@ wl_surface_set_buffer_transform (struct wl_client   *client,
       return;
     }
 
-  pending->buffer_transform = buffer_transform;
-  pending->has_new_buffer_transform = TRUE;
+  gr8_pending_buffer_mapping_set_transform (&pending->buffer_mapping, buffer_transform);
 }
 
 static void
@@ -1423,7 +1413,7 @@ wl_surface_set_buffer_scale (struct wl_client *client,
       return;
     }
 
-  pending->scale = scale;
+  gr8_pending_buffer_mapping_set_scale (&pending->buffer_mapping, scale);
 }
 
 static void
@@ -1650,7 +1640,8 @@ meta_wayland_surface_update_outputs (MetaWaylandSurface *surface)
       MetaXWaylandManager *xwayland_manager =
         &surface->compositor->xwayland_manager;
 
-      surface->applied_state.scale = meta_xwayland_get_effective_scale (xwayland_manager);
+      gr8_surface_buffer_mapping_refresh_xwayland_scale (
+        &surface->buffer_mapping, meta_xwayland_get_effective_scale (xwayland_manager));
 #endif
     }
 }
@@ -1775,8 +1766,7 @@ meta_wayland_surface_create (MetaWaylandCompositor *compositor,
 
   g_set_object (&surface->client, meta_get_wayland_client (client));
   surface->compositor = compositor;
-  surface->applied_state.scale = 1;
-  surface->committed_state.scale = 1;
+  gr8_surface_buffer_mapping_init (&surface->buffer_mapping);
 
   surface_version = wl_resource_get_version (compositor_resource);
   surface->resource = wl_resource_create (client,
@@ -2443,6 +2433,12 @@ meta_wayland_surface_get_viewport (const MetaWaylandSurface *surface)
   return gr8_applied_viewport_snapshot (&surface->viewport.geometry);
 }
 
+Gr8SurfaceBufferSnapshot
+meta_wayland_surface_get_buffer_mapping (const MetaWaylandSurface *surface)
+{
+  return gr8_surface_buffer_mapping_snapshot (&surface->buffer_mapping);
+}
+
 int
 meta_wayland_surface_get_width (MetaWaylandSurface *surface)
 {
@@ -2461,14 +2457,15 @@ meta_wayland_surface_get_width (MetaWaylandSurface *surface)
     }
   else
     {
+      Gr8SurfaceBufferSnapshot mapping = meta_wayland_surface_get_buffer_mapping (surface);
       int width;
 
-      if (mtk_monitor_transform_is_rotated (surface->buffer_transform))
+      if (mtk_monitor_transform_is_rotated (mapping.transform))
         width = meta_wayland_surface_get_buffer_height (surface);
       else
         width = meta_wayland_surface_get_buffer_width (surface);
 
-      return width / surface->applied_state.scale;
+      return width / mapping.scale;
     }
 }
 
@@ -2490,14 +2487,15 @@ meta_wayland_surface_get_height (MetaWaylandSurface *surface)
     }
   else
     {
+      Gr8SurfaceBufferSnapshot mapping = meta_wayland_surface_get_buffer_mapping (surface);
       int height;
 
-      if (mtk_monitor_transform_is_rotated (surface->buffer_transform))
+      if (mtk_monitor_transform_is_rotated (mapping.transform))
         height = meta_wayland_surface_get_buffer_width (surface);
       else
         height = meta_wayland_surface_get_buffer_height (surface);
 
-      return height / surface->applied_state.scale;
+      return height / mapping.scale;
     }
 }
 
@@ -2546,7 +2544,7 @@ meta_wayland_surface_try_acquire_scanout (MetaWaylandSurface *surface,
     return NULL;
 
   view_transform = clutter_stage_view_get_transform (stage_view);
-  if (view_transform != surface->buffer_transform)
+  if (view_transform != meta_wayland_surface_get_buffer_transform (surface))
     {
       meta_topic (META_DEBUG_RENDER,
                   "Surface can not be scanned out: buffer transform does not "
@@ -2590,7 +2588,7 @@ meta_wayland_surface_try_acquire_scanout (MetaWaylandSurface *surface,
 
   if (viewport.has_src_rect)
     {
-      int buffer_scale = surface->applied_state.scale;
+      int buffer_scale = meta_wayland_surface_get_buffer_scale (surface);
 
       src_rect = viewport.src_rect;
 
