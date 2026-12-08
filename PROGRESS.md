@@ -518,6 +518,9 @@
   the resource callbacks, seat validation and sequence properties.
 - Rust owns per-surface fractional-scale bindings and the last published
   scale. Native code still reads the preferred monitor and emits events.
+- Rust owns GTK shell capabilities and the bound-resource list. The
+  archive comparison and paired initial Wayland event cover the native
+  publication order.
 - Next action: move the activation token commit state and native observer
   lifetime into Rust with the existing Wayland resource adapters.
 
@@ -526,7 +529,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.98% |
+| Mutter core and backends | 7.03% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

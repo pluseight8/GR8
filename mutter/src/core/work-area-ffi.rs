@@ -21,6 +21,8 @@ mod geometry;
 mod activation_queue;
 #[path = "../wayland/activation-registry.rs"]
 mod activation_registry;
+#[path = "../wayland/gtk-shell-resources.rs"]
+mod gtk_shell_resources;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
 #[path = "../x11/group-registry.rs"]
