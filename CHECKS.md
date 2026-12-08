@@ -829,6 +829,14 @@ truncation. Three GR8-only cases cover re-registration, retirement of an
 upcoming surface and nested dispatch. The same paired native suites and
 `wayland-stable-rounding` exercise delivery to real clients.
 
+The registry probe also compares 512 FIFO barrier sequences against the
+archived compositor. It checks actor availability, obscurity, mapped
+state, primary-view selection and the order in which the compositor
+unblocks transactions. A GR8-only case checks that release preserves
+registrations created while reconsidering an eligible surface. The
+paired native presentation probe sets a FIFO barrier on the first
+buffer commit and waits for it on the next commit.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the

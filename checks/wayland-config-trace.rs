@@ -19,6 +19,7 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
+    wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1},
     wp::presentation_time::client::{wp_presentation, wp_presentation_feedback},
     xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
@@ -73,6 +74,7 @@ struct Client {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     keyboard_focused: bool,
     observe_presentation: bool,
+    fifo_manager: Option<wp_fifo_manager_v1::WpFifoManagerV1>,
     presentation: Option<[wp_presentation::WpPresentation; 2]>,
     presented: [Option<Presented>; 4],
     synced_outputs: [u32; 4],
@@ -104,6 +106,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 }
                 "xdg_wm_base" => {
                     client.shell = Some(registry.bind(name, version.min(6), queue, ()))
+                }
+                "wp_fifo_manager_v1" if client.observe_presentation => {
+                    client.fifo_manager = Some(registry.bind(name, 1, queue, ()));
                 }
                 "wp_presentation" if client.observe_presentation && version >= 2 => {
                     client.presentation = Some([
@@ -296,6 +301,8 @@ delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
+delegate_noop!(Client: ignore wp_fifo_manager_v1::WpFifoManagerV1);
+delegate_noop!(Client: ignore wp_fifo_v1::WpFifoV1);
 delegate_noop!(Client: ignore wp_presentation::WpPresentation);
 
 fn wait_for_configure(
@@ -805,10 +812,20 @@ fn run_presentation_probe() -> TestResult {
         .clone()
         .ok_or("missing wp_presentation v2")?;
     let mut window = create_window(&client, &handle, "GR8 Presentation Probe")?;
+    let fifo = client
+        .fifo_manager
+        .as_ref()
+        .ok_or("missing wp_fifo_manager_v1")?
+        .get_fifo(&window.surface, &handle, ());
     window.surface.commit();
     let configure = wait_for_configure(&mut queue, &mut client, 0, "initial", |_| true)?;
 
     for (frame, initial) in [Some(&configure), None].into_iter().enumerate() {
+        if frame == 0 {
+            fifo.set_barrier();
+        } else {
+            fifo.wait_barrier();
+        }
         let slot = 2 * frame;
         let _v1 = presentation[0].feedback(&window.surface, &handle, slot);
         let _v2 = presentation[1].feedback(&window.surface, &handle, slot + 1);
@@ -841,6 +858,7 @@ fn run_presentation_probe() -> TestResult {
             thread::sleep(Duration::from_millis(10));
         }
     }
+    fifo.destroy();
     window.destroy();
     queue.roundtrip(&mut client)?;
     Ok(())

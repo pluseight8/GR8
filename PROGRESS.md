@@ -560,14 +560,16 @@
   handling.
 - Rust owns the frame callback deadline sources, observer lifetimes and
   reentrant rearm. The native source keeps the platform timerfd.
-- The next slice is Wayland frame barriers and timed transaction state.
+- Rust owns compositor FIFO barrier membership and ordered release.
+  Native actor and transaction adapters retain the pinned release policy.
+- The next slice is Wayland timed transaction state.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.07% |
+| Mutter core and backends | 8.08% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
