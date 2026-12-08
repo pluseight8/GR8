@@ -43,6 +43,24 @@ void gr8_surface_transactions_withdraw (Gr8SurfaceTransactions *owner,
 static void free_transaction (MetaWaylandTransaction *transaction,
                               gboolean                withdraw_surface_links);
 
+typedef struct _Gr8BufferSources Gr8BufferSources;
+
+G_GNUC_INTERNAL
+gboolean gr8_transaction_buffer_sources_contains (const Gr8BufferSources *sources,
+                                                  MetaWaylandBuffer     *buffer);
+G_GNUC_INTERNAL
+gboolean gr8_transaction_buffer_sources_add (Gr8BufferSources **sources,
+                                             MetaWaylandBuffer *buffer,
+                                             GSource           *source);
+G_GNUC_INTERNAL
+gboolean gr8_transaction_buffer_sources_ready (Gr8BufferSources *sources,
+                                               MetaWaylandBuffer *buffer,
+                                               GSource           *expected);
+G_GNUC_INTERNAL
+gboolean gr8_transaction_buffer_sources_pending (const Gr8BufferSources *sources);
+G_GNUC_INTERNAL
+void gr8_transaction_buffer_sources_free (Gr8BufferSources *sources);
+
 struct _MetaWaylandTransaction
 {
   GList node;
@@ -57,7 +75,7 @@ struct _MetaWaylandTransaction
   GHashTable *entries;
 
   /* Sources for buffers which are not ready yet */
-  GHashTable *buf_sources;
+  Gr8BufferSources *buf_sources;
 };
 
 struct _MetaWaylandTransactionEntry
@@ -247,8 +265,7 @@ has_dependencies (MetaWaylandTransaction *transaction)
                                                      transaction))
     return TRUE;
 
-  if (transaction->buf_sources &&
-      g_hash_table_size (transaction->buf_sources) > 0)
+  if (gr8_transaction_buffer_sources_pending (transaction->buf_sources))
     return TRUE;
 
   g_hash_table_iter_init (&iter, transaction->entries);
@@ -338,49 +355,27 @@ meta_wayland_transaction_dma_buf_dispatch (MetaWaylandBuffer *buffer,
 {
   MetaWaylandTransaction *transaction = user_data;
 
-  if (!transaction->buf_sources ||
-      !g_hash_table_remove (transaction->buf_sources, buffer))
+  if (!gr8_transaction_buffer_sources_ready (transaction->buf_sources, buffer,
+                                               g_main_current_source ()))
     return;
 
   meta_wayland_transaction_maybe_apply (transaction);
-}
-
-static void
-ensure_buf_sources (MetaWaylandTransaction *transaction)
-{
-  if (!transaction->buf_sources)
-    {
-      transaction->buf_sources =
-        g_hash_table_new_full (NULL, NULL, NULL,
-                               (GDestroyNotify) g_source_destroy);
-    }
 }
 
 static gboolean
 meta_wayland_transaction_add_dma_buf_source (MetaWaylandTransaction *transaction,
                                              MetaWaylandBuffer      *buffer)
 {
-  g_autoptr (GMainContext) main_context = NULL;
   GSource *source;
 
-  if (transaction->buf_sources &&
-      g_hash_table_contains (transaction->buf_sources, buffer))
+  if (gr8_transaction_buffer_sources_contains (transaction->buf_sources, buffer))
     return FALSE;
 
   source = meta_wayland_dma_buf_create_source (buffer,
                                                meta_wayland_transaction_dma_buf_dispatch,
                                                transaction);
-  if (!source)
-    return FALSE;
-
-  main_context = g_main_context_ref_thread_default ();
-  ensure_buf_sources (transaction);
-
-  g_hash_table_insert (transaction->buf_sources, buffer, source);
-  g_source_attach (source, main_context);
-  g_source_unref (source);
-
-  return TRUE;
+  return gr8_transaction_buffer_sources_add (&transaction->buf_sources, buffer,
+                                             source);
 }
 
 static gboolean
@@ -388,11 +383,9 @@ meta_wayland_transaction_add_drm_syncobj_source (MetaWaylandTransaction *transac
                                                  MetaWaylandBuffer      *buffer,
                                                  MetaWaylandSyncPoint   *acquire)
 {
-  g_autoptr (GMainContext) main_context = NULL;
   GSource *source;
 
-  if (transaction->buf_sources &&
-      g_hash_table_contains (transaction->buf_sources, buffer))
+  if (gr8_transaction_buffer_sources_contains (transaction->buf_sources, buffer))
     return FALSE;
 
   source = meta_wayland_drm_syncobj_create_source (buffer,
@@ -400,17 +393,8 @@ meta_wayland_transaction_add_drm_syncobj_source (MetaWaylandTransaction *transac
                                                    acquire->sync_point,
                                                    meta_wayland_transaction_dma_buf_dispatch,
                                                    transaction);
-  if (!source)
-    return FALSE;
-
-  main_context = g_main_context_ref_thread_default ();
-  ensure_buf_sources (transaction);
-
-  g_hash_table_insert (transaction->buf_sources, buffer, source);
-  g_source_attach (source, main_context);
-  g_source_unref (source);
-
-  return TRUE;
+  return gr8_transaction_buffer_sources_add (&transaction->buf_sources, buffer,
+                                             source);
 }
 
 static void
@@ -714,7 +698,7 @@ free_transaction (MetaWaylandTransaction *transaction,
       g_queue_unlink (committed_queue, &transaction->node);
     }
 
-  g_clear_pointer (&transaction->buf_sources, g_hash_table_destroy);
+  g_clear_pointer (&transaction->buf_sources, gr8_transaction_buffer_sources_free);
   g_hash_table_destroy (transaction->entries);
   g_free (transaction);
 }

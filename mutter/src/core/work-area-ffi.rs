@@ -39,6 +39,8 @@ mod presentation_queue;
 mod timed_transactions;
 #[path = "../wayland/surface-transactions.rs"]
 mod surface_transactions;
+#[path = "../wayland/transaction-buffer-sources.rs"]
+mod transaction_buffer_sources;
 #[path = "../wayland/xdg-foreign-exports.rs"]
 mod xdg_foreign_exports;
 #[path = "../wayland/xdg-foreign-imports.rs"]
