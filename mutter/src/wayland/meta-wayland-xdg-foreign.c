@@ -26,7 +26,6 @@
 
 #include <wayland-server.h>
 
-#include "core/util-private.h"
 #include "wayland/meta-wayland-private.h"
 #include "wayland/meta-wayland-versions.h"
 #include "wayland/meta-wayland-xdg-foreign-private.h"
@@ -34,18 +33,17 @@
 
 #include "xdg-foreign-unstable-v2-server-protocol.h"
 
-#define META_XDG_FOREIGN_HANDLE_LENGTH 32
-
 typedef struct _MetaWaylandXdgExported MetaWaylandXdgExported;
 typedef struct _MetaWaylandXdgImported MetaWaylandXdgImported;
 
-typedef struct _MetaWaylandXdgForeign
-{
-  MetaWaylandCompositor *compositor;
-  GRand *rand;
-
-  GHashTable *exported_surfaces;
-} MetaWaylandXdgForeign;
+G_GNUC_INTERNAL MetaWaylandXdgForeign * gr8_wayland_xdg_foreign_new (void);
+G_GNUC_INTERNAL void gr8_wayland_xdg_foreign_free (MetaWaylandXdgForeign *foreign);
+G_GNUC_INTERNAL const char * gr8_wayland_xdg_foreign_register (MetaWaylandXdgForeign  *foreign,
+                                                               MetaWaylandXdgExported *exported);
+G_GNUC_INTERNAL MetaWaylandXdgExported * gr8_wayland_xdg_foreign_lookup (MetaWaylandXdgForeign *foreign,
+                                                                         const char            *handle);
+G_GNUC_INTERNAL void gr8_wayland_xdg_foreign_unregister (MetaWaylandXdgForeign *foreign,
+                                                          const char            *handle);
 
 struct _MetaWaylandXdgExported
 {
@@ -54,7 +52,7 @@ struct _MetaWaylandXdgExported
 
   MetaWaylandSurface *surface;
   gulong surface_unmapped_handler_id;
-  char *handle;
+  const char *handle; /* Borrowed from the export registry. */
 
   GList *imported;
 };
@@ -105,9 +103,7 @@ meta_wayland_xdg_exported_destroy (MetaWaylandXdgExported *exported)
                           exported->surface);
   wl_resource_set_user_data (exported->resource, NULL);
 
-  g_hash_table_remove (foreign->exported_surfaces, exported->handle);
-
-  g_free (exported->handle);
+  gr8_wayland_xdg_foreign_unregister (foreign, exported->handle);
   g_free (exported);
 }
 
@@ -149,7 +145,6 @@ meta_wayland_xdg_foreign_export (MetaWaylandXdgForeign *foreign,
                                  MetaWaylandSurface    *surface)
 {
   MetaWaylandXdgExported *exported;
-  char *handle;
 
   exported = g_new0 (MetaWaylandXdgExported, 1);
   exported->foreign = foreign;
@@ -166,21 +161,7 @@ meta_wayland_xdg_foreign_export (MetaWaylandXdgForeign *foreign,
                                   exported,
                                   xdg_exported_destructor);
 
-  while (TRUE)
-    {
-      handle = meta_generate_random_id (foreign->rand,
-                                        META_XDG_FOREIGN_HANDLE_LENGTH);
-
-      if (!g_hash_table_contains (foreign->exported_surfaces, handle))
-        {
-          g_hash_table_insert (foreign->exported_surfaces, handle, exported);
-          break;
-        }
-
-      g_free (handle);
-    }
-
-  exported->handle = handle;
+  exported->handle = gr8_wayland_xdg_foreign_register (foreign, exported);
 
   return exported;
 }
@@ -406,7 +387,7 @@ meta_wayland_xdg_foreign_import (MetaWaylandXdgForeign   *foreign,
   MetaWaylandXdgImported *imported;
   MetaWaylandXdgExported *exported;
 
-  exported = g_hash_table_lookup (foreign->exported_surfaces, handle);
+  exported = gr8_wayland_xdg_foreign_lookup (foreign, handle);
   if (!exported ||
       !META_IS_WAYLAND_XDG_SURFACE (exported->surface->role))
     return NULL;
@@ -494,13 +475,7 @@ meta_wayland_xdg_foreign_init (MetaWaylandCompositor *compositor)
 {
   MetaWaylandXdgForeign *foreign;
 
-  foreign = g_new0 (MetaWaylandXdgForeign, 1);
-
-  foreign->compositor = compositor;
-  foreign->rand = g_rand_new ();
-  foreign->exported_surfaces = g_hash_table_new ((GHashFunc) g_str_hash,
-                                                 (GEqualFunc) g_str_equal);
-
+  foreign = gr8_wayland_xdg_foreign_new ();
   compositor->foreign = foreign;
 
   if (wl_global_create (compositor->wayland_display,
@@ -518,16 +493,8 @@ meta_wayland_xdg_foreign_init (MetaWaylandCompositor *compositor)
   return TRUE;
 }
 
-static void
-meta_wayland_xdg_foreign_free (MetaWaylandXdgForeign *foreign)
-{
-  g_rand_free (foreign->rand);
-  g_hash_table_unref (foreign->exported_surfaces);
-  g_free (foreign);
-}
-
 void
 meta_wayland_xdg_foreign_finalize (MetaWaylandCompositor *compositor)
 {
-  g_clear_pointer (&compositor->foreign, meta_wayland_xdg_foreign_free);
+  g_clear_pointer (&compositor->foreign, gr8_wayland_xdg_foreign_free);
 }
