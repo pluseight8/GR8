@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Commit preparation and publication for Mutter Wayland transactions.
 
-use crate::transaction_entries::gr8_transaction_entries_keys;
+use crate::transaction_entries::SurfaceKeys;
 use core::{
     ffi::{c_int, c_void},
-    ptr, slice,
+    ptr,
 };
 
 type Handle = *mut c_void;
@@ -27,45 +27,6 @@ struct CommitOps {
     add_timed: unsafe extern "C" fn(Handle, i64),
     schedule_frame_clock: unsafe extern "C" fn(Handle, i64),
     maybe_apply: unsafe extern "C" fn(Handle),
-}
-
-struct SurfaceKeys {
-    data: *mut Handle,
-    len: usize,
-}
-
-// SAFETY: This declaration matches the GLib allocator ABI.
-unsafe extern "C" {
-    fn g_free(memory: Handle);
-}
-
-impl SurfaceKeys {
-    /// # Safety
-    /// The table and its pinned surface keys remain live for use of the snapshot.
-    unsafe fn new(entries: Handle) -> Self {
-        let mut len = 0;
-        // SAFETY: GLib returns a private array preserving table traversal order.
-        let data = unsafe { gr8_transaction_entries_keys(entries, &mut len) };
-        Self {
-            data,
-            len: len as usize,
-        }
-    }
-
-    fn as_slice(&self) -> &[Handle] {
-        if self.len == 0 {
-            return &[];
-        }
-        // SAFETY: The non-empty snapshot owns its immutable initialized array.
-        unsafe { slice::from_raw_parts(self.data, self.len) }
-    }
-}
-
-impl Drop for SurfaceKeys {
-    fn drop(&mut self) {
-        // SAFETY: GLib allocated the pointer array. Its elements are borrowed.
-        unsafe { g_free(self.data.cast()) };
-    }
 }
 
 /// # Safety

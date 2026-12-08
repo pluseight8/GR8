@@ -156,7 +156,7 @@ unsafe extern "C" fn gr8_committed_transactions_add(
 /// The caller lends a live owner on the compositor thread. The transaction
 /// address is used only as an identity key.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_committed_transactions_remove(
+pub(super) unsafe extern "C" fn gr8_committed_transactions_remove(
     owner: &CommittedTransactions,
     transaction: Transaction,
 ) -> c_int {

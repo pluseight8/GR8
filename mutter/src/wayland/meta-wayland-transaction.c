@@ -101,8 +101,6 @@ MetaWaylandTransactionEntry *gr8_transaction_entries_ensure (Gr8TransactionEntri
                                                               MetaWaylandTransactionEntry *(*create) (void));
 MetaWaylandSurface **gr8_transaction_entries_keys (Gr8TransactionEntries *entries,
                                                     unsigned int          *length);
-void gr8_transaction_entries_iter (Gr8TransactionEntries *entries,
-                                    GHashTableIter        *iter);
 void gr8_transaction_entries_merge (Gr8TransactionEntries *from,
                                      Gr8TransactionEntries *to,
                                      void (*merge) (MetaWaylandTransactionEntry *, MetaWaylandTransactionEntry *),
@@ -163,7 +161,24 @@ struct _MetaWaylandTransaction
 
   /* Sources for buffers which are not ready yet */
   Gr8BufferSources *buf_sources;
+
+  gboolean retiring;
 };
+
+typedef struct
+{
+  void (*unlink) (MetaWaylandTransaction *, MetaWaylandSurface *);
+  void (*remove_time_constraint) (MetaWaylandTransaction *);
+} Gr8TransactionRetireOps;
+
+#pragma GCC visibility push(hidden)
+MetaWaylandTransaction *gr8_wayland_transaction_new (MetaWaylandCompositor *compositor,
+                                                       void (*retire_entry) (MetaWaylandTransactionEntry *));
+void gr8_wayland_transaction_retire (MetaWaylandTransaction      *transaction,
+                                      gboolean                     withdraw_surface_links,
+                                      gboolean                     drained,
+                                      const Gr8TransactionRetireOps *ops);
+#pragma GCC visibility pop
 
 static MetaWaylandTransactionEntry *
 meta_wayland_transaction_get_entry (MetaWaylandTransaction *transaction,
@@ -617,58 +632,33 @@ meta_wayland_transaction_merge_pending_state (MetaWaylandTransaction *transactio
 MetaWaylandTransaction *
 meta_wayland_transaction_new (MetaWaylandCompositor *compositor)
 {
-  MetaWaylandTransaction *transaction;
-
-  transaction = g_new0 (MetaWaylandTransaction, 1);
-
-  transaction->compositor = compositor;
-  transaction->entries = gr8_transaction_entries_new (meta_wayland_transaction_entry_free);
-
-  return transaction;
+  return gr8_wayland_transaction_new (compositor, meta_wayland_transaction_entry_free);
 }
 
 static void
-free_transaction_storage (MetaWaylandTransaction *transaction)
+unlink_retired_transaction (MetaWaylandTransaction *transaction,
+                             MetaWaylandSurface     *surface)
 {
-  g_clear_pointer (&transaction->buf_sources, gr8_transaction_buffer_sources_free);
-  g_clear_pointer (&transaction->entries, gr8_transaction_entries_free);
-  g_free (transaction);
+  gr8_surface_transactions_withdraw (surface->transaction_queue, transaction);
 }
 
 static void
-free_detached_committed_transaction (MetaWaylandTransaction *transaction,
-                                     gboolean                withdraw_surface_links)
+remove_retired_transaction_time (MetaWaylandTransaction *transaction)
 {
-  transaction->committed_owner = NULL;
-  if (withdraw_surface_links)
-    {
-      GHashTableIter iter;
-      MetaWaylandSurface *surface;
-
-      gr8_transaction_entries_iter (transaction->entries, &iter);
-      while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
-        gr8_surface_transactions_withdraw (surface->transaction_queue, transaction);
-    }
-
   meta_wayland_compositor_remove_timed_transaction (transaction->compositor,
                                                     transaction);
-  free_transaction_storage (transaction);
 }
+
+static const Gr8TransactionRetireOps retire_ops = {
+  .unlink = unlink_retired_transaction,
+  .remove_time_constraint = remove_retired_transaction_time,
+};
 
 static void
 free_transaction (MetaWaylandTransaction *transaction,
                   gboolean                withdraw_surface_links)
 {
-  if (transaction->committed_owner)
-    {
-      gr8_committed_transactions_remove (transaction->committed_owner,
-                                          transaction);
-      free_detached_committed_transaction (transaction, withdraw_surface_links);
-    }
-  else
-    {
-      free_transaction_storage (transaction);
-    }
+  gr8_wayland_transaction_retire (transaction, withdraw_surface_links, FALSE, &retire_ops);
 }
 
 void
@@ -680,7 +670,7 @@ meta_wayland_transaction_free (MetaWaylandTransaction *transaction)
 static void
 retire_drained_transaction (MetaWaylandTransaction *transaction)
 {
-  free_detached_committed_transaction (transaction, TRUE);
+  gr8_wayland_transaction_retire (transaction, TRUE, TRUE, &retire_ops);
 }
 
 void
