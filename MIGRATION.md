@@ -658,11 +658,16 @@ is identical at the Mutter 51.1 pin and maintained `gnome-51` tip
 Rust owns the xdg-foreign export registry shared by Wayland v1 and v2.
 The registry owns its random source and keys and borrows native exports.
 An export borrows its key until removal, and generated handles keep the
-inherited format and collision retries. Native code still owns protocol
-resources, the list of imports and transient relationships. It sends
-importer invalidations and detaches the exported resource before removing
-its key. The pinned Mutter 51.1 and maintained `gnome-51` revision
-`5d5d68da8a` have the same registry and handle generation.
+inherited format and collision retries. Rust also owns each export's
+ordered imports, the optional child and its unmap subscription. It sends
+invalidations newest first, unlinks the import, disconnects its observer,
+clears its transient relationship and detaches its resource. The native
+adapters validate roles, manipulate resources and apply transient changes.
+An active retirement retains the export surface and defers final release
+until effects return. A nested resource destructor detaches its handle
+immediately so the outer retirement can finish using the current state.
+The pinned Mutter 51.1 and maintained `gnome-51` revision `5d5d68da8a`
+have the same foreign surface implementation.
 
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
@@ -1268,7 +1273,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 17600 | 219916 | 7.41% |
+| Mutter core and backends | 17809 | 219948 | 7.49% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

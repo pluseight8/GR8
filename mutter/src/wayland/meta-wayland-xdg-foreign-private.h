@@ -43,7 +43,7 @@ MetaWaylandXdgExported * meta_wayland_xdg_foreign_export (MetaWaylandXdgForeign 
 
 const char * meta_wayland_xdg_exported_get_handle (MetaWaylandXdgExported *exported);
 
-void meta_wayland_xdg_exported_destroy (MetaWaylandXdgExported *exported);
+void meta_wayland_xdg_exported_resource_destroyed (MetaWaylandXdgExported *exported);
 
 MetaWaylandXdgImported * meta_wayland_xdg_foreign_import (MetaWaylandXdgForeign   *foreign,
                                                           struct wl_resource      *resource,

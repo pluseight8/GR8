@@ -45,6 +45,35 @@ G_GNUC_INTERNAL MetaWaylandXdgExported * gr8_wayland_xdg_foreign_lookup (MetaWay
 G_GNUC_INTERNAL void gr8_wayland_xdg_foreign_unregister (MetaWaylandXdgForeign *foreign,
                                                           const char            *handle);
 
+typedef struct _Gr8XdgForeignImports Gr8XdgForeignImports;
+
+typedef struct
+{
+  gulong (*observe) (MetaWaylandSurface     *surface,
+                      MetaWaylandXdgImported *imported);
+  void (*disconnect) (MetaWaylandSurface *surface,
+                       gulong              handler);
+  void (*transient) (MetaWaylandSurface *child,
+                      MetaWaylandSurface *parent);
+  void (*clear_resource) (struct wl_resource *resource);
+} Gr8XdgForeignImportServices;
+
+G_GNUC_INTERNAL Gr8XdgForeignImports * gr8_wayland_xdg_imports_new (void);
+G_GNUC_INTERNAL void gr8_wayland_xdg_imports_free (Gr8XdgForeignImports *imports);
+G_GNUC_INTERNAL gboolean gr8_wayland_xdg_imports_invalidate (Gr8XdgForeignImports *imports);
+G_GNUC_INTERNAL MetaWaylandXdgImported *
+gr8_wayland_xdg_imported_new (Gr8XdgForeignImports              *imports,
+                              MetaWaylandSurface                 *parent,
+                              struct wl_resource                 *resource,
+                              MetaWaylandResourceFunc             send_destroyed,
+                              const Gr8XdgForeignImportServices  *services);
+G_GNUC_INTERNAL struct wl_resource * gr8_wayland_xdg_imported_resource (MetaWaylandXdgImported *imported);
+G_GNUC_INTERNAL void gr8_wayland_xdg_imported_destroy (MetaWaylandXdgImported *imported);
+G_GNUC_INTERNAL void gr8_wayland_xdg_imported_set_parent (MetaWaylandXdgImported *imported,
+                                                          MetaWaylandSurface     *surface);
+G_GNUC_INTERNAL void gr8_wayland_xdg_imported_unmapped (MetaWaylandXdgImported *imported,
+                                                        MetaWaylandSurface     *surface);
+
 struct _MetaWaylandXdgExported
 {
   MetaWaylandXdgForeign *foreign;
@@ -54,18 +83,7 @@ struct _MetaWaylandXdgExported
   gulong surface_unmapped_handler_id;
   const char *handle; /* Borrowed from the export registry. */
 
-  GList *imported;
-};
-
-struct _MetaWaylandXdgImported
-{
-  struct wl_resource *resource;
-  MetaWaylandResourceFunc send_destroyed_func;
-
-  MetaWaylandSurface *parent_of;
-  gulong parent_of_unmapped_handler_id;
-
-  MetaWaylandXdgExported *exported;
+  Gr8XdgForeignImports *imports;
 };
 
 static void
@@ -86,25 +104,36 @@ static const struct zxdg_exported_v2_interface meta_xdg_exported_interface = {
   xdg_exported_destroy,
 };
 
-void
-meta_wayland_xdg_exported_destroy (MetaWaylandXdgExported *exported)
+static void
+retire_exported (MetaWaylandXdgExported *exported,
+                  gboolean                resource_destructor)
 {
   MetaWaylandXdgForeign *foreign = exported->foreign;
+  g_autoptr (MetaWaylandSurface) surface = g_object_ref (exported->surface);
 
-  while (exported->imported)
+  if (!gr8_wayland_xdg_imports_invalidate (exported->imports))
     {
-      MetaWaylandXdgImported *imported = exported->imported->data;
-
-      imported->send_destroyed_func (imported->resource);
-      meta_wayland_xdg_imported_destroy (imported);
+      if (resource_destructor && exported->resource)
+        {
+          wl_resource_set_user_data (exported->resource, NULL);
+          exported->resource = NULL;
+        }
+      return;
     }
 
-  g_clear_signal_handler (&exported->surface_unmapped_handler_id,
-                          exported->surface);
-  wl_resource_set_user_data (exported->resource, NULL);
+  g_clear_signal_handler (&exported->surface_unmapped_handler_id, surface);
+  if (exported->resource)
+    wl_resource_set_user_data (exported->resource, NULL);
 
   gr8_wayland_xdg_foreign_unregister (foreign, exported->handle);
+  gr8_wayland_xdg_imports_free (exported->imports);
   g_free (exported);
+}
+
+void
+meta_wayland_xdg_exported_resource_destroyed (MetaWaylandXdgExported *exported)
+{
+  retire_exported (exported, TRUE);
 }
 
 static void
@@ -113,14 +142,14 @@ xdg_exported_destructor (struct wl_resource *resource)
   MetaWaylandXdgExported *exported = wl_resource_get_user_data (resource);
 
   if (exported)
-    meta_wayland_xdg_exported_destroy (exported);
+    meta_wayland_xdg_exported_resource_destroyed (exported);
 }
 
 static void
 exported_surface_unmapped (MetaWaylandSurface     *surface,
                            MetaWaylandXdgExported *exported)
 {
-  meta_wayland_xdg_exported_destroy (exported);
+  retire_exported (exported, FALSE);
 }
 
 gboolean
@@ -150,6 +179,7 @@ meta_wayland_xdg_foreign_export (MetaWaylandXdgForeign *foreign,
   exported->foreign = foreign;
   exported->surface = surface;
   exported->resource = resource;
+  exported->imports = gr8_wayland_xdg_imports_new ();
 
   exported->surface_unmapped_handler_id =
     g_signal_connect (surface, "unmapped",
@@ -253,9 +283,48 @@ static void
 imported_parent_of_unmapped (MetaWaylandSurface     *surface,
                              MetaWaylandXdgImported *imported)
 {
-  g_clear_signal_handler (&imported->parent_of_unmapped_handler_id, surface);
-  imported->parent_of = NULL;
+  gr8_wayland_xdg_imported_unmapped (imported, surface);
 }
+
+static gulong
+observe_imported_child (MetaWaylandSurface     *surface,
+                        MetaWaylandXdgImported *imported)
+{
+  return g_signal_connect (surface, "unmapped",
+                            G_CALLBACK (imported_parent_of_unmapped), imported);
+}
+
+static void
+disconnect_imported_child (MetaWaylandSurface *surface,
+                            gulong              handler)
+{
+  g_clear_signal_handler (&handler, surface);
+}
+
+static void
+set_imported_transient (MetaWaylandSurface *child,
+                         MetaWaylandSurface *parent)
+{
+  MetaWindow *window = meta_wayland_surface_get_window (child);
+
+  if (parent)
+    meta_window_set_transient_for (window, meta_wayland_surface_get_window (parent));
+  else if (window)
+    meta_window_set_transient_for (window, NULL);
+}
+
+static void
+clear_imported_resource (struct wl_resource *resource)
+{
+  wl_resource_set_user_data (resource, NULL);
+}
+
+static const Gr8XdgForeignImportServices import_services = {
+  .observe = observe_imported_child,
+  .disconnect = disconnect_imported_child,
+  .transient = set_imported_transient,
+  .clear_resource = clear_imported_resource,
+};
 
 static gboolean
 is_valid_child (MetaWaylandSurface *surface)
@@ -288,33 +357,16 @@ meta_wayland_xdg_imported_set_parent_of (MetaWaylandXdgImported *imported,
 
   if (!is_valid_child (surface))
     {
-      wl_resource_post_error (imported->resource,
-                              WL_DISPLAY_ERROR_INVALID_OBJECT,
-                              "set_parent_of was called with an invalid child");
+      struct wl_resource *resource = gr8_wayland_xdg_imported_resource (imported);
+
+      if (resource)
+        wl_resource_post_error (resource,
+                                WL_DISPLAY_ERROR_INVALID_OBJECT,
+                                "set_parent_of was called with an invalid child");
       return;
     }
 
-  if (imported->parent_of)
-   g_clear_signal_handler (&imported->parent_of_unmapped_handler_id,
-                           imported->parent_of);
-
-  imported->parent_of = surface;
-
-  if (surface)
-    {
-      MetaWindow *window;
-      MetaWindow *exported_window;
-
-      imported->parent_of_unmapped_handler_id =
-        g_signal_connect (surface, "unmapped",
-                          G_CALLBACK (imported_parent_of_unmapped),
-                          imported);
-
-      window = meta_wayland_surface_get_window (surface);
-      exported_window =
-        meta_wayland_surface_get_window (imported->exported->surface);
-      meta_window_set_transient_for (window, exported_window);
-    }
+  gr8_wayland_xdg_imported_set_parent (imported, surface);
 }
 
 static void
@@ -345,25 +397,7 @@ xdg_importer_destroy (struct wl_client   *client,
 void
 meta_wayland_xdg_imported_destroy (MetaWaylandXdgImported *imported)
 {
-  MetaWaylandXdgExported *exported = imported->exported;
-
-  exported->imported = g_list_remove (exported->imported, imported);
-
-  if (imported->parent_of)
-    {
-      MetaWindow *window;
-
-      g_clear_signal_handler (&imported->parent_of_unmapped_handler_id,
-                              imported->parent_of);
-
-      window = meta_wayland_surface_get_window (imported->parent_of);
-      if (window)
-        meta_window_set_transient_for (window, NULL);
-    }
-
-  wl_resource_set_user_data (imported->resource, NULL);
-
-  g_free (imported);
+  gr8_wayland_xdg_imported_destroy (imported);
 }
 
 static void
@@ -384,7 +418,6 @@ meta_wayland_xdg_foreign_import (MetaWaylandXdgForeign   *foreign,
                                  const char              *handle,
                                  MetaWaylandResourceFunc  send_destroyed_func)
 {
-  MetaWaylandXdgImported *imported;
   MetaWaylandXdgExported *exported;
 
   exported = gr8_wayland_xdg_foreign_lookup (foreign, handle);
@@ -392,14 +425,8 @@ meta_wayland_xdg_foreign_import (MetaWaylandXdgForeign   *foreign,
       !META_IS_WAYLAND_XDG_SURFACE (exported->surface->role))
     return NULL;
 
-  imported = g_new0 (MetaWaylandXdgImported, 1);
-  imported->exported = exported;
-  imported->resource = resource;
-  imported->send_destroyed_func = send_destroyed_func;
-
-  exported->imported = g_list_prepend (exported->imported, imported);
-
-  return imported;
+  return gr8_wayland_xdg_imported_new (exported->imports, exported->surface,
+                                       resource, send_destroyed_func, &import_services);
 }
 
 static void

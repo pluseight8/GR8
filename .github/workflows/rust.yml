@@ -52,7 +52,8 @@ jobs:
                 src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-shell-surface.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-viewporter.c \
-                src/wayland/meta-wayland-xdg-foreign.c src/wayland/meta-wayland-xdg-shell.c \
+                src/wayland/meta-wayland-xdg-foreign-private.h src/wayland/meta-wayland-xdg-foreign.c \
+                src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
                 src/wayland/meta-window-xwayland.c \
                 src/wayland/meta-xwayland-dnd.c src/wayland/meta-xwayland-grab-keyboard.c \
@@ -108,6 +109,7 @@ jobs:
             checks/wayland-suspend-observation-parity.rs \
             checks/wayland-idle-inhibition-parity.rs mutter/src/wayland/idle-inhibition.rs \
             checks/wayland-xdg-foreign-parity.rs mutter/src/wayland/xdg-foreign-exports.rs \
+            mutter/src/wayland/xdg-foreign-imports.rs \
             checks/window-dispatch-parity.rs \
             checks/startup-sequence-parity.rs checks/startup-sequence-state-parity.rs \
             checks/sticky-focus-parity.rs \
