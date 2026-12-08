@@ -636,6 +636,15 @@ avoids sequence creation if the display closes during the round trip.
 The three handlers are unchanged in the maintained `gnome-51` tip
 `a9b9d117e9` compared with Mutter 51.1.
 
+Rust owns the GTK Wayland shell capability mask and its bound resources.
+New bindings receive the current mask after registering. Button layout
+changes publish an updated mask from newest to oldest, and unchanged
+masks emit no event. The native adapter registers resources and sends
+Wayland events. Rust skips a binding retired during publication, even if
+a new binding reuses its resource address. Shell finalization removes the
+preference listener after native client teardown. Both inherited
+capability paths match the maintained `gnome-51` tip `a9b9d117e9`.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1196,7 +1205,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 16409 | 220014 | 6.94% |
+| Mutter core and backends | 16528 | 220027 | 6.99% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

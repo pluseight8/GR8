@@ -480,6 +480,15 @@ disabled on the client and confirms `gtk_shell1.notify_launch` and
 `gtk_shell1.set_startup_id` on the wire. The GTK-specific focus request
 is covered by the source probe.
 
+The [GTK shell resources probe](checks/gtk-shell-resources-parity.rs)
+compares 256 ordered sequences through the archived and current
+constructors, resource bindings, destructors and preference callbacks.
+It checks initial capabilities, unchanged preferences, unrelated events
+and broadcast order. A GR8-only case retires and replaces a binding
+during dispatch. The paired GTK Wayland client compares the initial
+`gtk_shell1.capabilities` payload. Preference-change broadcasts are
+covered by the source probe.
+
 The focus selection probe checks 4,096 generated and 72 directed traces
 against the pinned workspace source. It covers click, mouse and sloppy
 policy, pointer hit testing at fractional and shared edges, ancestor
