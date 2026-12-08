@@ -23,6 +23,8 @@ mod activation_queue;
 mod activation_registry;
 #[path = "../wayland/frame-callback-surfaces.rs"]
 mod wayland_frame_callback_surfaces;
+#[path = "../wayland/frame-callback-sources.rs"]
+mod wayland_frame_callback_sources;
 #[path = "../wayland/gtk-shell-resources.rs"]
 mod gtk_shell_resources;
 #[path = "../wayland/output-bindings.rs"]

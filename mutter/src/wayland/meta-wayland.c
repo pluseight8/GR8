@@ -93,13 +93,14 @@ static guint signals[N_SIGNALS];
 static char *_display_name_override;
 
 typedef struct _Gr8FrameCallbackSurfaces Gr8FrameCallbackSurfaces;
+typedef struct _Gr8FrameSources Gr8FrameSources;
 
 typedef struct _MetaWaylandCompositorPrivate
 {
   gboolean is_wayland_egl_display_bound;
 
   MetaWaylandFilterManager *filter_manager;
-  GHashTable *frame_callback_sources;
+  Gr8FrameSources *frame_callback_sources;
   Gr8FrameCallbackSurfaces *frame_callback_surfaces;
 } MetaWaylandCompositorPrivate;
 
@@ -230,6 +231,26 @@ emit_frame_callbacks_for_stage_view (MetaWaylandCompositor *compositor,
                                      emit_surface_frame_callbacks);
 }
 
+#pragma GCC visibility push(hidden)
+Gr8FrameSources * gr8_frame_sources_new (void);
+void gr8_frame_sources_free (Gr8FrameSources *sources);
+void gr8_frame_sources_remove (Gr8FrameSources   *sources,
+                               ClutterStageView *view,
+                               GSource          *expected);
+void gr8_frame_sources_update (Gr8FrameSources        *sources,
+                               MetaWaylandCompositor *compositor,
+                               ClutterStageView      *view,
+                               gboolean               native_backend,
+                               gboolean               has_deadline,
+                               int64_t                deadline,
+                               GSource * (* create) (MetaWaylandCompositor *, ClutterStageView *, gulong *),
+                               void (* emit) (MetaWaylandCompositor *, ClutterStageView *));
+void gr8_frame_sources_dispatch (GSource               *source,
+                                 MetaWaylandCompositor *compositor,
+                                 ClutterStageView      *view,
+                                 void (* emit) (MetaWaylandCompositor *, ClutterStageView *));
+#pragma GCC visibility pop
+
 static gboolean
 frame_callback_source_prepare (GSource *base,
                                int     *timeout)
@@ -282,8 +303,8 @@ frame_callback_source_dispatch (GSource     *source,
   MetaWaylandCompositor *compositor = frame_callback_source->compositor;
   ClutterStageView *stage_view = frame_callback_source->stage_view;
 
-  emit_frame_callbacks_for_stage_view (compositor, stage_view);
-  g_source_set_ready_time (source, -1);
+  gr8_frame_sources_dispatch (source, compositor, stage_view,
+                               emit_frame_callbacks_for_stage_view);
 
   return G_SOURCE_CONTINUE;
 }
@@ -291,12 +312,9 @@ frame_callback_source_dispatch (GSource     *source,
 static void
 frame_callback_source_finalize (GSource *source)
 {
+#ifdef HAVE_TIMERFD
   FrameCallbackSource *frame_callback_source = (FrameCallbackSource *) source;
 
-  g_signal_handlers_disconnect_by_data (frame_callback_source->stage_view,
-                                        source);
-
-#ifdef HAVE_TIMERFD
   g_clear_fd (&frame_callback_source->tfd, NULL);
 #endif
 }
@@ -316,12 +334,14 @@ on_stage_view_destroy (ClutterStageView *stage_view,
   MetaWaylandCompositorPrivate *priv =
     meta_wayland_compositor_get_instance_private (compositor);
 
-  g_hash_table_remove (priv->frame_callback_sources, stage_view);
+  if (priv->frame_callback_sources)
+    gr8_frame_sources_remove (priv->frame_callback_sources, stage_view, source);
 }
 
 static GSource*
 frame_callback_source_new (MetaWaylandCompositor *compositor,
-                           ClutterStageView      *stage_view)
+                           ClutterStageView      *stage_view,
+                           gulong                *destroy_handler)
 {
   FrameCallbackSource *frame_callback_source;
   g_autofree char *name = NULL;
@@ -341,10 +361,10 @@ frame_callback_source_new (MetaWaylandCompositor *compositor,
   frame_callback_source->compositor = compositor;
   frame_callback_source->stage_view = stage_view;
 
-  g_signal_connect (stage_view,
-                    "destroy",
-                    G_CALLBACK (on_stage_view_destroy),
-                    source);
+  *destroy_handler = g_signal_connect (stage_view,
+                                       "destroy",
+                                       G_CALLBACK (on_stage_view_destroy),
+                                       source);
 
 #ifdef HAVE_TIMERFD
   frame_callback_source->tfd = timerfd_create (CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
@@ -354,30 +374,6 @@ frame_callback_source_new (MetaWaylandCompositor *compositor,
 #endif
 
   return &frame_callback_source->source;
-}
-
-static GSource*
-ensure_source_for_stage_view (MetaWaylandCompositor *compositor,
-                           ClutterStageView      *stage_view)
-{
-  MetaWaylandCompositorPrivate *priv =
-    meta_wayland_compositor_get_instance_private (compositor);
-  GSource *source;
-
-  source = g_hash_table_lookup (priv->frame_callback_sources, stage_view);
-  if (!source)
-    {
-      g_autoptr (GMainContext) main_context = NULL;
-
-      main_context = g_main_context_ref_thread_default ();
-
-      source = frame_callback_source_new (compositor, stage_view);
-      g_hash_table_insert (priv->frame_callback_sources, stage_view, source);
-      g_source_attach (source, main_context);
-      g_source_unref (source);
-    }
-
-  return source;
 }
 
 static gboolean
@@ -454,42 +450,28 @@ on_after_update (ClutterStage          *stage,
                  ClutterFrame          *frame,
                  MetaWaylandCompositor *compositor)
 {
-  MetaContext *context = meta_wayland_compositor_get_context (compositor);
+  g_autoptr (MetaWaylandCompositor) held_compositor = g_object_ref (compositor);
+  g_autoptr (ClutterStageView) held_view = g_object_ref (stage_view);
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (held_compositor);
+  MetaContext *context = meta_wayland_compositor_get_context (held_compositor);
   MetaBackend *backend = meta_context_get_backend (context);
-  GSource *source;
-  int64_t frame_deadline_us;
+  gboolean native_backend = META_IS_BACKEND_NATIVE (backend);
+  gboolean has_deadline;
+  int64_t frame_deadline_us = 0;
 
-  clear_barrier_for_stage_view_surfaces (compositor, stage_view);
-
-  if (!META_IS_BACKEND_NATIVE (backend))
-    {
-      emit_frame_callbacks_for_stage_view (compositor, stage_view);
-      return;
-    }
-
-  source = ensure_source_for_stage_view (compositor, stage_view);
-
-  if (clutter_frame_get_result (frame) ==
-      CLUTTER_FRAME_RESULT_PENDING_PRESENTED ||
-      !clutter_frame_get_frame_deadline (frame,
-                                         &frame_deadline_us))
-    {
-      g_source_set_ready_time (source, -1);
-      emit_frame_callbacks_for_stage_view (compositor, stage_view);
-      return;
-    }
-
-  if (frame_deadline_us <= g_get_monotonic_time ())
-    {
-      g_source_set_ready_time (source, -1);
-      emit_frame_callbacks_for_stage_view (compositor, stage_view);
-      return;
-    }
-
-  if (g_source_get_ready_time (source) != -1)
+  clear_barrier_for_stage_view_surfaces (held_compositor, held_view);
+  if (!clutter_stage_view_get_frame_clock (held_view))
     return;
 
-  g_source_set_ready_time (source, frame_deadline_us);
+  has_deadline = native_backend &&
+                 clutter_frame_get_result (frame) != CLUTTER_FRAME_RESULT_PENDING_PRESENTED &&
+                 clutter_frame_get_frame_deadline (frame, &frame_deadline_us);
+  gr8_frame_sources_update (priv->frame_callback_sources,
+                             held_compositor, held_view, native_backend,
+                             has_deadline, frame_deadline_us,
+                             frame_callback_source_new,
+                             emit_frame_callbacks_for_stage_view);
 }
 
 void
@@ -830,7 +812,7 @@ meta_wayland_compositor_finalize (GObject *object)
   meta_wayland_tablet_manager_finalize (compositor);
 
   g_clear_pointer (&priv->filter_manager, meta_wayland_filter_manager_free);
-  g_clear_pointer (&priv->frame_callback_sources, g_hash_table_destroy);
+  g_clear_pointer (&priv->frame_callback_sources, gr8_frame_sources_free);
   g_clear_pointer (&priv->frame_callback_surfaces, gr8_frame_callback_surfaces_free);
 
   g_clear_pointer (&compositor->display_name, g_free);
@@ -862,9 +844,7 @@ meta_wayland_compositor_init (MetaWaylandCompositor *compositor)
 
   priv->filter_manager = meta_wayland_filter_manager_new (compositor);
   priv->frame_callback_surfaces = gr8_frame_callback_surfaces_new ();
-  priv->frame_callback_sources =
-    g_hash_table_new_full (NULL, NULL, NULL,
-                           (GDestroyNotify) g_source_destroy);
+  priv->frame_callback_sources = gr8_frame_sources_new ();
   compositor->timed_transactions = g_queue_new ();
 }
 
