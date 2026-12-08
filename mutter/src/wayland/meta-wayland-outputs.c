@@ -67,6 +67,33 @@ typedef struct
   Gr8OutputSnapshot storage;
 } Gr8OutputSnapshotState;
 
+typedef struct _Gr8OutputBindings Gr8OutputBindings;
+
+typedef enum
+{
+  GR8_WAYLAND_OUTPUT,
+  GR8_WAYLAND_XDG_OUTPUT,
+} Gr8OutputBindingKind;
+
+typedef void (* Gr8SendOutputUpdate) (struct wl_resource *,
+                                       MetaWaylandOutput *,
+                                       MetaMonitor *,
+                                       gboolean,
+                                       gboolean *);
+
+typedef struct
+{
+  Gr8SendOutputUpdate output_update;
+  Gr8SendOutputUpdate xdg_update;
+  int (* version) (const struct wl_resource *);
+  void (* output_done) (struct wl_resource *);
+  void (* xdg_done) (struct wl_resource *);
+  void (* commit) (MetaWaylandOutput *, MetaMonitor *);
+} Gr8OutputPublicationServices;
+
+G_STATIC_ASSERT (WL_OUTPUT_DONE_SINCE_VERSION == 2);
+G_STATIC_ASSERT (NO_XDG_OUTPUT_DONE_SINCE_VERSION == 3);
+
 #pragma GCC visibility push(hidden)
 void gr8_wayland_output_snapshot_init (Gr8OutputSnapshotState *state);
 Gr8OutputSnapshot gr8_wayland_output_snapshot_get (const Gr8OutputSnapshotState *state);
@@ -74,6 +101,22 @@ void gr8_wayland_output_snapshot_commit (const Gr8OutputSnapshotState *state,
                                          Gr8OutputSnapshot            next);
 void gr8_wayland_output_snapshot_clear_monitor (const Gr8OutputSnapshotState *state);
 void gr8_wayland_output_snapshot_finalize (const Gr8OutputSnapshotState *state);
+Gr8OutputBindings * gr8_wayland_output_bindings_new (void);
+void gr8_wayland_output_bindings_free (Gr8OutputBindings *bindings);
+const GList * gr8_wayland_output_bindings_list (const Gr8OutputBindings *bindings,
+                                                Gr8OutputBindingKind     kind);
+gboolean gr8_wayland_output_bindings_add (const Gr8OutputBindings *bindings,
+                                          Gr8OutputBindingKind     kind,
+                                          struct wl_resource     *resource);
+void gr8_wayland_output_bindings_remove (const Gr8OutputBindings *bindings,
+                                         Gr8OutputBindingKind     kind,
+                                         struct wl_resource     *resource);
+void gr8_wayland_output_bindings_publish (const Gr8OutputBindings            *bindings,
+                                          MetaWaylandOutput                   *output,
+                                          MetaMonitor                         *monitor,
+                                          const Gr8OutputPublicationServices *services);
+void gr8_wayland_output_bindings_retire (const Gr8OutputBindings *bindings,
+                                         void                   (* detach) (struct wl_resource *));
 #pragma GCC visibility pop
 
 struct _MetaWaylandOutput
@@ -83,9 +126,7 @@ struct _MetaWaylandOutput
   MetaWaylandCompositor *compositor;
 
   struct wl_global *global;
-  GList *resources;
-  GList *xdg_output_resources;
-
+  Gr8OutputBindings *bindings;
   Gr8OutputSnapshotState snapshot;
 };
 
@@ -98,10 +139,12 @@ send_xdg_output_events (struct wl_resource *resource,
                         gboolean            need_all_events,
                         gboolean           *pending_done_event);
 
+/* The resource links are borrowed until the next binding mutation. */
 const GList *
 meta_wayland_output_get_resources (MetaWaylandOutput *wayland_output)
 {
-  return wayland_output->resources;
+  return gr8_wayland_output_bindings_list (wayland_output->bindings,
+                                            GR8_WAYLAND_OUTPUT);
 }
 
 MetaMonitor *
@@ -125,7 +168,8 @@ output_resource_destroy (struct wl_resource *res)
   if (!wayland_output)
     return;
 
-  wayland_output->resources = g_list_remove (wayland_output->resources, res);
+  gr8_wayland_output_bindings_remove (wayland_output->bindings,
+                                      GR8_WAYLAND_OUTPUT, res);
 }
 
 static void
@@ -406,7 +450,9 @@ bind_output (struct wl_client *client,
   resource = wl_resource_create (client, &wl_output_interface, version, id);
 
   monitor = meta_wayland_output_get_monitor (wayland_output);
-  if (!monitor)
+  if (!monitor ||
+      !gr8_wayland_output_bindings_add (wayland_output->bindings,
+                                        GR8_WAYLAND_OUTPUT, resource))
     {
       wl_resource_set_implementation (resource,
                                       &meta_wl_output_interface,
@@ -414,8 +460,6 @@ bind_output (struct wl_client *client,
       return;
     }
 
-  wayland_output->resources = g_list_prepend (wayland_output->resources,
-                                              resource);
   wl_resource_set_implementation (resource,
                                   &meta_wl_output_interface,
                                   wayland_output,
@@ -471,47 +515,19 @@ static void
 wayland_output_update_for_output (MetaWaylandOutput *wayland_output,
                                   MetaMonitor       *monitor)
 {
-  GList *l;
-  gboolean pending_done_event;
+  g_autoptr (MetaWaylandOutput) output_pin = g_object_ref (wayland_output);
+  g_autoptr (MetaMonitor) monitor_pin = g_object_ref (monitor);
+  static const Gr8OutputPublicationServices services = {
+    .output_update = send_output_events,
+    .xdg_update = send_xdg_output_events,
+    .version = wl_resource_get_version,
+    .output_done = wl_output_send_done,
+    .xdg_done = zxdg_output_v1_send_done,
+    .commit = meta_wayland_output_set_monitor,
+  };
 
-  pending_done_event = FALSE;
-  for (l = wayland_output->resources; l; l = l->next)
-    {
-      struct wl_resource *resource = l->data;
-
-      send_output_events (resource, wayland_output, monitor,
-                          FALSE, &pending_done_event);
-    }
-
-  for (l = wayland_output->xdg_output_resources; l; l = l->next)
-    {
-      struct wl_resource *xdg_output = l->data;
-
-      send_xdg_output_events (xdg_output, wayland_output, monitor,
-                              FALSE, &pending_done_event);
-    }
-
-  /* Send the "done" events if needed */
-  if (pending_done_event)
-    {
-      for (l = wayland_output->resources; l; l = l->next)
-        {
-          struct wl_resource *resource = l->data;
-
-          if (wl_resource_get_version (resource) >= WL_OUTPUT_DONE_SINCE_VERSION)
-            wl_output_send_done (resource);
-        }
-
-      for (l = wayland_output->xdg_output_resources; l; l = l->next)
-        {
-          struct wl_resource *xdg_output = l->data;
-
-          if (wl_resource_get_version (xdg_output) < NO_XDG_OUTPUT_DONE_SINCE_VERSION)
-            zxdg_output_v1_send_done (xdg_output);
-        }
-    }
-
-  meta_wayland_output_set_monitor (wayland_output, monitor);
+  gr8_wayland_output_bindings_publish (output_pin->bindings,
+                                       output_pin, monitor_pin, &services);
 }
 
 static MetaWaylandOutput *
@@ -532,27 +548,17 @@ meta_wayland_output_new (MetaWaylandCompositor *compositor,
 }
 
 static void
+detach_output_resource (struct wl_resource *resource)
+{
+  wl_resource_set_user_data (resource, NULL);
+}
+
+static void
 make_output_resources_inert (MetaWaylandOutput *wayland_output)
 {
-  GList *l;
-
   wl_global_remove (wayland_output->global);
-
-  for (l = wayland_output->resources; l; l = l->next)
-    {
-      struct wl_resource *output_resource = l->data;
-
-      wl_resource_set_user_data (output_resource, NULL);
-    }
-  g_clear_list (&wayland_output->resources, NULL);
-
-  for (l = wayland_output->xdg_output_resources; l; l = l->next)
-    {
-      struct wl_resource *xdg_output_resource = l->data;
-
-      wl_resource_set_user_data (xdg_output_resource, NULL);
-    }
-  g_clear_list (&wayland_output->xdg_output_resources, NULL);
+  gr8_wayland_output_bindings_retire (wayland_output->bindings,
+                                      detach_output_resource);
 }
 
 static void
@@ -634,6 +640,7 @@ on_monitors_changing (MetaMonitorManager    *monitors,
 static void
 meta_wayland_output_init (MetaWaylandOutput *wayland_output)
 {
+  wayland_output->bindings = gr8_wayland_output_bindings_new ();
   gr8_wayland_output_snapshot_init (&wayland_output->snapshot);
 }
 
@@ -642,12 +649,16 @@ meta_wayland_output_finalize (GObject *object)
 {
   MetaWaylandOutput *wayland_output = META_WAYLAND_OUTPUT (object);
 
-  g_warn_if_fail (!wayland_output->resources);
-  g_warn_if_fail (!wayland_output->xdg_output_resources);
+  g_warn_if_fail (!meta_wayland_output_get_resources (wayland_output));
+  g_warn_if_fail (!gr8_wayland_output_bindings_list (wayland_output->bindings,
+                                                      GR8_WAYLAND_XDG_OUTPUT));
 
+  gr8_wayland_output_bindings_retire (wayland_output->bindings,
+                                      detach_output_resource);
   gr8_wayland_output_snapshot_finalize (&wayland_output->snapshot);
 
   wl_global_destroy (wayland_output->global);
+  g_clear_pointer (&wayland_output->bindings, gr8_wayland_output_bindings_free);
 
   G_OBJECT_CLASS (meta_wayland_output_parent_class)->finalize (object);
 }
@@ -684,8 +695,8 @@ meta_xdg_output_destructor (struct wl_resource *resource)
   if (!wayland_output)
     return;
 
-  wayland_output->xdg_output_resources =
-    g_list_remove (wayland_output->xdg_output_resources, resource);
+  gr8_wayland_output_bindings_remove (wayland_output->bindings,
+                                      GR8_WAYLAND_XDG_OUTPUT, resource);
 }
 
 static void
@@ -782,8 +793,13 @@ meta_xdg_output_manager_get_xdg_output (struct wl_client   *client,
   if (!wayland_output)
     goto done;
 
-  wayland_output->xdg_output_resources =
-    g_list_prepend (wayland_output->xdg_output_resources, xdg_output_resource);
+  if (!gr8_wayland_output_bindings_add (wayland_output->bindings,
+                                        GR8_WAYLAND_XDG_OUTPUT,
+                                        xdg_output_resource))
+    {
+      detach_output_resource (xdg_output_resource);
+      goto done;
+    }
 
   monitor = meta_wayland_output_get_monitor (wayland_output);
   if (!monitor)
