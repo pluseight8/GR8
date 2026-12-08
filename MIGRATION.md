@@ -615,9 +615,13 @@ Rust dispatches Wayland activation after checking the target's mapping
 state. It prefers a matching protocol token to the startup registry and
 uses the low 32 bits of fallback timestamps for unsigned recency checks.
 It retains the selected sequence and window through workspace changes,
-activation or attention, and completion. Wayland keeps serial validation,
-wire resources and the deferred request queue in its native adapters. The
-activation source is identical at the Mutter 51.1 pin and maintained
+activation or attention, and completion. Rust also owns the deferred
+requests and their copied token keys. Mapped and unmanaged notifications
+disconnect the observer and detach the ordered batch before dispatch.
+Each drain holds the window through the batch and stops on owner retirement.
+The native adapters deliver GObject signals, validate serials and manage
+wire resources. The activation source is identical at the Mutter 51.1 pin
+and maintained
 `gnome-51` tip `a9b9d117e9`.
 
 Rust owns the interactive tile preview mode, its 200 ms source and its
@@ -1169,7 +1173,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15967 | 219897 | 6.77% |
+| Mutter core and backends | 16106 | 219897 | 6.82% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

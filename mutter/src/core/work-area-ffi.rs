@@ -17,6 +17,8 @@ mod display_window_stamps;
 #[allow(dead_code)]
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
+#[path = "../wayland/activation-queue.rs"]
+mod activation_queue;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
 #[path = "../x11/group-registry.rs"]

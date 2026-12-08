@@ -18,11 +18,13 @@ unsafe extern "C" {
 type Replay = unsafe extern "C" fn(c_int, c_int, c_int, u64, u32, i32, *mut u64) -> usize;
 
 fn excerpt<'a>(source: &'a str, begin: &str) -> &'a str {
-    let (beginning, adapter) = source.split_once(begin).expect("start of dispatch");
-    let (adapter, _) = adapter
-        .split_once("\nstatic void\ncomplete_pending_activate (")
-        .expect("end of dispatch");
-    &source[beginning.len()..beginning.len() + begin.len() + adapter.len()]
+    let start = source.find(begin).expect("start of dispatch");
+    let (_, activate) = source[start..]
+        .split_once("\nmaybe_activate (")
+        .expect("dispatch entry point");
+    let (body, _) = activate.split_once("\n}\n").expect("end of dispatch");
+    let end = source.len() - activate.len() + body.len() + 2;
+    &source[start..end]
 }
 
 fn build_fixture() -> CString {
