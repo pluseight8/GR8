@@ -582,6 +582,8 @@
   stubs.
 - Rust owns pending Wayland FIFO and commit timestamps, including
   request validation and the maintained timestamp reset and merge fix.
+  The native comparison exercises multiple timed commits cached by a
+  synchronized subsurface and the inherited duplicate timestamp error.
 - FIFO publication requires a current actor frame clock, matching the
   maintained guard. A headless comparative fixture checks the guard
   independently of the visible presentation tests.

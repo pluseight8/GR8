@@ -733,7 +733,11 @@ transaction paths still consume the flags at the inherited points.
 Maintained `gnome-51` commit `55b4d95a85` is ported separately from
 ownership. Reset clears the explicit target, and merging cached states
 keeps the later of two explicit timestamps. The unpatched 51.1
-reference retains a target on reset and ignores source targets on merge.
+reference retains a target on reset and ignores source targets on merge. The
+live synchronized subsurface probe checks the later cached target and
+the accepted replacement target through presentation feedback. The
+pinned reference reproduces the duplicate timestamp protocol error on
+the reused pending object.
 Maintained commit `f4154ec260` also limits FIFO publication to surfaces
 with an actor frame clock. Rust applies the guard at the publication
 point, and the native adapter queries the surface's current actor.
