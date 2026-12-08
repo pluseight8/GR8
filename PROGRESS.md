@@ -532,6 +532,8 @@
   effective scale and an optional viewport and buffer snapshot.
 - Rust owns the prior Wayland output publication snapshot and both mode
   references. Native code still emits the protocol events for each resource.
+- Rust owns xdg-foreign exports and the shared v1/v2 identifier registry.
+  Native protocol adapters still notify importers and manage child surfaces.
 - Next action: move committed viewport geometry and its pending updates
   into Rust while keeping compositor geometry and protocol adapters live.
 
@@ -540,7 +542,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.31% |
+| Mutter core and backends | 7.36% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

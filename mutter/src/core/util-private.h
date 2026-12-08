@@ -34,9 +34,6 @@
 
 void     meta_set_verbose (gboolean setting);
 
-char *   meta_generate_random_id (GRand *rand,
-                                  int    length);
-
 void meta_init_debug_utils (void);
 
 static inline int64_t

@@ -37,6 +37,7 @@ jobs:
                 src/core/meta-launch-context.c src/core/meta-window-config-private.h src/core/meta-window-config.c \
                 src/core/meta-workspace-manager-private.h src/core/meta-workspace-manager.c \
                 src/core/place.c src/core/stack.c src/core/startup-notification.c \
+                src/core/util-private.h src/core/util.c \
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
                 src/core/workspace-private.h src/core/workspace.c \
                 src/tests/meta-test-utils.c src/tests/native-kms-cursor-hotplug.c \
@@ -47,7 +48,8 @@ jobs:
                 src/wayland/meta-wayland-idle-inhibit.c src/wayland/meta-wayland-pointer-constraints.c \
                 src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-shell-surface.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
-                src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-viewporter.c src/wayland/meta-wayland-xdg-shell.c \
+                src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-viewporter.c \
+                src/wayland/meta-wayland-xdg-foreign.c src/wayland/meta-wayland-xdg-shell.c \
                 src/wayland/meta-wayland.c src/wayland/meta-window-wayland.c src/wayland/meta-window-wayland.h \
                 src/wayland/meta-window-xwayland.c \
                 src/wayland/meta-xwayland-dnd.c src/wayland/meta-xwayland-grab-keyboard.c \
@@ -102,6 +104,7 @@ jobs:
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
             checks/wayland-suspend-observation-parity.rs \
             checks/wayland-idle-inhibition-parity.rs mutter/src/wayland/idle-inhibition.rs \
+            checks/wayland-xdg-foreign-parity.rs mutter/src/wayland/xdg-foreign-exports.rs \
             checks/window-dispatch-parity.rs \
             checks/startup-sequence-parity.rs checks/startup-sequence-state-parity.rs \
             checks/sticky-focus-parity.rs \
@@ -262,7 +265,7 @@ jobs:
             focus-activation focus-appearance focus-selection fractional-scale gtk-shell-resources gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition startup-sequence sticky-focus viewport \
             wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-configure-queue wayland-configure-snapshots \
-            wayland-idle-inhibition wayland-output-snapshot wayland-suspend-observation \
+            wayland-idle-inhibition wayland-output-snapshot wayland-suspend-observation wayland-xdg-foreign \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
@@ -336,7 +339,8 @@ jobs:
               monitors-changed-position interactive-move drag-tile-preview keyboard-resize partially-maximized tiling \
               strut-changes strut-monitor-changes unfullscreen-strut-change drag-workarea-invalidation \
               xwayland-resize-work-area restore-cross-monitor \
-              client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale wayland-xdg-toplevel-tag \
+              client-resize-respect-constraints external-constraint window-config interactive-resize-mixed-scale \
+              wayland-xdg-foreign wayland-xdg-toplevel-tag \
               wayland-fullscreen wayland-fractional-scale wayland-stable-rounding wayland-idle-inhibit \
               wayland-xdg-shell wayland-subsurface viewport-tests wayland-x11-interop xwayland || status=1
             WAYLAND_DEBUG=client meson test --no-rebuild -C "build/$tree" --print-errorlogs \
