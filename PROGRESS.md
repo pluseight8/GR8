@@ -508,6 +508,9 @@
   Native XCB still validates the properties and supplies the transient walk.
 - Rust dispatches Wayland window activation and retains the window and
   startup sequence through workspace and focus effects and completion.
+- Rust dispatches GTK Wayland launch, startup completion and focus
+  requests. The archive comparison and the paired launch/completion wire
+  probe await hosted verification.
 - Next action: move the deferred Wayland activation queue and the protocol
   token registry into Rust while keeping resource adapters native.
 
@@ -516,7 +519,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.77% |
+| Mutter core and backends | 6.81% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -163,6 +163,115 @@ gtk_surface_present (struct wl_client   *client,
                              META_CLIENT_TYPE_APPLICATION, NULL);
 }
 
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (MetaDisplay, g_object_unref)
+
+typedef struct
+{
+  MetaStartupSequence * (* lookup) (MetaDisplay *, const char *);
+  int (* workspace) (MetaStartupSequence *);
+  uint64_t (* timestamp) (MetaStartupSequence *);
+  void (* complete) (MetaStartupSequence *);
+  void (* remove) (MetaDisplay *, MetaStartupSequence *);
+  gboolean (* can_activate) (MetaWindow *);
+  void (* change_workspace) (MetaWindow *, int, gboolean);
+  void (* activate) (MetaWindow *, uint32_t);
+  void (* demand_attention) (MetaWindow *);
+  void (* warn_duplicate) (const char *);
+  uint32_t (* roundtrip) (MetaDisplay *);
+  MetaStartupSequence * (* create) (MetaDisplay *, const char *, uint64_t);
+  void (* add) (MetaDisplay *, MetaStartupSequence *);
+} Gr8GtkStartupServices;
+
+#pragma GCC visibility push(hidden)
+void gr8_gtk_shell_request_focus (MetaDisplay                 *display,
+                                  MetaWindow                  *window,
+                                  const char                  *id,
+                                  const Gr8GtkStartupServices *services);
+void gr8_gtk_shell_set_startup_id (MetaDisplay                 *display,
+                                   const char                  *id,
+                                   const Gr8GtkStartupServices *services);
+void gr8_gtk_shell_notify_launch (MetaDisplay                 *display,
+                                  const char                  *id,
+                                  const Gr8GtkStartupServices *services);
+#pragma GCC visibility pop
+
+static MetaStartupSequence *
+lookup_gtk_startup (MetaDisplay *display,
+                    const char  *id)
+{
+  if (!display->startup_notification)
+    return NULL;
+
+  return meta_startup_notification_lookup_sequence (display->startup_notification, id);
+}
+
+static void
+remove_gtk_startup (MetaDisplay         *display,
+                    MetaStartupSequence *sequence)
+{
+  if (display->startup_notification)
+    meta_startup_notification_remove_sequence (display->startup_notification, sequence);
+}
+
+static gboolean
+can_activate_gtk_window (MetaWindow *window)
+{
+  return window->display->closing == 0 && !window->unmanaging;
+}
+
+static void
+activate_gtk_window (MetaWindow *window,
+                     uint32_t    timestamp)
+{
+  meta_window_activate_full (window, timestamp,
+                             META_CLIENT_TYPE_APPLICATION, NULL);
+}
+
+static void
+warn_duplicate_gtk_launch (const char *id)
+{
+  g_warning ("Naughty client notified launch with duplicate startup_id '%s'", id);
+}
+
+static MetaStartupSequence *
+create_gtk_startup (MetaDisplay *display,
+                    const char  *id,
+                    uint64_t     timestamp)
+{
+  if (display->closing != 0 || !display->startup_notification)
+    return NULL;
+
+  return g_object_new (META_TYPE_STARTUP_SEQUENCE,
+                       "display", display,
+                       "id", id,
+                       "timestamp", timestamp,
+                       NULL);
+}
+
+static void
+add_gtk_startup (MetaDisplay         *display,
+                 MetaStartupSequence *sequence)
+{
+  if (display->startup_notification)
+    meta_startup_notification_add_sequence (display->startup_notification, sequence);
+}
+
+static const Gr8GtkStartupServices gtk_startup_services = {
+  .lookup = lookup_gtk_startup,
+  .workspace = meta_startup_sequence_get_workspace,
+  .timestamp = meta_startup_sequence_get_timestamp,
+  .complete = meta_startup_sequence_complete,
+  .remove = remove_gtk_startup,
+  .can_activate = can_activate_gtk_window,
+  .change_workspace = meta_window_change_workspace_by_index,
+  .activate = activate_gtk_window,
+  .demand_attention = meta_window_set_demands_attention,
+  .warn_duplicate = warn_duplicate_gtk_launch,
+  .roundtrip = meta_display_get_current_time_roundtrip,
+  .create = create_gtk_startup,
+  .add = add_gtk_startup,
+};
+
 static void
 gtk_surface_request_focus (struct wl_client   *client,
                            struct wl_resource *resource,
@@ -171,45 +280,22 @@ gtk_surface_request_focus (struct wl_client   *client,
   MetaWaylandGtkSurface *gtk_surface = wl_resource_get_user_data (resource);
   MetaWaylandSurface *surface = gtk_surface->surface;
   MetaContext *context;
-  MetaDisplay *display;
-  MetaStartupSequence *sequence = NULL;
-  MetaWindow *window;
+  g_autoptr (MetaDisplay) display = NULL;
+  g_autoptr (MetaWindow) window = NULL;
+  MetaWindow *target;
 
   if (!surface)
     return;
 
-  window = meta_wayland_surface_get_window (surface);
-  if (!window)
+  target = meta_wayland_surface_get_window (surface);
+  if (!target)
     return;
 
   context = meta_wayland_compositor_get_context (surface->compositor);
-  display = meta_context_get_display (context);
-
-  if (startup_id)
-    sequence = meta_startup_notification_lookup_sequence (display->startup_notification,
-                                                          startup_id);
-
-  if (sequence)
-    {
-      uint32_t timestamp;
-      int32_t workspace_idx;
-
-      workspace_idx = meta_startup_sequence_get_workspace (sequence);
-      timestamp = meta_startup_sequence_get_timestamp (sequence);
-
-      meta_startup_sequence_complete (sequence);
-      meta_startup_notification_remove_sequence (display->startup_notification,
-                                                 sequence);
-      if (workspace_idx >= 0)
-        meta_window_change_workspace_by_index (window, workspace_idx, TRUE);
-
-      meta_window_activate_full (window, timestamp,
-                                 META_CLIENT_TYPE_APPLICATION, NULL);
-    }
-  else
-    {
-      meta_window_set_demands_attention (window);
-    }
+  window = g_object_ref (target);
+  display = g_object_ref (meta_context_get_display (context));
+  gr8_gtk_shell_request_focus (display, window, startup_id,
+                               &gtk_startup_services);
 }
 
 static void
@@ -523,13 +609,10 @@ gtk_shell_set_startup_id (struct wl_client   *client,
   MetaWaylandGtkShell *gtk_shell = wl_resource_get_user_data (resource);
   MetaContext *context =
     meta_wayland_compositor_get_context (gtk_shell->compositor);
-  MetaDisplay *display = meta_context_get_display (context);
-  MetaStartupSequence *sequence;
+  g_autoptr (MetaDisplay) display =
+    g_object_ref (meta_context_get_display (context));
 
-  sequence = meta_startup_notification_lookup_sequence (display->startup_notification,
-                                                        startup_id);
-  if (sequence)
-    meta_startup_sequence_complete (sequence);
+  gr8_gtk_shell_set_startup_id (display, startup_id, &gtk_startup_services);
 }
 
 static void
@@ -569,29 +652,11 @@ gtk_shell_notify_launch (struct wl_client   *client,
   MetaWaylandGtkShell *gtk_shell = wl_resource_get_user_data (resource);
   MetaContext *context =
     meta_wayland_compositor_get_context (gtk_shell->compositor);
-  MetaDisplay *display = meta_context_get_display (context);
-  MetaStartupSequence *sequence;
-  uint64_t timestamp;
+  g_autoptr (MetaDisplay) display =
+    g_object_ref (meta_context_get_display (context));
+  g_autofree char *id = g_strdup (startup_id);
 
-  sequence = meta_startup_notification_lookup_sequence (display->startup_notification,
-                                                        startup_id);
-  if (sequence)
-    {
-      g_warning ("Naughty client notified launch with duplicate startup_id '%s'",
-                 startup_id);
-      return;
-    }
-
-  timestamp = meta_display_get_current_time_roundtrip (display);
-  sequence = g_object_new (META_TYPE_STARTUP_SEQUENCE,
-                           "display", display,
-                           "id", startup_id,
-                           "timestamp", timestamp,
-                           NULL);
-
-  meta_startup_notification_add_sequence (display->startup_notification,
-                                          sequence);
-  g_object_unref (sequence);
+  gr8_gtk_shell_notify_launch (display, id, &gtk_startup_services);
 }
 
 static const struct gtk_shell1_interface meta_wayland_gtk_shell_interface = {

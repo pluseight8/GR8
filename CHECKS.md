@@ -450,6 +450,18 @@ window and marks the minimized target for attention. A fresh request
 restores and focuses the target and clears attention. CI compares the
 stable client traces and retains raw logs on failure.
 
+The [GTK shell startup probe](checks/gtk-shell-startup-parity.rs) compares
+256 ordered sequences through the archived and current GTK Wayland
+handlers. It checks lookup, duplicate launches, stored workspace and time,
+completion, explicit removal, attention and activation. Three GR8-only
+cases retire the target during completion or workspace changes, or close
+the display during the launch timestamp round trip. The archived null-ID
+comparison for `set_startup_id` uses an empty registry.
+The paired Wayland client runs the existing GTK library with xdg-activation
+disabled on the client and confirms `gtk_shell1.notify_launch` and
+`gtk_shell1.set_startup_id` on the wire. The GTK-specific focus request
+is covered by the source probe.
+
 The focus selection probe checks 4,096 generated and 72 directed traces
 against the pinned workspace source. It covers click, mouse and sloppy
 policy, pointer hit testing at fractional and shared edges, ancestor
