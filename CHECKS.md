@@ -852,6 +852,13 @@ After the deadline, an independent surface requests a redraw so the
 pinned before-update path can release the timed commit. With an idle
 output, both builds missed the second feedback in the initial paired run.
 
+The fallback check uses a real GLib source and verifies its default-idle
+priority, earliest deadline, rearming after release or withdrawal, and
+disconnection while a transaction is due. It checks that frame dispatch
+can release the transaction first and that FIFO and fence blockers
+survive fallback release. A separate GR8 live run omits the independent
+redraw and compares the resulting presentation events.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the

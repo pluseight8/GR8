@@ -177,6 +177,7 @@ fn main() {
     println!(
         "512 timed transaction schedules matched Mutter 51.1; equal-time order and reentry passed"
     );
+    println!("timed fallback source deadline, frame priority, blockers and cancellation passed");
 }
 
 const HEADER: &str = r#"
@@ -350,6 +351,82 @@ static void replace_during_apply (MetaWaylandTransaction *t) {
   enqueue (active, &active->slots[3], 40);
 }
 
+static gboolean simulate_before_update (gpointer data) {
+  Fixture *f = data;
+  release_at (f, g_get_monotonic_time ());
+  return G_SOURCE_REMOVE;
+}
+
+static void verify_fallback_source (void) {
+  uint64_t events[CAPACITY];
+  Fixture *f = fixture_new (TRUE, events);
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (f->compositor);
+  GMainContext *context = g_main_context_new ();
+  GSourceFuncs funcs = { .dispatch = gr8_timed_transactions_dispatch };
+  GSource *source = g_source_new (&funcs, sizeof (GSource));
+  g_source_ref (source);
+  gr8_timed_transactions_attach (priv->timed_transactions, source, context,
+                                 f->compositor, meta_wayland_transaction_unblock_timed);
+  g_assert_cmpint (g_source_get_priority (source), ==, G_PRIORITY_DEFAULT_IDLE);
+  g_assert_cmpint (g_source_get_ready_time (source), ==, -1);
+  g_assert_false (g_main_context_iteration (context, FALSE));
+
+  int64_t now = g_get_monotonic_time ();
+  int64_t future = now + 60 * G_USEC_PER_SEC;
+  enqueue (f, &f->slots[0], future);
+  enqueue (f, &f->slots[1], future + 1);
+  enqueue (f, &f->slots[1], now - 1);
+  g_assert_cmpint (g_source_get_ready_time (source), ==, future);
+  enqueue (f, &f->slots[2], future - 1);
+  g_assert_cmpint (g_source_get_ready_time (source), ==, future - 1);
+  meta_wayland_compositor_remove_timed_transaction (f->compositor, &f->slots[2]);
+  g_assert_cmpint (g_source_get_ready_time (source), ==, future);
+  meta_wayland_compositor_remove_timed_transaction (f->compositor, &f->slots[0]);
+  g_assert_cmpint (g_source_get_ready_time (source), ==, future + 1);
+
+  enqueue (f, &f->slots[3], now - 1);
+  enqueue (f, &f->slots[4], now - 1);
+  f->surfaces[3].fifo_barrier = TRUE;
+  set_fence (&f->slots[4], TRUE);
+  g_assert_true (g_main_context_iteration (context, FALSE));
+  g_assert_cmpuint (f->count, ==, 2);
+  g_assert_cmpuint (events[0], ==, ((uint64_t) BLOCKED << 32) | 4);
+  g_assert_cmpuint (events[1], ==, ((uint64_t) BLOCKED << 32) | 3);
+  g_assert_false (is_waiting (f, &f->slots[3]));
+  g_assert_false (is_waiting (f, &f->slots[4]));
+  g_assert_cmpint (g_source_get_ready_time (source), ==, future + 1);
+  g_assert_false (g_main_context_iteration (context, FALSE));
+  f->surfaces[3].fifo_barrier = FALSE;
+  set_fence (&f->slots[4], FALSE);
+  meta_wayland_transaction_maybe_apply (&f->slots[3]);
+  meta_wayland_transaction_maybe_apply (&f->slots[4]);
+  g_assert_cmpuint (events[2], ==, ((uint64_t) APPLY << 32) | 3);
+  g_assert_cmpuint (events[3], ==, ((uint64_t) APPLY << 32) | 4);
+
+  meta_wayland_compositor_remove_timed_transaction (f->compositor, &f->slots[1]);
+  enqueue (f, &f->slots[5], now - 1);
+  GSource *frame = g_idle_source_new ();
+  g_source_set_priority (frame, G_PRIORITY_DEFAULT);
+  g_source_set_callback (frame, simulate_before_update, f, NULL);
+  g_source_attach (frame, context);
+  g_source_unref (frame);
+  g_assert_true (g_main_context_iteration (context, FALSE));
+  g_assert_cmpuint (events[4], ==, ((uint64_t) APPLY << 32) | 5);
+  g_assert_cmpuint (events[5], ==, ((uint64_t) RELEASED << 32) | 1);
+  g_assert_cmpint (g_source_get_ready_time (source), ==, -1);
+  g_assert_false (g_main_context_iteration (context, FALSE));
+
+  enqueue (f, &f->slots[6], now - 1);
+  gr8_timed_transactions_detach (priv->timed_transactions);
+  g_assert_true (g_source_is_destroyed (source));
+  g_assert_true (is_waiting (f, &f->slots[6]));
+  g_assert_false (g_main_context_iteration (context, FALSE));
+  g_source_unref (source);
+  g_main_context_unref (context);
+  fixture_free (f);
+}
+
 void verify_directed (void) {
   uint64_t events[CAPACITY];
   for (guint port = 0; port < 2; port++) {
@@ -391,5 +468,6 @@ void verify_directed (void) {
   release_at (f, 80);
   g_assert_cmpuint (events[3], ==, ((uint64_t) APPLY << 32) | 2);
   fixture_free (f);
+  verify_fallback_source ();
 }
 "#;

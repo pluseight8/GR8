@@ -565,9 +565,9 @@
 - Rust owns deferred XWayland surface associations and the exact lifetime
   of their unmanaged observers. Native XWayland performs role and focus
   effects.
-- Rust owns timed transaction membership, ordering and deadlines. It
-  detaches due entries before native apply. The maintained deadline
-  fallback source remains a separate upstream integration.
+- Rust owns timed transaction membership, ordering and deadlines. A
+  default-idle fallback source releases due entries when stage updates
+  stop, including commits without a frame clock.
 - The next slice is committed Wayland transaction membership and the
   transaction handoff between a surface and its dependents.
 
@@ -576,7 +576,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.21% |
+| Mutter core and backends | 8.26% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

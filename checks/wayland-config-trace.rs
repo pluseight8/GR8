@@ -852,7 +852,9 @@ fn run_presentation_probe() -> TestResult {
             fifo.set_barrier();
             None
         } else {
-            redraw = Some(create_timing_redraw()?);
+            if env::var_os("GR8_PRESENTATION_TIMING_FALLBACK").is_none() {
+                redraw = Some(create_timing_redraw()?);
+            }
             fifo.wait_barrier();
             let target_us = u64::try_from(gtk::glib::monotonic_time())? + 350_000;
             let seconds = target_us / 1_000_000;

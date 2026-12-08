@@ -402,6 +402,15 @@ frame_callback_source_new (MetaWaylandCompositor *compositor,
 #pragma GCC visibility push(hidden)
 Gr8TimedTransactions * gr8_timed_transactions_new (void);
 void gr8_timed_transactions_free (Gr8TimedTransactions *queue);
+void gr8_timed_transactions_attach (Gr8TimedTransactions *queue,
+                                    GSource              *source,
+                                    GMainContext         *context,
+                                    MetaWaylandCompositor *compositor,
+                                    void (* release) (MetaWaylandTransaction *));
+void gr8_timed_transactions_detach (Gr8TimedTransactions *queue);
+gboolean gr8_timed_transactions_dispatch (GSource     *source,
+                                          GSourceFunc  callback,
+                                          gpointer     data);
 void gr8_timed_transactions_add (Gr8TimedTransactions   *queue,
                                  MetaWaylandTransaction *transaction,
                                  int64_t                 deadline);
@@ -413,6 +422,12 @@ gboolean gr8_timed_transactions_release (Gr8TimedTransactions *queue,
                                          int64_t               deadline,
                                          void (* release) (MetaWaylandTransaction *));
 #pragma GCC visibility pop
+
+G_STATIC_ASSERT (G_PRIORITY_DEFAULT_IDLE == 200);
+
+static GSourceFuncs timed_transactions_source_funcs = {
+  .dispatch = gr8_timed_transactions_dispatch,
+};
 
 static gboolean
 clear_time_constraints_for_transactions (MetaWaylandCompositor *compositor,
@@ -827,6 +842,8 @@ meta_wayland_compositor_finalize (GObject *object)
   MetaBackend *backend = meta_context_get_backend (compositor->context);
   ClutterActor *stage = meta_backend_get_stage (backend);
 
+  gr8_timed_transactions_detach (priv->timed_transactions);
+
   meta_wayland_xdg_foreign_finalize (compositor);
   meta_wayland_xdg_session_management_finalize (compositor);
   meta_wayland_activation_finalize (compositor);
@@ -971,6 +988,7 @@ meta_wayland_compositor_new (MetaContext *context)
   ClutterActor *stage = meta_backend_get_stage (backend);
   g_autoptr (GMainContext) main_context = NULL;
   MetaWaylandCompositor *compositor;
+  MetaWaylandCompositorPrivate *priv;
   GSource *wayland_event_source;
 #ifdef HAVE_XWAYLAND
   MetaX11DisplayPolicy x11_display_policy;
@@ -1000,6 +1018,13 @@ meta_wayland_compositor_new (MetaContext *context)
   g_source_attach (wayland_event_source, main_context);
   compositor->source = wayland_event_source;
   g_source_unref (wayland_event_source);
+
+  priv = meta_wayland_compositor_get_instance_private (compositor);
+  gr8_timed_transactions_attach (priv->timed_transactions,
+                                 g_source_new (&timed_transactions_source_funcs,
+                                               sizeof (GSource)),
+                                 main_context, compositor,
+                                 meta_wayland_transaction_unblock_timed);
 
   g_signal_connect (stage, "before-update",
                     G_CALLBACK (on_before_update), compositor);

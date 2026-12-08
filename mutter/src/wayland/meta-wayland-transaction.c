@@ -442,6 +442,7 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
   unsigned int num_placement_states = 0;
   int i;
   gint64 max_time_us = 0;
+  gboolean has_time_constraint;
   MetaWaylandSurface *max_time_surface = NULL;
   ClutterFrameClock *frame_clock = NULL;
 
@@ -487,19 +488,10 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
                                                        placement_state);
     }
 
-  /* If we have a time constraint, we always defer application until just before the
-   * appropriate frame clock tick.
-   */
-  if (max_time_us > g_get_monotonic_time ())
+  has_time_constraint = max_time_us > g_get_monotonic_time ();
+  if (has_time_constraint)
     {
-      MetaSurfaceActor *actor;
-
-      /* When the surface has no role assigned yet, it doesn't have an actor.
-       * Ideally we would still manage to schedule the commits, but for now we
-       * just ignore the time constraint.
-       * See: https://gitlab.gnome.org/GNOME/mutter/-/issues/4108
-       */
-      actor = meta_wayland_surface_get_actor (max_time_surface);
+      MetaSurfaceActor *actor = meta_wayland_surface_get_actor (max_time_surface);
       if (actor)
         frame_clock = clutter_actor_pick_frame_clock (CLUTTER_ACTOR (actor), NULL);
     }
@@ -528,11 +520,12 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
       surface->transaction.last_committed = transaction;
     }
 
-  if (frame_clock)
+  if (has_time_constraint)
     {
       meta_wayland_compositor_add_timed_transaction (transaction->compositor,
                                                      transaction, max_time_us);
-      clutter_frame_clock_add_future_time (frame_clock, max_time_us);
+      if (frame_clock)
+        clutter_frame_clock_add_future_time (frame_clock, max_time_us);
     }
   else if (maybe_apply)
     meta_wayland_transaction_maybe_apply (transaction);
