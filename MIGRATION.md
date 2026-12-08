@@ -780,6 +780,14 @@ The shutdown drain suppresses new application attempts. Native code
 still checks FIFO and buffer readiness and applies the
 surface payloads in the inherited order.
 
+Rust dispatches hierarchy preparation, surface application and reverse
+child synchronization for each committed Wayland transaction. It sorts
+the prepared surface snapshot with the inherited comparator and the same
+libc `qsort`, since the original comparisons do not give a total order.
+The native hooks apply the surface payloads and publish queue successors.
+The archived application path matches maintained `gnome-51` at
+`a9b9d117e9`.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1491,7 +1499,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 21363 | 220022 | 8.85% |
+| Mutter core and backends | 21477 | 219994 | 8.89% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

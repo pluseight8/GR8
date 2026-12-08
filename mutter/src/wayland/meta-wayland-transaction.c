@@ -51,6 +51,14 @@ void gr8_committed_transactions_dispatch (Gr8CommittedTransactions *owner,
                                            void (* apply) (MetaWaylandTransaction *, Gr8TransactionCandidates *));
 void gr8_committed_transactions_add_successor (Gr8TransactionCandidates *candidates,
                                                 MetaWaylandTransaction *transaction);
+MetaWaylandSurface * gr8_transaction_surface_parent (MetaWaylandSurface *surface);
+void gr8_wayland_transaction_apply (MetaWaylandTransaction   *transaction,
+                                      Gr8TransactionCandidates *candidates,
+                                      MetaWaylandSurface      **surfaces,
+                                      unsigned int              count,
+                                      void (* prepare) (MetaWaylandTransaction *, MetaWaylandSurface *),
+                                      gboolean (* apply) (MetaWaylandTransaction *, Gr8TransactionCandidates *, MetaWaylandSurface *),
+                                      void (* synchronize) (MetaWaylandSurface *));
 #pragma GCC visibility pop
 
 static void free_transaction (MetaWaylandTransaction *transaction,
@@ -141,47 +149,43 @@ meta_wayland_transaction_apply_subsurface_position (MetaWaylandSurface          
   surface->sub.y = entry->y;
 }
 
-static gboolean
-is_ancestor (MetaWaylandSurface *candidate,
-             MetaWaylandSurface *reference)
+MetaWaylandSurface *
+gr8_transaction_surface_parent (MetaWaylandSurface *surface)
 {
-  MetaWaylandSurface *ancestor;
-
-  for (ancestor = reference->applied_state.parent;
-       ancestor;
-       ancestor = ancestor->applied_state.parent)
-    {
-      if (ancestor == candidate)
-        return TRUE;
-    }
-
-  return FALSE;
+  return surface->applied_state.parent;
 }
 
-static int
-meta_wayland_transaction_compare (const void *key1,
-                                  const void *key2)
+static void
+prepare_transaction_surface (MetaWaylandTransaction *transaction,
+                             MetaWaylandSurface     *surface)
 {
-  MetaWaylandSurface *surface1 = *(MetaWaylandSurface **) key1;
-  MetaWaylandSurface *surface2 = *(MetaWaylandSurface **) key2;
+  MetaWaylandTransactionEntry *entry =
+    meta_wayland_transaction_get_entry (transaction, surface);
 
-  /* Order of siblings doesn't matter */
-  if (surface1->applied_state.parent == surface2->applied_state.parent)
-    return 0;
+  meta_wayland_transaction_apply_subsurface_position (surface, entry);
+  if (entry->state)
+    meta_wayland_surface_apply_placement_ops (surface, entry->state);
+}
 
-  /* Ancestor surfaces come before descendant surfaces */
-  if (is_ancestor (surface1, surface2))
-    return 1;
+static gboolean
+apply_transaction_surface (MetaWaylandTransaction   *transaction,
+                           Gr8TransactionCandidates *candidates,
+                           MetaWaylandSurface       *surface)
+{
+  MetaWaylandTransactionEntry *entry =
+    meta_wayland_transaction_get_entry (transaction, surface);
+  MetaWaylandSurfaceState *state = entry->state;
+  MetaWaylandTransaction *next_transaction;
 
-  if (is_ancestor (surface2, surface1))
-    return -1;
+  if (state)
+    meta_wayland_surface_apply_state (surface, state);
 
-  /*
-   * Order unrelated surfaces by their toplevel surface pointer values, to
-   * prevent unrelated surfaces from getting mixed between siblings
-   */
-  return (meta_wayland_surface_get_toplevel (surface1) <
-          meta_wayland_surface_get_toplevel (surface2)) ? -1 : 1;
+  next_transaction =
+    gr8_surface_transactions_advance (surface->transaction_queue, transaction);
+  if (next_transaction)
+    gr8_committed_transactions_add_successor (candidates, next_transaction);
+
+  return state != NULL;
 }
 
 static void
@@ -189,60 +193,19 @@ meta_wayland_transaction_apply (MetaWaylandTransaction   *transaction,
                                 Gr8TransactionCandidates *candidates)
 {
   g_autofree MetaWaylandSurface **surfaces = NULL;
-  g_autofree MetaWaylandSurfaceState **states = NULL;
-  unsigned int num_surfaces;
-  MetaWaylandSurface *surface;
-  MetaWaylandTransactionEntry *entry;
-  int i;
 
-  if (g_hash_table_size (transaction->entries) == 0)
-    goto free;
-
-  surfaces = (MetaWaylandSurface **)
-    g_hash_table_get_keys_as_array (transaction->entries, &num_surfaces);
-  states = g_new (MetaWaylandSurfaceState *, num_surfaces);
-
-  /* Apply sub-surface states to ensure output surface hierarchy is up to date */
-  for (i = 0; i < num_surfaces; i++)
+  if (g_hash_table_size (transaction->entries) > 0)
     {
-      surface = surfaces[i];
-      entry = meta_wayland_transaction_get_entry (transaction, surface);
-      meta_wayland_transaction_apply_subsurface_position (surface, entry);
+      unsigned int num_surfaces;
 
-      if (entry->state)
-        meta_wayland_surface_apply_placement_ops (surface, entry->state);
+      surfaces = (MetaWaylandSurface **)
+        g_hash_table_get_keys_as_array (transaction->entries, &num_surfaces);
+      gr8_wayland_transaction_apply (transaction, candidates, surfaces,
+                                      num_surfaces, prepare_transaction_surface,
+                                      apply_transaction_surface,
+                                      meta_wayland_transaction_sync_child_states);
     }
 
-  /* Sort surfaces from ancestors to descendants */
-  qsort (surfaces, num_surfaces, sizeof (MetaWaylandSurface *),
-         meta_wayland_transaction_compare);
-
-  /* Apply states from ancestors to descendants */
-  for (i = 0; i < num_surfaces; i++)
-    {
-      MetaWaylandTransaction *next_transaction;
-
-      surface = surfaces[i];
-      entry = meta_wayland_transaction_get_entry (transaction, surface);
-
-      states[i] = entry->state;
-      if (entry->state)
-        meta_wayland_surface_apply_state (surface, entry->state);
-
-      next_transaction =
-        gr8_surface_transactions_advance (surface->transaction_queue, transaction);
-      if (next_transaction)
-        gr8_committed_transactions_add_successor (candidates, next_transaction);
-    }
-
-  /* Synchronize child states from descendants to ancestors */
-  for (i = num_surfaces - 1; i >= 0; i--)
-    {
-      if (states[i])
-        meta_wayland_transaction_sync_child_states (surfaces[i]);
-    }
-
-free:
   free_transaction (transaction, FALSE);
 }
 
