@@ -576,6 +576,10 @@
   and FIFO shutdown. Shutdown detaches each entry before native retirement.
 - Rust dispatches transaction successors in commit order and checks
   exact registrations around native readiness and application effects.
+- Rust runs the hierarchy, application and child synchronization phases
+  for committed Wayland transactions. The archived application-order
+  probe uses the original comparator, shared libc sort and native effect
+  stubs.
 - Rust owns pending Wayland FIFO and commit timestamps, including
   request validation and the maintained timestamp reset and merge fix.
 - FIFO publication requires a current actor frame clock, matching the
@@ -615,7 +619,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.89% |
+| Mutter core and backends | 8.93% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

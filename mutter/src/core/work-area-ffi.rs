@@ -49,6 +49,8 @@ mod timed_transactions;
 mod surface_transactions;
 #[path = "../wayland/subsurface-commit.rs"]
 mod subsurface_commit;
+#[path = "../wayland/transaction-apply-order.rs"]
+mod transaction_apply_order;
 #[path = "../wayland/transaction-buffer-sources.rs"]
 mod transaction_buffer_sources;
 #[path = "../wayland/committed-transactions.rs"]
