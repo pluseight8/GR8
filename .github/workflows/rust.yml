@@ -73,7 +73,7 @@ jobs:
             checks/placement-parity.rs checks/pointer-rest-parity.rs checks/window-dispatch-parity.rs \
             checks/sticky-focus-parity.rs \
             checks/window-geometry-parity.rs checks/workspace-layout-parity.rs \
-            checks/window-restore-ownership-parity.rs \
+            checks/window-icon-geometry-parity.rs checks/window-restore-ownership-parity.rs \
             checks/workspace-lifecycle-parity.rs checks/workspace-lifecycle-signals.rs \
             checks/workspace-membership-parity.rs checks/workspace-membership-signals.rs \
             checks/workspace-switch-parity.rs checks/workspace-switch-signals.rs checks/xwayland-geometry.rs
@@ -187,7 +187,7 @@ jobs:
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry focus-activation focus-appearance focus-selection \
             modal-focus monitor-selection placement pointer-rest sticky-focus \
-            window-state window-dispatch window-geometry window-restore-ownership \
+            window-state window-dispatch window-geometry window-icon-geometry window-restore-ownership \
             workspace-layout workspace-lifecycle; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
@@ -378,8 +378,10 @@ jobs:
               for mode in normal signal cross-signal blur destroy \
                 workspace-normal workspace-nested workspace-remove workspace-destroy \
                 membership-normal membership-removed membership-added membership-changed membership-destroy membership-generated \
-                tile-partner; do
+                tile-partner icon-geometry; do
+                if [[ "$mode" == icon-geometry && "$backend" == wayland ]]; then continue; fi
                 rm -f /run/test/gr8-focus-ready /run/test/gr8-focus-finished
+                rm -f /run/test/gr8-icon-ready-*
                 rm -f /run/test/wayland-0 /run/test/wayland-0.lock /run/test/.mutter-Xwaylandauth.*
                 timeout 30 dbus-run-session -- bash -s -- "$tree" "$mode" "$backend" <<'SESSION' || status=1
           set -euo pipefail
@@ -410,6 +412,9 @@ jobs:
             sleep .1
           done
           test -S /run/test/wayland-0
+          if [[ "$2" == icon-geometry ]]; then
+            gdbus wait --session --timeout 8 org.gnome.Mutter.RemoteDesktop
+          fi
           if [[ "$3" == wayland ]]; then
             client=build/focus-client/debug/examples/wayland-config-trace
           else
@@ -434,6 +439,10 @@ jobs:
             if [[ "$1" == original ]]; then stale=true; fi
             grep -Fxq "tile partner after inactive close stale=$stale" "$log-observer.log"
           fi
+          if [[ "$2" == icon-geometry ]]; then
+            grep '^icon geometry ' "$log-observer.log" > "$log-icon.log"
+            test "$(wc -l < "$log-icon.log")" -eq 4
+          fi
           SESSION
               done
             done
@@ -441,6 +450,7 @@ jobs:
           build/probe-focus-reentry || status=1
           build/probe-workspace-switch || status=1
           build/probe-workspace-membership || status=1
+          diff -u build/focus-reentry/{original,mutter}/xwayland-icon-geometry-icon.log || status=1
           exit "$status"
       - name: Validate constraint freshness across workspace changes
         env:
