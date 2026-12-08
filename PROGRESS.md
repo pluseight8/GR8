@@ -554,6 +554,8 @@
 - Rust owns presentation feedback scheduled by stage view and frame.
   The queue detaches due records before native effects and cancels
   stale delivery after a monitor reset.
+- Rust owns the compositor frame-callback surface registry and dispatch
+  order. Native stage-view sources keep their frame deadline scheduling.
 - Next action: migrate the pre-paint presentation surface collection
   and its teardown observation.
 
@@ -562,7 +564,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.94% |
+| Mutter core and backends | 7.98% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

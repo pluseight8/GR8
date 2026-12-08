@@ -92,12 +92,15 @@ static guint signals[N_SIGNALS];
 
 static char *_display_name_override;
 
+typedef struct _Gr8FrameCallbackSurfaces Gr8FrameCallbackSurfaces;
+
 typedef struct _MetaWaylandCompositorPrivate
 {
   gboolean is_wayland_egl_display_bound;
 
   MetaWaylandFilterManager *filter_manager;
   GHashTable *frame_callback_sources;
+  Gr8FrameCallbackSurfaces *frame_callback_surfaces;
 } MetaWaylandCompositorPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaWaylandCompositor, meta_wayland_compositor,
@@ -178,45 +181,53 @@ wayland_event_source_new (struct wl_display *display)
   return &wayland_source->source;
 }
 
+#pragma GCC visibility push(hidden)
+Gr8FrameCallbackSurfaces * gr8_frame_callback_surfaces_new (void);
+void gr8_frame_callback_surfaces_free (const Gr8FrameCallbackSurfaces *surfaces);
+void gr8_frame_callback_surfaces_add (const Gr8FrameCallbackSurfaces *surfaces,
+                                      MetaWaylandSurface             *surface);
+void gr8_frame_callback_surfaces_remove (const Gr8FrameCallbackSurfaces *surfaces,
+                                         MetaWaylandSurface             *surface);
+void gr8_frame_callback_surfaces_emit (const Gr8FrameCallbackSurfaces *surfaces,
+                                       ClutterStageView               *stage_view,
+                                       uint32_t                        timestamp_ms,
+                                       gboolean (* is_ready) (MetaWaylandSurface *,
+                                                              ClutterStageView *),
+                                       void (* emit) (MetaWaylandSurface *, uint32_t));
+#pragma GCC visibility pop
+
+static gboolean
+surface_has_frame_callbacks_for_view (MetaWaylandSurface *surface,
+                                      ClutterStageView   *stage_view)
+{
+  MetaSurfaceActor *actor = meta_wayland_surface_get_actor (surface);
+
+  return actor &&
+         (meta_wayland_surface_flush_frame_callbacks (surface) ||
+          meta_surface_actor_wayland_is_view_primary (actor, stage_view));
+}
+
+static void
+emit_surface_frame_callbacks (MetaWaylandSurface *surface,
+                              uint32_t            timestamp_ms)
+{
+  meta_wayland_actor_surface_emit_frame_callbacks (
+    META_WAYLAND_ACTOR_SURFACE (surface->role), timestamp_ms);
+}
+
 static void
 emit_frame_callbacks_for_stage_view (MetaWaylandCompositor *compositor,
                                      ClutterStageView      *stage_view)
 {
-  GList *l;
-  int64_t now_us;
+  g_autoptr (MetaWaylandCompositor) held_compositor = g_object_ref (compositor);
+  g_autoptr (ClutterStageView) held_view = g_object_ref (stage_view);
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (held_compositor);
 
-  now_us = g_get_monotonic_time ();
-
-  l = compositor->frame_callback_surfaces;
-  while (l)
-    {
-      GList *l_cur = l;
-      MetaWaylandSurface *surface = l->data;
-      MetaSurfaceActor *actor;
-      MetaWaylandActorSurface *actor_surface;
-      gboolean should_flush_frame_callbacks;
-
-      l = l->next;
-
-      actor = meta_wayland_surface_get_actor (surface);
-      if (!actor)
-        continue;
-
-      should_flush_frame_callbacks =
-        meta_wayland_surface_flush_frame_callbacks (surface);
-
-      if (!should_flush_frame_callbacks &&
-          !meta_surface_actor_wayland_is_view_primary (actor,
-                                                       stage_view))
-        continue;
-
-      actor_surface = META_WAYLAND_ACTOR_SURFACE (surface->role);
-      meta_wayland_actor_surface_emit_frame_callbacks (actor_surface,
-                                                       now_us / 1000);
-
-      compositor->frame_callback_surfaces =
-        g_list_delete_link (compositor->frame_callback_surfaces, l_cur);
-    }
+  gr8_frame_callback_surfaces_emit (priv->frame_callback_surfaces,
+                                     held_view, g_get_monotonic_time () / 1000,
+                                     surface_has_frame_callbacks_for_view,
+                                     emit_surface_frame_callbacks);
 }
 
 static gboolean
@@ -593,19 +604,22 @@ void
 meta_wayland_compositor_add_frame_callback_surface (MetaWaylandCompositor *compositor,
                                                     MetaWaylandSurface    *surface)
 {
-  if (g_list_find (compositor->frame_callback_surfaces, surface))
-    return;
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (compositor);
 
-  compositor->frame_callback_surfaces =
-    g_list_prepend (compositor->frame_callback_surfaces, surface);
+  if (priv->frame_callback_surfaces)
+    gr8_frame_callback_surfaces_add (priv->frame_callback_surfaces, surface);
 }
 
 void
 meta_wayland_compositor_remove_frame_callback_surface (MetaWaylandCompositor *compositor,
                                                        MetaWaylandSurface    *surface)
 {
-  compositor->frame_callback_surfaces =
-    g_list_remove (compositor->frame_callback_surfaces, surface);
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (compositor);
+
+  if (priv->frame_callback_surfaces)
+    gr8_frame_callback_surfaces_remove (priv->frame_callback_surfaces, surface);
 }
 
 void
@@ -820,6 +834,7 @@ meta_wayland_compositor_finalize (GObject *object)
 
   g_clear_pointer (&priv->filter_manager, meta_wayland_filter_manager_free);
   g_clear_pointer (&priv->frame_callback_sources, g_hash_table_destroy);
+  g_clear_pointer (&priv->frame_callback_surfaces, gr8_frame_callback_surfaces_free);
 
   g_clear_pointer (&compositor->display_name, g_free);
   g_clear_pointer (&compositor->wayland_display, wl_display_destroy);
@@ -849,6 +864,7 @@ meta_wayland_compositor_init (MetaWaylandCompositor *compositor)
                                           &compositor->client_created_listener);
 
   priv->filter_manager = meta_wayland_filter_manager_new (compositor);
+  priv->frame_callback_surfaces = gr8_frame_callback_surfaces_new ();
   priv->frame_callback_sources =
     g_hash_table_new_full (NULL, NULL, NULL,
                            (GDestroyNotify) g_source_destroy);
