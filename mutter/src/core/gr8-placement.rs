@@ -69,6 +69,8 @@ mod xdg_toplevel_size_hints;
 mod wayland_activation_dispatch;
 #[path = "../wayland/gtk-shell-startup.rs"]
 mod gtk_shell_startup;
+#[path = "../wayland/gtk-shell-resources.rs"]
+mod gtk_shell_resources;
 #[path = "../wayland/window-geometry-scale.rs"]
 mod window_geometry_scale;
 #[path = "../wayland/fractional-scale.rs"]
