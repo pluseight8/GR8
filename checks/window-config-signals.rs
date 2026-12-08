@@ -3,6 +3,7 @@
 //! Test-only observer for the Mutter library loaded by a disposable GNOME Shell.
 
 use std::{
+    cell::Cell,
     env,
     ffi::{CStr, OsStr, c_char, c_int, c_uint, c_ulong, c_void},
     mem,
@@ -28,7 +29,7 @@ struct LibraryInfo {
     address: Object,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 struct Rect {
     x: c_int,
@@ -36,6 +37,8 @@ struct Rect {
     width: c_int,
     height: c_int,
 }
+
+type LogHandler = unsafe extern "C" fn(*const c_char, c_uint, *const c_char, Object);
 
 #[link(name = "dl")]
 unsafe extern "C" {
@@ -72,6 +75,19 @@ unsafe extern "C" {
         data: Object,
         destroy: unsafe extern "C" fn(Object),
     ) -> c_uint;
+    fn g_log_set_handler(
+        domain: *const c_char,
+        levels: c_uint,
+        handler: LogHandler,
+        data: Object,
+    ) -> c_uint;
+    fn g_log_remove_handler(domain: *const c_char, id: c_uint);
+    fn g_log_default_handler(
+        domain: *const c_char,
+        level: c_uint,
+        message: *const c_char,
+        data: Object,
+    );
     fn g_timeout_add_full(
         priority: c_int,
         interval: c_uint,
@@ -105,7 +121,10 @@ struct Mutter {
     time: unsafe extern "C" fn(Object) -> c_uint,
     move_frame: unsafe extern "C" fn(Object, c_int, c_int, c_int),
     move_resize_frame: unsafe extern "C" fn(Object, c_int, c_int, c_int, c_int, c_int),
+    move_to_monitor: unsafe extern "C" fn(Object, c_int),
     monitor: unsafe extern "C" fn(Object) -> c_int,
+    monitor_count: unsafe extern "C" fn(Object) -> c_int,
+    monitor_geometry: unsafe extern "C" fn(Object, c_int, *mut Rect),
     workspace_manager: unsafe extern "C" fn(Object) -> Object,
     active_workspace: unsafe extern "C" fn(Object) -> Object,
     workspace_at: unsafe extern "C" fn(Object, c_int) -> Object,
@@ -215,9 +234,21 @@ fn load_mutter(title_filter: &'static [u8]) -> Result<Mutter, &'static CStr> {
             c"meta_window_move_resize_frame",
             unsafe extern "C" fn(Object, c_int, c_int, c_int, c_int, c_int)
         ),
+        move_to_monitor: function!(
+            c"meta_window_move_to_monitor",
+            unsafe extern "C" fn(Object, c_int)
+        ),
         monitor: function!(
             c"meta_window_get_monitor",
             unsafe extern "C" fn(Object) -> c_int
+        ),
+        monitor_count: function!(
+            c"meta_display_get_n_monitors",
+            unsafe extern "C" fn(Object) -> c_int
+        ),
+        monitor_geometry: function!(
+            c"meta_display_get_monitor_geometry",
+            unsafe extern "C" fn(Object, c_int, *mut Rect)
         ),
         workspace_manager: function!(
             c"meta_display_get_workspace_manager",
@@ -491,6 +522,7 @@ enum GeometryMode {
     Destroy,
     Monitor,
     MonitorDestroy,
+    MonitorMoveReentry,
     External,
     ExternalResize,
     ExternalScaleUp,
@@ -514,6 +546,7 @@ impl GeometryMode {
                 "destroy" => Self::Destroy,
                 "monitor" => Self::Monitor,
                 "monitor-destroy" => Self::MonitorDestroy,
+                "monitor-move-reentry" => Self::MonitorMoveReentry,
                 "external" => Self::External,
                 "external-protocol" => Self::ExternalResize,
                 "external-scale-up" => Self::ExternalScaleUp,
@@ -533,7 +566,8 @@ impl GeometryMode {
     fn signal(self) -> Option<&'static CStr> {
         Some(match self {
             Self::ResizeNested => c"size-changed",
-            Self::External
+            Self::MonitorMoveReentry
+            | Self::External
             | Self::ExternalResize
             | Self::ExternalScaleUp
             | Self::ExternalScaleDown
@@ -688,6 +722,7 @@ unsafe fn observe_geometry(window: Object, signal: &CStr) {
                 log_geometry(api, window, "reconfigured");
             }
             GeometryMode::Compare
+            | GeometryMode::MonitorMoveReentry
             | GeometryMode::External
             | GeometryMode::ExternalResize
             | GeometryMode::ExternalScaleUp
@@ -813,6 +848,10 @@ unsafe extern "C" fn begin_geometry(window: Object) -> c_int {
             GeometryMode::Monitor | GeometryMode::MonitorDestroy => {
                 (api.move_frame)(window, 1, 1540, 350);
             }
+            GeometryMode::MonitorMoveReentry => {
+                let result = run_monitor_move_reentry(api, window);
+                complete_geometry(&result.err().unwrap_or_else(|| "ok".into()));
+            }
             _ => (api.move_frame)(window, 0, 240, 210),
         }
     }
@@ -850,6 +889,112 @@ fn complete_geometry(result: &str) {
     {
         eprintln!("geometry completion marker: {error}");
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct MonitorPlacement {
+    monitor: c_int,
+    frame: Rect,
+}
+
+struct MonitorMoveCase<'a> {
+    api: &'a Mutter,
+    window: Object,
+    workspace: Object,
+    nested: Cell<Option<MonitorPlacement>>,
+}
+
+unsafe fn read_monitor_placement(api: &Mutter, window: Object) -> MonitorPlacement {
+    let mut placement = MonitorPlacement::default();
+    // SAFETY: The timeout pins a live window and the frame output is writable.
+    unsafe {
+        (api.frame)(window, &mut placement.frame);
+        placement.monitor = (api.monitor)(window);
+    }
+    placement
+}
+
+unsafe extern "C" fn monitor_move_warning(
+    domain: *const c_char,
+    level: c_uint,
+    message: *const c_char,
+    data: Object,
+) {
+    // SAFETY: GLib supplies a NUL-terminated message and the scoped fixture
+    // stays live until the warning handler is removed.
+    let (case, text) = unsafe {
+        (
+            &*data.cast::<MonitorMoveCase<'_>>(),
+            CStr::from_ptr(message),
+        )
+    };
+    if text.to_bytes().starts_with(b"Region to merge was empty") && case.nested.get().is_none() {
+        case.nested.set(Some(MonitorPlacement::default()));
+        // SAFETY: The observer pins the window and workspace. Resetting the
+        // test strut lets the nested move build the ordinary work area.
+        unsafe {
+            (case.api.set_struts)(case.workspace, ptr::null_mut());
+            (case.api.move_to_monitor)(case.window, 2);
+            case.nested
+                .set(Some(read_monitor_placement(case.api, case.window)));
+        }
+    }
+    // SAFETY: Forward the valid GLib arguments to the default warning handler.
+    unsafe { g_log_default_handler(domain, level, message, ptr::null_mut()) };
+}
+
+unsafe fn run_monitor_move_reentry(api: &Mutter, window: Object) -> Result<(), String> {
+    // SAFETY: The timeout owns the window and runs on the isolated compositor
+    // thread. Temporary inputs survive all synchronous calls in this scope.
+    unsafe {
+        let display = (api.window_display)(window);
+        if (api.monitor_count)(display) != 3 {
+            return Err("monitor move fixture needs three virtual outputs".into());
+        }
+        let mut source = Rect::default();
+        (api.monitor_geometry)(display, 0, &mut source);
+        (api.move_frame)(window, 0, source.x + 70, source.y + 70);
+        if (api.monitor)(window) != 0 {
+            return Err("fixture window did not move to monitor 0".into());
+        }
+        let workspace = g_object_ref((api.workspace)(window));
+        let case = MonitorMoveCase {
+            api,
+            window,
+            workspace,
+            nested: Cell::new(None),
+        };
+        let mut strut = Strut {
+            rect: source,
+            side: 1 << 2,
+        };
+        let mut list = StrutList {
+            data: &mut strut,
+            next: ptr::null_mut(),
+        };
+        (api.set_struts)(workspace, &mut list);
+        let handler = g_log_set_handler(
+            c"libmutter".as_ptr(),
+            1 << 4,
+            monitor_move_warning,
+            ptr::from_ref(&case).cast_mut().cast(),
+        );
+        (api.move_to_monitor)(window, 1);
+        g_log_remove_handler(c"libmutter".as_ptr(), handler);
+        (api.set_struts)(workspace, ptr::null_mut());
+        g_object_unref(workspace);
+
+        let nested = case
+            .nested
+            .get()
+            .ok_or("work area warning was not delivered")?;
+        let final_placement = read_monitor_placement(api, window);
+        println!("monitor move nested {nested:?} after outer {final_placement:?}");
+        if nested.monitor != 2 || nested != final_placement {
+            return Err("outer request superseded the nested monitor placement".into());
+        }
+    }
+    Ok(())
 }
 
 unsafe extern "C" fn window_created(_: Object, window: Object, _: Object) {

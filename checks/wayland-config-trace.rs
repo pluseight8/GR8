@@ -503,6 +503,7 @@ fn run_geometry_probe(
         | "nested"
         | "resize-nested"
         | "monitor"
+        | "monitor-move-reentry"
         | "external"
         | "external-protocol"
         | "external-scale-up"
@@ -675,7 +676,7 @@ fn run() -> TestResult {
     let mode = env::var("GR8_WINDOW_GEOMETRY_TEST").ok();
     if let Some(scale) = mode.as_deref().and_then(initial_integer_scale) {
         integer_display_layout(scale)?;
-    } else {
+    } else if mode.as_deref() != Some("monitor-move-reentry") {
         display_layout(Some("1.25"))?;
     }
     let connection = Connection::connect_to_env()?;
