@@ -955,6 +955,9 @@ jobs:
           GR8_PRESENTATION_TRACE=1 "$workspace/build/focus-client/debug/examples/wayland-config-trace" \
             | sed -n '/^presentation /p' > "$log-presentation.log"
           test "$(wc -l < "$log-presentation.log")" -eq 3
+          GR8_SUBSURFACE_CACHE_TRACE=1 "$workspace/build/focus-client/debug/examples/wayland-config-trace" \
+            > "$log-subsurface-cache.log" 2> "$log-subsurface-cache-client.log"
+          test "$(grep -c '^subsurface ' "$log-subsurface-cache.log")" -eq 3
           if [[ "$1" == mutter ]]; then
             GR8_PRESENTATION_TRACE=1 GR8_PRESENTATION_TIMING_FALLBACK=1 \
               "$workspace/build/focus-client/debug/examples/wayland-config-trace" \
@@ -970,6 +973,8 @@ jobs:
               "build/focus-activation-live/mutter/$mode-trace.log" || status=1
             diff -u "build/focus-activation-live/original/$mode-presentation.log" \
               "build/focus-activation-live/mutter/$mode-presentation.log" || status=1
+            diff -u <(grep '^subsurface ' "build/focus-activation-live/original/$mode-subsurface-cache.log") \
+              <(grep '^subsurface ' "build/focus-activation-live/mutter/$mode-subsurface-cache.log") || status=1
           done
           diff -u build/focus-activation-live/{original,mutter}/wayland-replay-gtk-trace.log || status=1
           exit "$status"

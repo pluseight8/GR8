@@ -753,6 +753,10 @@ and Rust dispatches successors in the original commit sequence order.
 Withdrawal removes the exact queue membership before freeing the
 transaction. The surface finalizes its empty owner.
 
+The live synchronized subsurface comparison covers buffer retirement
+while merging cached commits, replacement presentation, callback order
+after the parent commit and the cached-state flush on desynchronization.
+
 Rust owns each Wayland transaction's pending buffer sources. It admits a
 single source per buffer, retains the native GSource reference, and attaches
 it to the thread-default context. Dispatch removes the exact source before
