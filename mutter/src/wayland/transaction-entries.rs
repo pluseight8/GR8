@@ -88,7 +88,7 @@ unsafe extern "C" fn gr8_transaction_entries_ensure(
 /// The caller lends a live table and storage for the count. The array is
 /// independently allocated by GLib. Its surface pointers borrow table keys.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_entries_keys(
+pub(super) unsafe extern "C" fn gr8_transaction_entries_keys(
     table: Handle,
     length: *mut c_uint,
 ) -> *mut Handle {

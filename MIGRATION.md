@@ -785,6 +785,17 @@ application sort keys preserve the inherited input order. Native
 transaction consumers borrow a read-only iterator for remaining
 protocol and buffer readiness phases.
 
+Rust prepares and publishes Wayland transactions. It inspects the initial
+surface snapshot in GLib order, expands placement dependencies after
+inspection and takes a fresh snapshot for committed links. The first
+surface with the greatest explicit deadline supplies the frame clock.
+Rust publishes the transaction and its links before registering the
+deadline or reconsidering immediate application. This retains the
+previous GR8 order, including timed commits without a frame clock from
+maintained `gnome-51`. The unpatched 51.1 path ignored those deadlines.
+Native adapters provide per-entry metadata, buffer source construction
+and compositor effects.
+
 Rust owns each Wayland transaction's pending buffer sources. It admits a
 single source per buffer, retains the native GSource reference, and attaches
 it to the thread-default context. Dispatch removes the exact source before
@@ -1532,7 +1543,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 21890 | 219985 | 9.05% |
+| Mutter core and backends | 22016 | 219992 | 9.10% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

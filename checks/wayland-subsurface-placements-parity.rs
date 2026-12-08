@@ -73,16 +73,22 @@ fn comparison_library() -> CString {
         "meta_wayland_transaction_add_placement_surfaces (",
         "legacy_visit (",
     );
-    let visit = section(
+    let ensure = section(
         &current,
         "static void\nensure_placement_surfaces (",
-        "\nvoid\nmeta_wayland_transaction_commit",
-    )
-    .replace(
-        "meta_wayland_transaction_add_placement_surfaces (",
-        "port_visit (",
-    )
-    .replace("MetaWaylandSurfaceState *state", "PortState *state");
+        "\n}\n",
+    );
+    let visit = section(
+        &current,
+        "static void\nmeta_wayland_transaction_add_placement_surfaces (",
+        "\n}\n",
+    );
+    let visit = format!("{ensure}\n}}\n{visit}\n}}")
+        .replace(
+            "meta_wayland_transaction_add_placement_surfaces (",
+            "port_visit (",
+        )
+        .replace("MetaWaylandSurfaceState *state", "PortState *state");
     let input = format!(
         "{HEADER}\n{destroy}\n{old_visit}\n{visit}\n\
          static void legacy_push (MetaWaylandSurfaceState *pending_state, MetaWaylandSubsurfacePlacementOp *op) {{\n{append}\n}}\n\
