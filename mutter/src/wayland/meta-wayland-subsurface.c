@@ -188,16 +188,10 @@ meta_wayland_subsurface_is_synchronized (MetaWaylandSurfaceRole *surface_role)
 {
   MetaWaylandSurface *surface =
     meta_wayland_surface_role_get_surface (surface_role);
-  MetaWaylandSurface *parent;
 
-  if (surface->sub.synchronous)
-    return TRUE;
-
-  parent = surface->committed_state.parent;
-  if (parent)
-    return meta_wayland_surface_is_synchronized (parent);
-
-  return TRUE;
+  return gr8_subsurface_commit_is_synchronized (&surface->sub.commit,
+                                                 surface->committed_state.parent,
+                                                 meta_wayland_surface_is_synchronized);
 }
 
 static void
@@ -451,7 +445,7 @@ wl_subsurface_set_sync (struct wl_client   *client,
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
 
-  surface->sub.synchronous = TRUE;
+  gr8_subsurface_commit_set_sync (&surface->sub.commit, TRUE);
 }
 
 static void
@@ -459,11 +453,8 @@ meta_wayland_subsurface_parent_desynced (MetaWaylandSurface *surface)
 {
   MetaWaylandSurface *subsurface_surface;
 
-  if (surface->sub.synchronous)
+  if (!gr8_subsurface_commit_flush (&surface->sub.commit, meta_wayland_transaction_commit))
     return;
-
-  if (surface->sub.transaction)
-    meta_wayland_transaction_commit (g_steal_pointer (&surface->sub.transaction));
 
   META_WAYLAND_SURFACE_FOREACH_SUBSURFACE (&surface->committed_state,
                                            subsurface_surface)
@@ -476,10 +467,8 @@ wl_subsurface_set_desync (struct wl_client   *client,
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
 
-  if (!surface->sub.synchronous)
+  if (!gr8_subsurface_commit_set_sync (&surface->sub.commit, FALSE))
     return;
-
-  surface->sub.synchronous = FALSE;
 
   if (!meta_wayland_surface_is_synchronized (surface))
     meta_wayland_subsurface_parent_desynced (surface);
@@ -575,7 +564,7 @@ wl_subcompositor_get_subsurface (struct wl_client   *client,
                                   surface,
                                   wl_subsurface_destructor);
 
-  surface->sub.synchronous = TRUE;
+  gr8_subsurface_commit_set_sync (&surface->sub.commit, TRUE);
   surface->committed_state.parent = parent;
 
   meta_wayland_surface_notify_preferred_scale_monitor (surface);

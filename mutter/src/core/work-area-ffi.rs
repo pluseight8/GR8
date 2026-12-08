@@ -47,6 +47,8 @@ mod presentation_queue;
 mod timed_transactions;
 #[path = "../wayland/surface-transactions.rs"]
 mod surface_transactions;
+#[path = "../wayland/subsurface-commit.rs"]
+mod subsurface_commit;
 #[path = "../wayland/transaction-buffer-sources.rs"]
 mod transaction_buffer_sources;
 #[path = "../wayland/committed-transactions.rs"]

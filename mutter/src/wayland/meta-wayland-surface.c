@@ -885,10 +885,9 @@ meta_wayland_surface_get_pending_state (MetaWaylandSurface *surface)
 MetaWaylandTransaction *
 meta_wayland_surface_ensure_transaction (MetaWaylandSurface *surface)
 {
-  if (!surface->sub.transaction)
-      surface->sub.transaction = meta_wayland_transaction_new (surface->compositor);
-
-  return surface->sub.transaction;
+  return gr8_subsurface_commit_ensure (&surface->sub.commit,
+                                       surface->compositor,
+                                       meta_wayland_transaction_new);
 }
 
 static void
@@ -1008,12 +1007,11 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
   META_WAYLAND_SURFACE_FOREACH_SUBSURFACE (&surface->committed_state,
                                            subsurface_surface)
     {
-      if (!subsurface_surface->sub.transaction)
-        continue;
+      MetaWaylandTransaction *cached_commit =
+        gr8_subsurface_commit_take (&subsurface_surface->sub.commit);
 
-      meta_wayland_transaction_merge_into (subsurface_surface->sub.transaction,
-                                           transaction);
-      subsurface_surface->sub.transaction = NULL;
+      if (cached_commit)
+        meta_wayland_transaction_merge_into (cached_commit, transaction);
     }
 
   /*
@@ -1555,11 +1553,14 @@ wl_surface_destructor (struct wl_resource *resource)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
   MetaWaylandSurface *subsurface_surface;
+  MetaWaylandTransaction *cached_commit;
 
   g_signal_emit (surface, surface_signals[SURFACE_DESTROY], 0);
 
   g_clear_object (&surface->pending_state);
-  g_clear_pointer (&surface->sub.transaction, meta_wayland_transaction_free);
+  cached_commit = gr8_subsurface_commit_take (&surface->sub.commit);
+  if (cached_commit)
+    meta_wayland_transaction_free (cached_commit);
 
   if (surface->resource)
     wl_resource_set_user_data (g_steal_pointer (&surface->resource), NULL);
@@ -1818,6 +1819,7 @@ meta_wayland_surface_init (MetaWaylandSurface *surface)
   gr8_fractional_scale_init (surface->fractional_scale);
   gr8_viewport_init (surface->viewport.binding);
   gr8_applied_viewport_init (&surface->viewport.geometry);
+  gr8_subsurface_commit_init (&surface->sub.commit);
   surface->pending_state = meta_wayland_surface_state_new ();
 
   surface->applied_state.subsurface_branch_node = g_node_new (surface);

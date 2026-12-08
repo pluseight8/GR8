@@ -753,6 +753,14 @@ and Rust dispatches successors in the original commit sequence order.
 Withdrawal removes the exact queue membership before freeing the
 transaction. The surface finalizes its empty owner.
 
+Rust owns local subsurface synchronization mode and the cached transaction
+slot. It delegates the parent role query and retains the inherited
+synchronous default for an orphaned subsurface. Parent merge, desync and
+resource destruction detach the cached transaction before transferring it.
+Detaching before parent merge preserves a replacement cached during native
+callbacks. The other scoped paths match 51.1 and maintained `gnome-51`
+at `a9b9d117e9`.
+
 Rust owns each Wayland transaction's pending buffer sources. It admits a
 single source per buffer, retains the native GSource reference, and attaches
 it to the thread-default context. Dispatch removes the exact source before
@@ -1491,7 +1499,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 21363 | 220022 | 8.85% |
+| Mutter core and backends | 21457 | 220025 | 8.89% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

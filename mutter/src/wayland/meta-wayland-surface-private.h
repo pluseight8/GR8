@@ -501,6 +501,26 @@ struct _MetaWaylandDragDestFuncs
                       MetaWaylandSurface    *surface);
 };
 
+typedef struct
+{
+  gpointer storage[2];
+} Gr8SubsurfaceCommit;
+
+#pragma GCC visibility push(hidden)
+void gr8_subsurface_commit_init (Gr8SubsurfaceCommit *state);
+gboolean gr8_subsurface_commit_set_sync (Gr8SubsurfaceCommit *state,
+                                         gboolean             synchronized);
+gboolean gr8_subsurface_commit_is_synchronized (const Gr8SubsurfaceCommit *state,
+                                                 MetaWaylandSurface        *parent,
+                                                 gboolean (*parent_is_synchronized) (MetaWaylandSurface *));
+MetaWaylandTransaction *gr8_subsurface_commit_ensure (Gr8SubsurfaceCommit *state,
+                                                     MetaWaylandCompositor *compositor,
+                                                     MetaWaylandTransaction *(*create) (MetaWaylandCompositor *));
+MetaWaylandTransaction *gr8_subsurface_commit_take (Gr8SubsurfaceCommit *state);
+gboolean gr8_subsurface_commit_flush (Gr8SubsurfaceCommit *state,
+                                      void (*commit) (MetaWaylandTransaction *));
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurface
 {
   GObject parent;
@@ -558,20 +578,8 @@ struct _MetaWaylandSurface
     int x;
     int y;
 
-    /* When the surface is synchronous, its state will be applied
-     * when the parent is committed. This is done by moving the
-     * "real" pending state below to here when this surface is
-     * committed and in synchronous mode.
-     *
-     * When the parent surface is committed, we apply the pending
-     * state here.
-     */
-    gboolean synchronous;
-
-    /* Transaction which contains all synchronized state for this sub-surface.
-     * This can include state for nested sub-surfaces.
-     */
-    MetaWaylandTransaction *transaction;
+    /* A cached commit can include synchronized descendants. */
+    Gr8SubsurfaceCommit commit;
   } sub;
 
   /* wp_viewport */

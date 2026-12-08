@@ -840,6 +840,12 @@ buffer commit and waits for it on the next commit.
 
 ## Wayland surface transaction chains
 
+The [cached commit probe](checks/wayland-subsurface-commit-parity.rs)
+compares 256 deterministic sequences with the archived Mutter 51.1
+sync and desync requests, local mode query, transaction creation and
+parent handoff. A directed case reenters transaction creation during
+parent merge and checks that Rust preserves the replacement cache.
+
 The [surface transaction probe](checks/wayland-transaction-graph-parity.rs)
 compares 512 seeded sequences of 96 operations using the archived Mutter
 51.1 commit and application order. It checks same-surface ordering, shared
