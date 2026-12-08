@@ -726,6 +726,15 @@ and disables the source while the queue is empty. The before-update path
 can still release timed transactions. Teardown detaches the source before
 finalizing the committed transactions.
 
+Rust owns compositor-wide committed transaction membership and shutdown
+order. It preserves commit order and constant-time withdrawal of a later
+transaction. Shutdown detaches each oldest registration before entering
+native destruction, which retires timed membership, buffer sources and
+surface state. Committed transactions borrow the registry handle. Pending
+transaction disposal can still proceed without accessing the compositor.
+The archived insertion and destruction paths match maintained `gnome-51`
+at `a9b9d117e9`.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1383,7 +1392,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 19803 | 220010 | 8.26% |
+| Mutter core and backends | 19922 | 220020 | 8.30% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -30,10 +30,19 @@
 
 #define META_WAYLAND_TRANSACTION_NONE ((void *)(uintptr_t) G_MAXSIZE)
 
+#pragma GCC visibility push(hidden)
+void gr8_committed_transactions_add (Gr8CommittedTransactions *owner,
+                                     MetaWaylandTransaction   *transaction);
+gboolean gr8_committed_transactions_remove (Gr8CommittedTransactions *owner,
+                                            MetaWaylandTransaction   *transaction);
+void gr8_committed_transactions_drain (Gr8CommittedTransactions *owner,
+                                       void (* retire) (MetaWaylandTransaction *));
+#pragma GCC visibility pop
+
 struct _MetaWaylandTransaction
 {
-  GList node;
   MetaWaylandCompositor *compositor;
+  Gr8CommittedTransactions *committed_owner;
   MetaWaylandTransaction *next_candidate;
   uint64_t committed_sequence;
 
@@ -433,7 +442,6 @@ void
 meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
 {
   static uint64_t committed_sequence;
-  GQueue *committed_queue;
   gboolean maybe_apply = TRUE;
   GHashTableIter iter;
   MetaWaylandSurface *surface;
@@ -496,11 +504,9 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
         frame_clock = clutter_actor_pick_frame_clock (CLUTTER_ACTOR (actor), NULL);
     }
   transaction->committed_sequence = ++committed_sequence;
-  transaction->node.data = transaction;
-
-  committed_queue =
+  transaction->committed_owner =
     meta_wayland_compositor_get_committed_transactions (transaction->compositor);
-  g_queue_push_tail_link (committed_queue, &transaction->node);
+  gr8_committed_transactions_add (transaction->committed_owner, transaction);
 
   g_hash_table_iter_init (&iter, transaction->entries);
   while (g_hash_table_iter_next (&iter, (gpointer *) &surface, NULL))
@@ -700,47 +706,42 @@ meta_wayland_transaction_new (MetaWaylandCompositor *compositor)
   return transaction;
 }
 
-void
-meta_wayland_transaction_free (MetaWaylandTransaction *transaction)
+static void
+free_transaction_storage (MetaWaylandTransaction *transaction)
 {
-  if (transaction->node.data)
-    {
-      GQueue *committed_queue =
-        meta_wayland_compositor_get_committed_transactions (transaction->compositor);
-
-      meta_wayland_compositor_remove_timed_transaction (transaction->compositor,
-                                                        transaction);
-      g_queue_unlink (committed_queue, &transaction->node);
-    }
-
   g_clear_pointer (&transaction->buf_sources, g_hash_table_destroy);
   g_hash_table_destroy (transaction->entries);
   g_free (transaction);
 }
 
-void
-meta_wayland_transaction_finalize (MetaWaylandCompositor *compositor)
+static void
+free_detached_committed_transaction (MetaWaylandTransaction *transaction)
 {
-  GQueue *transactions;
-  GList *node;
+  transaction->committed_owner = NULL;
+  meta_wayland_compositor_remove_timed_transaction (transaction->compositor,
+                                                    transaction);
+  free_transaction_storage (transaction);
+}
 
-  transactions = meta_wayland_compositor_get_committed_transactions (compositor);
-
-  while ((node = g_queue_pop_head_link (transactions)))
+void
+meta_wayland_transaction_free (MetaWaylandTransaction *transaction)
+{
+  if (transaction->committed_owner)
     {
-      MetaWaylandTransaction *transaction = node->data;
-
-      g_assert (node == &transaction->node);
-
-      meta_wayland_transaction_free (transaction);
+      gr8_committed_transactions_remove (transaction->committed_owner,
+                                          transaction);
+      free_detached_committed_transaction (transaction);
+    }
+  else
+    {
+      free_transaction_storage (transaction);
     }
 }
 
 void
-meta_wayland_transaction_init (MetaWaylandCompositor *compositor)
+meta_wayland_transaction_finalize (MetaWaylandCompositor *compositor)
 {
-  GQueue *transactions;
-
-  transactions = meta_wayland_compositor_get_committed_transactions (compositor);
-  g_queue_init (transactions);
+  gr8_committed_transactions_drain (
+    meta_wayland_compositor_get_committed_transactions (compositor),
+    free_detached_committed_transaction);
 }

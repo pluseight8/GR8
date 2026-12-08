@@ -837,6 +837,16 @@ registrations created while reconsidering an eligible surface. The
 paired native presentation probe sets a FIFO barrier on the first
 buffer commit and waits for it on the next commit.
 
+## Committed Wayland transactions
+
+The [committed queue probe](checks/wayland-committed-transactions-parity.rs)
+compares 512 retirement traces with the archived Mutter 51.1 commit-link,
+free and finalize paths. It checks out-of-order withdrawal, uncommitted
+transaction disposal, FIFO shutdown and buffer-source destruction before
+surface state. A GR8-only case withdraws one transaction and registers
+another during the native shutdown effect, then checks the exact retirement
+order.
+
 ## Timed Wayland transactions
 
 The [timed transaction probe](checks/wayland-timed-transactions-parity.rs)

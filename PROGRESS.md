@@ -2,10 +2,10 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `d244f8451ac53635daaf9ce952e41c486a664c7e`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48035294442)
-  passed both jobs for presentation queues, frame callback surface
-  dispatch and nested output rebuilds.
+- Latest hosted-green revision: `3f6df6c88ed8d511e8bed8ded8f8c35cc635093f`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48046614265)
+  passed both jobs for frame callback deadlines, FIFO, XWayland
+  associations and timed transaction fallback.
 - Display State Ownership is the active stage. Window and workspace
   lifecycle work continues at the display, compositor and shell boundaries.
 - Completed: workspace manager layout and three generations, work-area cache
@@ -568,15 +568,17 @@
 - Rust owns timed transaction membership, ordering and deadlines. A
   default-idle fallback source releases due entries when stage updates
   stop, including commits without a frame clock.
-- The next slice is committed Wayland transaction membership and the
-  transaction handoff between a surface and its dependents.
+- Rust owns compositor-wide committed Wayland transaction membership
+  and FIFO shutdown. Shutdown detaches each entry before native retirement.
+- The next slice is the transaction handoff between a surface and its
+  dependents.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.26% |
+| Mutter core and backends | 8.30% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

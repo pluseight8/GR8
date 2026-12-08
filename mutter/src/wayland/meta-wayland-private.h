@@ -114,12 +114,6 @@ struct _MetaWaylandCompositor
 
   MetaWaylandPresentationTime presentation_time;
   MetaWaylandDmaBufManager *dma_buf_manager;
-
-  /*
-   * Queue of transactions which have been committed but not applied yet, in the
-   * order they were committed.
-   */
-  GQueue committed_transactions;
 };
 
 gboolean meta_wayland_compositor_is_egl_display_bound (MetaWaylandCompositor *compositor);
