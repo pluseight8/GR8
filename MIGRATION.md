@@ -800,14 +800,16 @@ maintained `gnome-51`. The unpatched 51.1 path ignored those deadlines.
 Native adapters provide per-entry metadata, buffer source construction
 and compositor effects.
 
-Rust owns each Wayland transaction's pending buffer sources. It admits a
-single source per buffer, retains the native GSource reference, and attaches
-it to the thread-default context. Dispatch removes the exact source before
-native transaction reconsideration. Teardown detaches the registry before
-cancelling sources and releasing transaction entries. Native adapters
-still create DMA-buffer and syncobj fences and report readiness. Their
-transaction paths match maintained `gnome-51` at `a9b9d117e9`. GR8 rejects
-stale dispatch and retains failed attachments as blockers until teardown.
+Rust owns each Wayland transaction's pending buffer sources. Admission
+checks for an existing registration, tries the explicit syncobj fence
+first when supplied, then falls back to implicit DMA-buf readiness.
+Rust retains the admitted GSource and attaches it to the thread-default
+context. Dispatch removes the exact source before native transaction
+reconsideration. Teardown detaches the registry before cancelling sources
+and releasing transaction entries. Native adapters create both fence
+types. The archived selection order matches maintained `gnome-51` at
+`a9b9d117e9`. GR8 rejects stale dispatch and retains failed attachments
+as blockers until teardown.
 
 Rust owns compositor-wide committed transaction membership and shutdown
 order. It preserves commit order and constant-time withdrawal of a later
@@ -1547,7 +1549,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 22016 | 219992 | 9.10% |
+| Mutter core and backends | 22077 | 219997 | 9.12% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

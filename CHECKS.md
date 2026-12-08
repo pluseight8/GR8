@@ -1002,11 +1002,13 @@ reparenting, unmapping, and invalid placement requests.
 
 The [buffer source probe](checks/wayland-transaction-buffer-sources-parity.rs)
 compares 256 seeded sequences of 96 source admissions, deliveries and
-cancellations with the archived Mutter 51.1 transaction adapters. It mocks
-implicit and explicit fence readiness on a real private GLib context.
-The trace includes duplicate suppression, the remaining blocker state
-during reconsideration and cancellation from a running callback. Directed
-GR8 cases check stale dispatch identity and cancellation after failed attachment.
+cancellations with the archived Mutter 51.1 transaction adapters and commit
+selection expression. It mocks implicit and explicit fence readiness on a
+real private GLib context. The trace includes explicit-first selection,
+fallback, duplicate suppression, the remaining blocker state during
+reconsideration and cancellation from a running callback. Directed GR8
+cases check reentrant admission after an explicit fence failure, stale
+dispatch identity and cancellation after failed attachment.
 
 ## Window suspension
 

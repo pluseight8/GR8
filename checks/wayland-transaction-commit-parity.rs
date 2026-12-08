@@ -212,6 +212,12 @@ static int meta_wayland_transaction_add_dma_buf_source (
   record (DMA, buffer->id);
   return (buffer->flags & DMA_OK) != 0;
 }
+static int meta_wayland_transaction_admit_buffer_source (
+  MetaWaylandTransaction *transaction, MetaWaylandBuffer *buffer, MetaWaylandSyncPoint *point)
+{
+  return (point && meta_wayland_transaction_add_drm_syncobj_source (transaction, buffer, point)) ||
+         (buffer && meta_wayland_transaction_add_dma_buf_source (transaction, buffer));
+}
 static void meta_wayland_transaction_add_placement_surfaces (
   MetaWaylandTransaction *transaction, MetaWaylandSurfaceState *state)
 {
