@@ -50,7 +50,8 @@ jobs:
                 src/wayland/meta-wayland-idle-inhibit.c src/wayland/meta-wayland-legacy-xdg-foreign.c \
                 src/wayland/meta-wayland-outputs.c src/wayland/meta-wayland-outputs.h \
                 src/wayland/meta-wayland-pointer-constraints.c \
-                src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-presentation-time.c \
+                src/wayland/meta-wayland-popup.c src/wayland/meta-wayland-presentation-time-private.h \
+                src/wayland/meta-wayland-presentation-time.c \
                 src/wayland/meta-wayland-private.h src/wayland/meta-wayland-shell-surface.c \
                 src/wayland/meta-wayland-surface-private.h src/wayland/meta-wayland-surface.c \
                 src/wayland/meta-wayland-transaction.c src/wayland/meta-wayland-viewporter.c \
@@ -99,6 +100,7 @@ jobs:
             checks/wayland-output-index-parity.rs mutter/src/wayland/output-index.rs \
             checks/viewport-parity.rs mutter/src/wayland/surface-resource.rs mutter/src/wayland/viewport.rs \
             checks/presentation-feedback-parity.rs mutter/src/wayland/presentation-sequence.rs \
+            checks/presentation-queue-parity.rs mutter/src/wayland/presentation-queue.rs \
             checks/buffer-mapping-parity.rs mutter/src/wayland/buffer-mapping.rs \
             checks/launch-context-parity.rs \
             checks/modal-focus-parity.rs \
@@ -276,7 +278,7 @@ jobs:
           for probe in buffer-mapping click-focus constraint constraint-geometry display-event-state display-ping display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp drag-tile-preview \
             focus-activation focus-appearance focus-selection fractional-scale gtk-shell-resources gtk-shell-startup launch-context \
-            modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition presentation-feedback startup-sequence sticky-focus viewport \
+            modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition presentation-feedback presentation-queue startup-sequence sticky-focus viewport \
             wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-configure-queue wayland-configure-snapshots \
             wayland-frame-callbacks wayland-idle-inhibition wayland-output-index wayland-output-snapshot wayland-suspend-observation wayland-xdg-foreign \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \

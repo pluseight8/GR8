@@ -32,6 +32,26 @@
 
 #include "presentation-time-server-protocol.h"
 
+G_STATIC_ASSERT (G_STRUCT_OFFSET (MetaWaylandPresentationFeedback, link) == 0);
+G_STATIC_ASSERT (sizeof (GHashTableIter) == 4 * sizeof (gpointer) + 2 * sizeof (int));
+G_STATIC_ASSERT (G_ALIGNOF (GHashTableIter) == G_ALIGNOF (gpointer));
+
+#pragma GCC visibility push(hidden)
+Gr8PresentationQueue * gr8_presentation_queue_new (void (* discard) (MetaWaylandPresentationFeedback *));
+void gr8_presentation_queue_take (Gr8PresentationQueue *queue,
+                                  ClutterStageView     *view,
+                                  int64_t               counter,
+                                  struct wl_list       *pending);
+void gr8_presentation_queue_present (Gr8PresentationQueue *queue,
+                                     ClutterStageView     *view,
+                                     int64_t               counter,
+                                     gpointer              context,
+                                     void (* prepare) (gpointer),
+                                     void (* present) (gpointer, MetaWaylandPresentationFeedback *));
+void gr8_presentation_queue_clear (Gr8PresentationQueue *queue);
+void gr8_presentation_queue_free (Gr8PresentationQueue *queue);
+#pragma GCC visibility pop
+
 static void
 wp_presentation_feedback_destructor (struct wl_resource *resource)
 {
@@ -111,23 +131,16 @@ wp_presentation_bind (struct wl_client *client,
   wp_presentation_send_clock_id (resource, CLOCK_MONOTONIC);
 }
 
-static struct wl_list *
-meta_wayland_presentation_time_ensure_feedbacks (MetaWaylandPresentationTime *presentation_time,
-                                                 ClutterStageView            *stage_view,
-                                                 int64_t                      view_frame_counter);
-
 static void
 on_after_paint (ClutterStage          *stage,
                 ClutterStageView      *stage_view,
                 ClutterFrame          *frame,
                 MetaWaylandCompositor *compositor)
 {
-  struct wl_list *feedbacks;
+  Gr8PresentationQueue *queue = compositor->presentation_time.queue;
   GList *l;
 
-  feedbacks =
-    meta_wayland_presentation_time_ensure_feedbacks (&compositor->presentation_time,
-                                                     stage_view, frame->frame_count);
+  gr8_presentation_queue_take (queue, stage_view, frame->frame_count, NULL);
 
   l = compositor->presentation_time.feedback_surfaces;
   while (l)
@@ -146,13 +159,8 @@ on_after_paint (ClutterStage          *stage,
                                                        stage_view))
         continue;
 
-      if (!wl_list_empty (&surface->presentation_time.feedback_list))
-        {
-          /* Add feedbacks to the list to be fired on presentation. */
-          wl_list_insert_list (feedbacks,
-                               &surface->presentation_time.feedback_list);
-          wl_list_init (&surface->presentation_time.feedback_list);
-        }
+      gr8_presentation_queue_take (queue, stage_view, frame->frame_count,
+                                   &surface->presentation_time.feedback_list);
 
       compositor->presentation_time.feedback_surfaces =
         g_list_delete_link (compositor->presentation_time.feedback_surfaces,
@@ -161,27 +169,13 @@ on_after_paint (ClutterStage          *stage,
 }
 
 static void
-destroy_feedback_list (gpointer data)
-{
-  struct wl_list *feedbacks = data;
-
-  while (!wl_list_empty (feedbacks))
-    {
-      MetaWaylandPresentationFeedback *feedback =
-        wl_container_of (feedbacks->next, feedback, link);
-
-      meta_wayland_presentation_feedback_discard (feedback);
-    }
-
-  g_free (feedbacks);
-}
-
-static void
 on_monitors_changed (MetaMonitorManager    *manager,
                      MetaWaylandCompositor *compositor)
 {
+  g_autoptr (MetaWaylandCompositor) held_compositor = g_object_ref (compositor);
+
   /* All ClutterStageViews were re-created, so clear our map. */
-  g_hash_table_remove_all (compositor->presentation_time.feedbacks);
+  gr8_presentation_queue_clear (held_compositor->presentation_time.queue);
 }
 
 void
@@ -190,13 +184,14 @@ meta_wayland_presentation_time_finalize (MetaWaylandCompositor *compositor)
   MetaBackend *backend = meta_context_get_backend (compositor->context);
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
-
-  g_hash_table_destroy (compositor->presentation_time.feedbacks);
+  ClutterActor *stage = meta_backend_get_stage (backend);
 
   g_signal_handlers_disconnect_by_func (monitor_manager, on_monitors_changed,
                                         compositor);
-  g_signal_handlers_disconnect_by_func (monitor_manager, on_after_paint,
+  g_signal_handlers_disconnect_by_func (stage, on_after_paint,
                                         compositor);
+  g_clear_pointer (&compositor->presentation_time.queue,
+                   gr8_presentation_queue_free);
 }
 
 void
@@ -208,9 +203,8 @@ meta_wayland_init_presentation_time (MetaWaylandCompositor *compositor)
     meta_backend_get_monitor_manager (backend);
   ClutterActor *stage = meta_backend_get_stage (backend);
 
-  compositor->presentation_time.feedbacks =
-    g_hash_table_new_full (NULL, NULL, NULL,
-                           (GDestroyNotify) g_hash_table_destroy);
+  compositor->presentation_time.queue =
+    gr8_presentation_queue_new (meta_wayland_presentation_feedback_discard);
 
   g_signal_connect (monitor_manager, "monitors-changed-internal",
                     G_CALLBACK (on_monitors_changed), compositor);
@@ -320,55 +314,60 @@ meta_wayland_presentation_feedback_present (MetaWaylandPresentationFeedback *fee
   wl_resource_destroy (feedback->resource);
 }
 
-static struct wl_list *
-meta_wayland_presentation_time_ensure_feedbacks (MetaWaylandPresentationTime *presentation_time,
-                                                 ClutterStageView            *stage_view,
-                                                 int64_t                      view_frame_counter)
-{
-  GHashTable *hash_table;
-  struct wl_list *list;
-
-  hash_table = g_hash_table_lookup (presentation_time->feedbacks, stage_view);
-  if (!hash_table)
-    {
-      hash_table = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free,
-                                          destroy_feedback_list);
-      g_hash_table_insert (presentation_time->feedbacks, stage_view, hash_table);
-    }
-
-  list = g_hash_table_lookup (hash_table, &view_frame_counter);
-  if (!list)
-    {
-      int64_t *key;
-
-      key = g_new (int64_t, 1);
-      *key = view_frame_counter;
-      list = g_new0 (struct wl_list, 1);
-      wl_list_init (list);
-      g_hash_table_insert (hash_table, key, list);
-    }
-
-  return list;
-}
-
 static MetaWaylandOutput *
 get_output_for_stage_view (MetaWaylandCompositor *compositor,
                            ClutterStageView      *stage_view)
 {
   MetaCrtc *crtc;
+  const GList *outputs;
   MetaOutput *output;
   MetaMonitor *monitor;
 
   crtc = meta_renderer_view_get_crtc (META_RENDERER_VIEW (stage_view));
+  outputs = crtc ? meta_crtc_get_outputs (crtc) : NULL;
+  if (!outputs)
+    return NULL;
 
   /*
    * All outputs occupy the same region of the screen, as their contents are
    * the same, so pick the first one.
    */
-  output = meta_crtc_get_outputs (crtc)->data;
+  output = outputs->data;
 
   monitor = meta_output_get_monitor (output);
+  if (!monitor)
+    return NULL;
+
   return meta_wayland_outputs_lookup (compositor, meta_monitor_get_spec (monitor));
+}
+
+typedef struct
+{
+  MetaWaylandCompositor *compositor;
+  ClutterStageView *stage_view;
+  ClutterFrameInfo *frame_info;
+  MetaWaylandOutput *output;
+} Gr8PresentationDelivery;
+
+static void
+prepare_presentation (gpointer data)
+{
+  Gr8PresentationDelivery *delivery = data;
+  MetaWaylandOutput *output;
+
+  output = get_output_for_stage_view (delivery->compositor, delivery->stage_view);
+  if (output)
+    delivery->output = g_object_ref (output);
+}
+
+static void
+deliver_presentation (gpointer                         data,
+                      MetaWaylandPresentationFeedback *feedback)
+{
+  Gr8PresentationDelivery *delivery = data;
+
+  meta_wayland_presentation_feedback_present (feedback, delivery->frame_info,
+                                              delivery->output);
 }
 
 void
@@ -376,42 +375,18 @@ meta_wayland_presentation_time_present_feedbacks (MetaWaylandCompositor *composi
                                                   ClutterStageView      *stage_view,
                                                   ClutterFrameInfo      *frame_info)
 {
-  struct wl_list *feedbacks;
-  GHashTable *hash_table;
-  GHashTableIter iter;
-  int64_t *key;
-
-  hash_table = g_hash_table_lookup (compositor->presentation_time.feedbacks,
-                                    stage_view);
-  if (!hash_table)
+  Gr8PresentationQueue *queue = compositor->presentation_time.queue;
+  if (!queue)
     return;
 
-  g_hash_table_iter_init (&iter, hash_table);
-  while (g_hash_table_iter_next (&iter, (gpointer *) &key, (gpointer *)&feedbacks))
-    {
-      MetaWaylandPresentationFeedback *feedback, *next;
+  g_autoptr (MetaWaylandCompositor) held_compositor = g_object_ref (compositor);
+  g_autoptr (ClutterStageView) held_view = g_object_ref (stage_view);
+  Gr8PresentationDelivery delivery = { held_compositor, held_view, frame_info, NULL };
 
-      if (*key > frame_info->view_frame_counter)
-        continue;
-
-      if (*key == frame_info->view_frame_counter)
-        {
-          MetaWaylandOutput *output;
-
-          output = get_output_for_stage_view (compositor, stage_view);
-          wl_list_for_each_safe (feedback, next, feedbacks, link)
-            {
-              meta_wayland_presentation_feedback_present (feedback,
-                                                          frame_info,
-                                                          output);
-            }
-        }
-
-      /* This discards feedbacks for older frames which were never presented */
-      g_hash_table_iter_remove (&iter);
-    }
-
-  g_hash_table_remove (hash_table, &frame_info->view_frame_counter);
+  gr8_presentation_queue_present (queue, held_view,
+                                  frame_info->view_frame_counter, &delivery,
+                                  prepare_presentation, deliver_presentation);
+  g_clear_object (&delivery.output);
 }
 
 void
@@ -422,17 +397,11 @@ meta_wayland_presentation_time_cursor_painted (MetaWaylandPresentationTime *pres
 {
   MetaWaylandSurfaceRole *role = META_WAYLAND_SURFACE_ROLE (cursor_surface);
   MetaWaylandSurface *surface = meta_wayland_surface_role_get_surface (role);
-  struct wl_list *feedbacks;
-
-  if (wl_list_empty (&surface->presentation_time.feedback_list))
+  if (!presentation_time->queue ||
+      wl_list_empty (&surface->presentation_time.feedback_list))
     return;
 
-  /* Add new feedbacks. */
-  feedbacks =
-    meta_wayland_presentation_time_ensure_feedbacks (presentation_time,
-                                                     stage_view,
-                                                     view_frame_counter);
-  wl_list_insert_list (feedbacks,
-                       &surface->presentation_time.feedback_list);
-  wl_list_init (&surface->presentation_time.feedback_list);
+  gr8_presentation_queue_take (presentation_time->queue, stage_view,
+                               view_frame_counter,
+                               &surface->presentation_time.feedback_list);
 }

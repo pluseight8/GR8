@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Mutter 51.1 scheduled presentation feedback. See meta-wayland-presentation-time.c.
+
+use std::cell::Cell;
+use std::ffi::{c_int, c_uint, c_void};
+use std::mem::MaybeUninit;
+use std::ptr::{self, addr_of_mut};
+
+type Handle = *mut c_void;
+type Hash = unsafe extern "C" fn(*const c_void) -> c_uint;
+type Equal = unsafe extern "C" fn(*const c_void, *const c_void) -> c_int;
+type Notify = unsafe extern "C" fn(Handle);
+type Present = unsafe extern "C" fn(Handle, Handle);
+
+#[repr(C)]
+struct List {
+    previous: *mut List,
+    next: *mut List,
+}
+
+// GLib specifies these storage fields in ghash.h and initializes them itself.
+#[repr(C)]
+struct Iter {
+    table: Handle,
+    dummy2: Handle,
+    dummy3: Handle,
+    position: c_int,
+    dummy5: c_int,
+    dummy6: Handle,
+}
+
+const _: () = {
+    assert!(size_of::<Iter>() == 4 * size_of::<Handle>() + 2 * size_of::<c_int>());
+    assert!(align_of::<Iter>() == align_of::<Handle>());
+};
+
+// SAFETY: The declarations match GLib's hash table ABI and libwayland's list ABI.
+unsafe extern "C" {
+    fn g_direct_hash(key: *const c_void) -> c_uint;
+    fn g_direct_equal(a: *const c_void, b: *const c_void) -> c_int;
+    fn g_int64_hash(key: *const c_void) -> c_uint;
+    fn g_int64_equal(a: *const c_void, b: *const c_void) -> c_int;
+    fn g_hash_table_new_full(
+        hash: Hash,
+        equal: Equal,
+        destroy_key: Option<Notify>,
+        destroy_value: Option<Notify>,
+    ) -> Handle;
+    fn g_hash_table_destroy(table: Handle);
+    fn g_hash_table_lookup(table: Handle, key: *const c_void) -> Handle;
+    fn g_hash_table_insert(table: Handle, key: Handle, value: Handle) -> c_int;
+    fn g_hash_table_iter_init(iter: *mut Iter, table: Handle);
+    fn g_hash_table_iter_next(iter: *mut Iter, key: *mut Handle, value: *mut Handle) -> c_int;
+    fn g_hash_table_iter_steal(iter: *mut Iter);
+    fn wl_list_init(list: *mut List);
+    fn wl_list_insert_list(list: *mut List, other: *mut List);
+    fn wl_list_remove(list: *mut List);
+}
+
+struct PresentationQueue {
+    views: Cell<Handle>,
+    epoch: Cell<u64>,
+    discard: Notify,
+}
+
+struct Frame {
+    list: List,
+    discard: Notify,
+}
+
+struct Delivery<'a> {
+    epoch: &'a Cell<u64>,
+    expected: u64,
+    context: Handle,
+    present: Present,
+}
+
+impl Delivery<'_> {
+    fn current(&self) -> bool {
+        self.epoch.get() == self.expected
+    }
+}
+
+// SAFETY: The view table exclusively owns this detached frame until drain ends.
+unsafe fn drain(frame: *mut Frame, delivery: Option<&Delivery<'_>>) {
+    // SAFETY: The frame stays allocated while native effects can unlink other
+    // feedback records. Each record starts with its intrusive Wayland node.
+    unsafe {
+        let head = addr_of_mut!((*frame).list);
+        let discard = (*frame).discard;
+        while (*head).next != head {
+            let record = (*head).next;
+            wl_list_remove(record);
+            wl_list_init(record);
+            if let Some(delivery) = delivery.filter(|delivery| delivery.current()) {
+                (delivery.present)(delivery.context, record.cast());
+            } else {
+                discard(record.cast());
+            }
+        }
+        drop(Box::from_raw(frame));
+    }
+}
+
+unsafe extern "C" fn destroy_frame(frame: Handle) {
+    // SAFETY: GLib transfers its unique frame allocation and every queued node.
+    unsafe { drain(frame.cast(), None) };
+}
+
+unsafe extern "C" fn destroy_counter(key: Handle) {
+    // SAFETY: The enclosing table owns this Box<i64> key.
+    drop(unsafe { Box::from_raw(key.cast::<i64>()) });
+}
+
+unsafe extern "C" fn destroy_view(table: Handle) {
+    // SAFETY: The enclosing table transfers its owned per-view table.
+    unsafe { g_hash_table_destroy(table) };
+}
+
+fn new_views() -> Handle {
+    // SAFETY: View keys are identities. Each value owns its frame table.
+    unsafe { g_hash_table_new_full(g_direct_hash, g_direct_equal, None, Some(destroy_view)) }
+}
+
+/// # Safety
+/// The discard effect must accept a detached native feedback and retire it.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_queue_new(discard: Notify) -> *mut PresentationQueue {
+    Box::into_raw(Box::new(PresentationQueue {
+        views: Cell::new(new_views()),
+        epoch: Cell::new(0),
+        discard,
+    }))
+}
+
+/// # Safety
+/// The compositor owns a live queue. A non-null pending head transfers its
+/// complete native list at this render phase. View identities are borrowed.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_queue_take(
+    queue: &PresentationQueue,
+    view: Handle,
+    counter: i64,
+    pending: *mut List,
+) {
+    // SAFETY: Map operations have no foreign destruction effects on insertion
+    // because each new key was checked for absence.
+    unsafe {
+        let views = queue.views.get();
+        let mut frames = g_hash_table_lookup(views, view);
+        if frames.is_null() {
+            frames = g_hash_table_new_full(
+                g_int64_hash,
+                g_int64_equal,
+                Some(destroy_counter),
+                Some(destroy_frame),
+            );
+            g_hash_table_insert(views, view, frames);
+        }
+
+        let mut frame: *mut Frame =
+            g_hash_table_lookup(frames, ptr::from_ref(&counter).cast()).cast();
+        if frame.is_null() {
+            frame = Box::into_raw(Box::new(Frame {
+                list: List {
+                    previous: ptr::null_mut(),
+                    next: ptr::null_mut(),
+                },
+                discard: queue.discard,
+            }));
+            wl_list_init(addr_of_mut!((*frame).list));
+            let key = Box::into_raw(Box::new(counter));
+            g_hash_table_insert(frames, key.cast(), frame.cast());
+        }
+
+        if !pending.is_null() && (*pending).next != pending {
+            wl_list_insert_list(addr_of_mut!((*frame).list), pending);
+            wl_list_init(pending);
+        }
+    }
+}
+
+/// # Safety
+/// The caller pins the compositor and delivery context throughout dispatch.
+/// Effects accept detached feedback records and retire them synchronously.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_queue_present(
+    queue: &PresentationQueue,
+    view: Handle,
+    counter: i64,
+    context: Handle,
+    prepare: Notify,
+    present: Present,
+) {
+    // SAFETY: The owner and view table are live until an effect can reenter.
+    let frames = unsafe { g_hash_table_lookup(queue.views.get(), view) };
+    if frames.is_null() {
+        return;
+    }
+
+    let mut due = Vec::new();
+    // SAFETY: Detach all due frames in GLib traversal order. No map iterator
+    // or borrowed frame list crosses a native effect.
+    unsafe {
+        let mut iter = MaybeUninit::<Iter>::uninit();
+        g_hash_table_iter_init(iter.as_mut_ptr(), frames);
+        let mut key = ptr::null_mut();
+        let mut frame = ptr::null_mut();
+        while g_hash_table_iter_next(iter.as_mut_ptr(), &mut key, &mut frame) != 0 {
+            let frame_counter = *key.cast::<i64>();
+            if frame_counter <= counter {
+                g_hash_table_iter_steal(iter.as_mut_ptr());
+                destroy_counter(key);
+                due.push((frame_counter, frame.cast::<Frame>()));
+            }
+        }
+    }
+
+    let delivery = Delivery {
+        epoch: &queue.epoch,
+        expected: queue.epoch.get(),
+        context,
+        present,
+    };
+    for (frame_counter, frame) in due {
+        let matched = frame_counter == counter && delivery.current();
+        // SAFETY: This batch owns the detached frames. Check the epoch again
+        // before each event since the output lookup and effects can reenter.
+        unsafe {
+            if matched {
+                prepare(context);
+            }
+            drain(frame, matched.then_some(&delivery));
+        }
+    }
+}
+
+/// # Safety
+/// The caller pins the compositor while releasing the old view tables.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_queue_clear(queue: &PresentationQueue) {
+    queue.epoch.set(queue.epoch.get().wrapping_add(1));
+    let old = queue.views.replace(new_views());
+    // SAFETY: The map was detached before any feedback retirement callbacks.
+    unsafe { g_hash_table_destroy(old) };
+}
+
+/// # Safety
+/// Transfers the single owner after disconnecting its callbacks.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_presentation_queue_free(queue: *mut PresentationQueue) {
+    // SAFETY: The compositor has detached the owner and no caller uses it.
+    let queue = unsafe { Box::from_raw(queue) };
+    // SAFETY: This is the last live table and its values own their frame lists.
+    unsafe { g_hash_table_destroy(queue.views.get()) };
+}

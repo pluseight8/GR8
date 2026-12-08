@@ -20,10 +20,13 @@ unsafe extern "C" {
 
 fn block<'a>(source: &'a str, begin: &str) -> &'a str {
     let start = source.find(begin).expect("first presentation function");
-    source[start..]
-        .split_once("\nstatic struct wl_list *\nmeta_wayland_presentation_time_ensure_feedbacks (")
-        .expect("last presentation function")
-        .0
+    let present = source[start..]
+        .find("\nvoid\nmeta_wayland_presentation_feedback_present (")
+        .expect("presentation function");
+    let last = source[start + present..]
+        .find("\n}\n")
+        .expect("presentation function end");
+    &source[start..start + present + last + 3]
 }
 
 fn build_fixture() -> CString {

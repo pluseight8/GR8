@@ -940,6 +940,16 @@ The paired Wayland wire probe checks two visible commits with simultaneous
 version 1 and 2 feedback resources, both with and without XWayland enabled.
 Virtual outputs do not exercise hardware variable refresh rate.
 
+## Scheduled Wayland presentation feedback
+
+The [source probe](checks/presentation-queue-parity.rs) compares 512 seeded
+96-step schedules with Mutter 51.1. It checks ordered feedback and output
+lookups across views, frame splicing, empty paints, older-frame discard,
+resource destruction and monitor changes. The GR8-only nested reset case
+checks that feedback already detached for dispatch is discarded after the
+reset. Native CI also runs live version 1 and 2 feedback with and without
+XWayland, plus the paired virtual hotplug and mixed-scale cases.
+
 ## Wayland buffer scale and transform
 
 The [source probe](checks/buffer-mapping-parity.rs) compares 1,024

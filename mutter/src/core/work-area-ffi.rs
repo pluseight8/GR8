@@ -29,6 +29,8 @@ mod wayland_output_bindings;
 mod wayland_output_index;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
+#[path = "../wayland/presentation-queue.rs"]
+mod presentation_queue;
 #[path = "../wayland/xdg-foreign-exports.rs"]
 mod xdg_foreign_exports;
 #[path = "../wayland/xdg-foreign-imports.rs"]

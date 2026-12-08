@@ -727,10 +727,21 @@ rebuild and its adapters match maintained `gnome-51` at `a9b9d117e9`.
 Rust owns the per-surface presentation sequence and encodes presented
 frame metadata. It preserves per-output frame deduplication, hardware
 sequence wrap and the version 1 variable refresh rate rule. Native code
-still identifies the output and client bindings, publishes events,
-reports the one-time diagnostic and manages the feedback queue. The
-ported functions match `gnome-51` at `a9b9d117e9`. That branch has
-separate changes to feedback queue handling for dropped frames.
+still identifies the output and client bindings, publishes events and
+reports the one-time diagnostic. Those functions match `gnome-51` at
+`a9b9d117e9`.
+
+Rust owns scheduled presentation feedback by stage view and frame. It
+preserves GLib's traversal order, Wayland list splicing, and discard of
+older frames on presentation. A monitor change replaces the view table
+before retiring old records, and any detached delivery stops presenting
+after a nested reset. GR8 disconnects the paint observer from its actual
+stage before retirement and handles empty output lists as absent outputs.
+Native code still owns waiting surface membership, actor view selection
+and protocol resource effects. Upstream `2db9c8996f` also migrates
+feedback from explicitly discarded frames. That path needs the maintained
+Clutter/Cogl frame-discarded signal, which is absent from the pinned
+renderer. The scheduled queue uses Mutter 51.1's original behavior.
 
 Rust owns the pending buffer scale and transform and the surface's applied
 mapping and committed client scale. Synchronized transactions merge scale
@@ -1323,7 +1334,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 18729 | 220024 | 7.84% |
+| Mutter core and backends | 18963 | 219997 | 7.94% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
