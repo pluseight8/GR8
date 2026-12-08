@@ -208,34 +208,27 @@ reload_prop_value (MetaWindow          *window,
 }
 
 static void
+report_wm_client_machine (const char *name)
+{
+  meta_topic (META_DEBUG_X11,
+              "Window has client machine \"%s\"",
+              name ? name : "unset");
+}
+
+static void
 reload_wm_client_machine (MetaWindow    *window,
                           MetaPropValue *value,
                           gboolean       initial)
 {
+  g_autoptr (MetaWindow) pin = g_object_ref (window);
   MetaWindowX11Private *priv =
-    meta_window_x11_get_private (META_WINDOW_X11 (window));
+    meta_window_x11_get_private (META_WINDOW_X11 (pin));
+  const char *name = value->type != META_PROP_VALUE_INVALID ? value->v.str : NULL;
+  char hostname[HOST_NAME_MAX + 1] = "";
 
-  g_clear_pointer (&priv->wm_client_machine, g_free);
-
-  if (value->type != META_PROP_VALUE_INVALID)
-    priv->wm_client_machine = g_strdup (value->v.str);
-
-  meta_topic (META_DEBUG_X11,
-              "Window has client machine \"%s\"",
-              priv->wm_client_machine ? priv->wm_client_machine : "unset");
-
-  if (priv->wm_client_machine == NULL)
-    {
-      window->is_remote = FALSE;
-    }
-  else
-    {
-      char hostname[HOST_NAME_MAX + 1] = "";
-
-      gethostname (hostname, HOST_NAME_MAX + 1);
-
-      window->is_remote = g_strcmp0 (priv->wm_client_machine, hostname) != 0;
-    }
+  gr8_x11_client_machine_reload (&priv->client_machine, name,
+                                 report_wm_client_machine,
+                                 hostname, sizeof (hostname), gethostname);
 }
 
 static void
@@ -527,30 +520,32 @@ set_title_text (MetaWindow  *window,
 {
   MetaWindowX11Private *priv =
     meta_window_x11_get_private (META_WINDOW_X11 (window));
-  gboolean modified = FALSE;
+  Gr8X11TitleKind kind;
+  gboolean modified;
 
   if (!target)
     return FALSE;
 
   g_free (*target);
 
-  if (!title)
-    *target = g_strdup ("");
-  else if (g_utf8_strlen (title, MAX_TITLE_LENGTH + 1) > MAX_TITLE_LENGTH)
+  kind = gr8_x11_client_machine_title_kind (&priv->client_machine,
+                                           title, MAX_TITLE_LENGTH);
+  switch (kind)
     {
+    case GR8_X11_TITLE_PLAIN:
+      *target = g_strdup (title ? title : "");
+      break;
+    case GR8_X11_TITLE_TRUNCATED:
       *target = meta_g_utf8_strndup (title, MAX_TITLE_LENGTH);
-      modified = TRUE;
-    }
-  /* if WM_CLIENT_MACHINE indicates this machine is on a remote host
-   * lets place that hostname in the title */
-  else if (meta_window_is_remote (window))
-    {
+      break;
+    case GR8_X11_TITLE_REMOTE:
       *target = g_strdup_printf (_("%s (on %s)"),
-                                 title, priv->wm_client_machine);
-      modified = TRUE;
+                                 title,
+                                 gr8_x11_client_machine_name (&priv->client_machine));
+      break;
     }
-  else
-    *target = g_strdup (title);
+
+  modified = kind != GR8_X11_TITLE_PLAIN;
 
   if (modified && atom != None)
     meta_prop_set_utf8_string_hint (window->display->x11_display,

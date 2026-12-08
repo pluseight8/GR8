@@ -40,6 +40,34 @@ typedef enum _MetaBypassCompositorHint
 
 typedef struct _MetaWindowX11Private MetaWindowX11Private;
 
+typedef struct
+{
+  guintptr storage[2];
+} Gr8X11ClientMachine;
+
+typedef enum
+{
+  GR8_X11_TITLE_PLAIN,
+  GR8_X11_TITLE_TRUNCATED,
+  GR8_X11_TITLE_REMOTE,
+} Gr8X11TitleKind;
+
+#pragma GCC visibility push(hidden)
+void gr8_x11_client_machine_init (Gr8X11ClientMachine *state);
+void gr8_x11_client_machine_finalize (const Gr8X11ClientMachine *state);
+const char *gr8_x11_client_machine_name (const Gr8X11ClientMachine *state);
+gboolean gr8_x11_client_machine_remote (const Gr8X11ClientMachine *state);
+void gr8_x11_client_machine_reload (const Gr8X11ClientMachine *state,
+                                    const char               *name,
+                                    void                    (* report) (const char *),
+                                    char                     *local,
+                                    gsize                     capacity,
+                                    int                     (* read_hostname) (char *, size_t));
+Gr8X11TitleKind gr8_x11_client_machine_title_kind (const Gr8X11ClientMachine *state,
+                                                  const char               *title,
+                                                  gsize                     limit);
+#pragma GCC visibility pop
+
 struct _MetaWindowX11Private
 {
   /* TRUE if the client forced these on */
@@ -104,7 +132,7 @@ struct _MetaWindowX11Private
 
   MetaSyncCounter sync_counter;
 
-  char *wm_client_machine;
+  Gr8X11ClientMachine client_machine;
   char *sm_client_id;
 
   MetaWindowConfig *wm_state_config;

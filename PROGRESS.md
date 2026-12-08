@@ -482,10 +482,12 @@
   probe covers the native Wayland batch and X11 property notification rules.
 - Rust owns the startup sequence list and its polling source. The public
   borrowed list still uses GSList, and native code supplies the sequence
-  properties and GObject signals.
+  properties and GObject signals. Both
+  [startup registry jobs passed](https://github.com/pluseight8/GR8/actions/runs/47945505508).
 - The sandboxed application ID and resolver order are moved to Rust.
   The archive probe covers resolver order and paired native first-show
-  fixtures cover the nullable getter.
+  fixtures cover the nullable getter. Both
+  [sandbox identity jobs passed](https://github.com/pluseight8/GR8/actions/runs/47946118158).
 - Rust owns explicit startup IDs and the startup property assignment order.
   The archive probe and paired first-show fixtures cover inherited IDs and
   live startup values after completion.
@@ -499,15 +501,17 @@
   metadata. Native XWayland supplies group selection and property reads.
 - Rust owns launch context workspace and timestamp and dispatches startup
   registration or failure through native GIO and protocol services.
-- Next action: move the remaining X11 client-machine and session-client
-  metadata into Rust.
+- Rust owns per-window X11 client-machine metadata and remote title
+  selection. The archive and paired first-show checks observe the
+  inherited metadata and remote title rules.
+- Next action: move the X11 session client ID and leader lookup into Rust.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.64% |
+| Mutter core and backends | 6.69% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
