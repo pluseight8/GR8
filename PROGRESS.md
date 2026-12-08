@@ -2,10 +2,10 @@
 
 ## Current checkpoint
 
-- Previous hosted-green checkpoint: `ef71580c5f68c6b660aa0f212f5db0c98ad52971`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48062421977)
-  passed both jobs for subsurface placements, color, frame callbacks,
-  presentation feedback and FIFO publication.
+- Previous hosted-green checkpoint: `e395c516a79b506f3eb12b436d846dbb0911c903`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48070520325)
+  passed both jobs for transaction membership, entry payloads, apply order
+  and cached subsurface transactions.
 - Display State Ownership is the active stage. Window and workspace
   lifecycle work continues at the display, compositor and shell boundaries.
 - Completed: workspace manager layout and three generations, work-area cache
@@ -614,15 +614,17 @@
 - Rust owns transaction entry state and subsurface positions, including
   pending-state transfer, coalescing cached commits and ordered state
   retirement. Rust also owns membership and strong surface keys.
-- The next slice is transaction commit readiness and preparation,
-  including FIFO, buffer fences and placement dependencies.
+- Rust decides transaction readiness, including timed membership, fence
+  sources, surface-chain predecessors and actor-gated FIFO barriers.
+- The next slice is transaction commit preparation, including buffer
+  fence selection and placement dependencies.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 9.05% |
+| Mutter core and backends | 9.09% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -21,7 +21,7 @@ unsafe extern "C" {
 }
 
 #[derive(Default)]
-struct BufferSources {
+pub(super) struct BufferSources {
     // Each native source retains its buffer and lends the address as a key.
     pending: HashMap<Buffer, Source>,
 }
@@ -118,7 +118,7 @@ unsafe extern "C" fn gr8_transaction_buffer_sources_ready(
 /// # Safety
 /// The compositor lends a null or live owner on the main thread.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_buffer_sources_pending(
+pub(super) unsafe extern "C" fn gr8_transaction_buffer_sources_pending(
     sources: *const BufferSources,
 ) -> c_int {
     // SAFETY: The compositor lends this optional owner on the main thread.

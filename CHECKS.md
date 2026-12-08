@@ -905,10 +905,14 @@ continues to exercise the real protocol and actor effects.
 ## Timed Wayland transactions
 
 The [timed transaction probe](checks/wayland-timed-transactions-parity.rs)
-compares 512 schedules with the archived Mutter 51.1 compositor and
-transaction release code linked to GLib. Directed cases check the
-deadline boundary, newest-first order for equal timestamps, duplicate
-registration, and continued FIFO or fence blocking after timed release.
+compares 512 mixed schedules with the archived Mutter 51.1 compositor and
+transaction release code linked to GLib. It varies FIFO wait and barrier
+flags, actor availability, mapping and obscuration, missing entries,
+surface-chain predecessors and pending fences. The same blocker decisions
+are required with the FIFO clause from maintained commit `c6c1f2552b`.
+Directed cases check the 51.1 actor-query order, the deadline boundary,
+newest-first order for equal timestamps, duplicate registration, and
+continued FIFO or fence blocking after timed release.
 A GR8-only dispatch case checks withdrawal and replacement during the
 native apply effect. The paired live Wayland probe sends a future
 `wp_commit_timing_v1` timestamp on the second commit, alongside its FIFO

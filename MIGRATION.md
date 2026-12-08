@@ -805,12 +805,16 @@ at `a9b9d117e9`.
 
 Rust assigns the commit sequence and tracks active dispatch in the
 committed registry. Successor tickets are ordered and deduplicated.
-The dispatcher revalidates the registration after native readiness
+The dispatcher revalidates the registration after readiness
 checks and suppresses recursive application of an active transaction.
 Withdrawal and reuse at the same address invalidate older tickets.
-The shutdown drain suppresses new application attempts. Native code
-still checks FIFO and buffer readiness and applies the
-surface payloads in the inherited order.
+The shutdown drain suppresses new application attempts. Rust checks
+timed registration, buffer sources, each surface's chain head, and
+FIFO eligibility in the original order. Native hooks lend read-only
+actor and FIFO fields and apply the surface payloads. Maintained
+`gnome-51` commit `c6c1f2552b` checks the FIFO flags before querying the
+actor. The generated blocker decisions match that clause as well as
+the 51.1 reference, and the port retains the 51.1 query order.
 
 Rust dispatches hierarchy preparation, surface application and reverse
 child synchronization for each committed Wayland transaction. It sorts
@@ -1532,7 +1536,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 21890 | 219985 | 9.05% |
+| Mutter core and backends | 21993 | 220005 | 9.09% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

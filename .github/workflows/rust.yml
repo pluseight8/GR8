@@ -137,6 +137,7 @@ jobs:
             checks/wayland-transaction-dispatch.rs \
             checks/wayland-transaction-apply-order-parity.rs mutter/src/wayland/transaction-apply-order.rs \
             checks/wayland-transaction-buffer-sources-parity.rs mutter/src/wayland/transaction-buffer-sources.rs \
+            mutter/src/wayland/transaction-readiness.rs \
             checks/wayland-transaction-entry-parity.rs mutter/src/wayland/transaction-entry.rs \
             checks/wayland-transaction-entries-parity.rs mutter/src/wayland/transaction-entries.rs \
             checks/wayland-idle-inhibition-parity.rs mutter/src/wayland/idle-inhibition.rs \

@@ -9,7 +9,7 @@ use std::ptr;
 type Transaction = *mut c_void;
 
 #[derive(Default)]
-struct SurfaceTransactions {
+pub(super) struct SurfaceTransactions {
     queue: VecDeque<Transaction>,
 }
 
@@ -38,7 +38,7 @@ unsafe extern "C" fn gr8_surface_transactions_append(
 /// # Safety
 /// The surface lends its live queue, or null until the first registration.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_surface_transactions_front(
+pub(super) unsafe extern "C" fn gr8_surface_transactions_front(
     owner: *const SurfaceTransactions,
 ) -> Transaction {
     // SAFETY: The returned value is a copied identity of an owned registration.
