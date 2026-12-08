@@ -27,10 +27,19 @@ unsafe extern "C" {
     fn g_hash_table_destroy(table: Handle);
     fn g_hash_table_lookup(table: Handle, key: Handle) -> Handle;
     fn g_hash_table_insert(table: Handle, key: Handle, value: Handle) -> c_int;
+    fn g_hash_table_find(table: Handle, predicate: Predicate, data: Handle) -> Handle;
     fn g_hash_table_foreach_steal(table: Handle, predicate: Predicate, data: Handle) -> c_uint;
     fn g_hash_table_size(table: Handle) -> c_uint;
     fn g_hash_table_get_keys_as_array(table: Handle, length: *mut c_uint) -> *mut Handle;
     fn g_hash_table_iter_init(iter: Handle, table: Handle);
+}
+
+/// # Safety
+/// The table stays live and unmodified while the synchronous callback reads
+/// each entry in GLib bucket order, stopping when the callback returns true.
+pub(super) unsafe fn search_entries(table: Handle, predicate: Predicate, data: Handle) {
+    // SAFETY: GLib borrows all arguments for this read-only search.
+    unsafe { g_hash_table_find(table, predicate, data) };
 }
 
 /// # Safety
