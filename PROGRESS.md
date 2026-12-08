@@ -565,14 +565,18 @@
 - Rust owns deferred XWayland surface associations and the exact lifetime
   of their unmanaged observers. Native XWayland performs role and focus
   effects.
-- The next slice is Wayland timed transaction state.
+- Rust owns timed transaction membership, ordering and deadlines. It
+  detaches due entries before native apply. The maintained deadline
+  fallback source remains a separate upstream integration.
+- The next slice is committed Wayland transaction membership and the
+  transaction handoff between a surface and its dependents.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.16% |
+| Mutter core and backends | 8.21% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

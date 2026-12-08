@@ -19,6 +19,7 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
+    wp::commit_timing::v1::client::{wp_commit_timer_v1, wp_commit_timing_manager_v1},
     wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1},
     wp::presentation_time::client::{wp_presentation, wp_presentation_feedback},
     xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
@@ -75,6 +76,7 @@ struct Client {
     keyboard_focused: bool,
     observe_presentation: bool,
     fifo_manager: Option<wp_fifo_manager_v1::WpFifoManagerV1>,
+    timing_manager: Option<wp_commit_timing_manager_v1::WpCommitTimingManagerV1>,
     presentation: Option<[wp_presentation::WpPresentation; 2]>,
     presented: [Option<Presented>; 4],
     synced_outputs: [u32; 4],
@@ -109,6 +111,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 }
                 "wp_fifo_manager_v1" if client.observe_presentation => {
                     client.fifo_manager = Some(registry.bind(name, 1, queue, ()));
+                }
+                "wp_commit_timing_manager_v1" if client.observe_presentation => {
+                    client.timing_manager = Some(registry.bind(name, 1, queue, ()));
                 }
                 "wp_presentation" if client.observe_presentation && version >= 2 => {
                     client.presentation = Some([
@@ -303,6 +308,8 @@ delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wp_fifo_manager_v1::WpFifoManagerV1);
 delegate_noop!(Client: ignore wp_fifo_v1::WpFifoV1);
+delegate_noop!(Client: ignore wp_commit_timing_manager_v1::WpCommitTimingManagerV1);
+delegate_noop!(Client: ignore wp_commit_timer_v1::WpCommitTimerV1);
 delegate_noop!(Client: ignore wp_presentation::WpPresentation);
 
 fn wait_for_configure(
@@ -796,6 +803,20 @@ fn run_ping_probe() -> TestResult {
     Ok(())
 }
 
+fn create_timing_redraw() -> TestResult<(Window, EventQueue<Client>, Client)> {
+    let connection = Connection::connect_to_env()?;
+    let mut queue = connection.new_event_queue();
+    let handle = queue.handle();
+    let mut client = Client::default();
+    connection.display().get_registry(&handle, ());
+    queue.roundtrip(&mut client)?;
+    let mut window = create_window(&client, &handle, "GR8 Timing Redraw")?;
+    window.surface.commit();
+    let configure = wait_for_configure(&mut queue, &mut client, 0, "redraw window", |_| true)?;
+    window.commit_size(&mut client, &mut queue, 100, 80, Some(&configure))?;
+    Ok((window, queue, client))
+}
+
 fn run_presentation_probe() -> TestResult {
     let connection = Connection::connect_to_env()?;
     let mut queue = connection.new_event_queue();
@@ -817,21 +838,35 @@ fn run_presentation_probe() -> TestResult {
         .as_ref()
         .ok_or("missing wp_fifo_manager_v1")?
         .get_fifo(&window.surface, &handle, ());
+    let timer = client
+        .timing_manager
+        .as_ref()
+        .ok_or("missing wp_commit_timing_manager_v1")?
+        .get_timer(&window.surface, &handle, ());
     window.surface.commit();
     let configure = wait_for_configure(&mut queue, &mut client, 0, "initial", |_| true)?;
 
+    let mut redraw = None;
     for (frame, initial) in [Some(&configure), None].into_iter().enumerate() {
-        if frame == 0 {
+        let target = if frame == 0 {
             fifo.set_barrier();
+            None
         } else {
+            redraw = Some(create_timing_redraw()?);
             fifo.wait_barrier();
-        }
+            let target_us = u64::try_from(gtk::glib::monotonic_time())? + 350_000;
+            let seconds = target_us / 1_000_000;
+            let nanoseconds = (target_us % 1_000_000) as u32 * 1_000;
+            timer.set_timestamp((seconds >> 32) as u32, seconds as u32, nanoseconds);
+            Some((target_us, seconds, nanoseconds))
+        };
         let slot = 2 * frame;
         let _v1 = presentation[0].feedback(&window.surface, &handle, slot);
         let _v2 = presentation[1].feedback(&window.surface, &handle, slot + 1);
         window.submit_size(&mut client, &queue, 320, 240, initial)?;
 
         let deadline = Instant::now() + Duration::from_secs(3);
+        let mut requested_redraw = false;
         loop {
             queue.roundtrip(&mut client)?;
             if let (Some(v1), Some(v2)) = (client.presented[slot], client.presented[slot + 1]) {
@@ -846,18 +881,41 @@ fn run_presentation_probe() -> TestResult {
                 if frame > 0 {
                     assert!(v1.sequence >= client.presented[0].unwrap().sequence);
                 }
+                if let Some((_, seconds, nanoseconds)) = target {
+                    assert!(
+                        (v1.seconds, v1.nanoseconds) >= (seconds, nanoseconds),
+                        "frame occurred before the requested commit timestamp"
+                    );
+                }
                 println!(
                     "presentation frame {} versions 1/2 sync-output and feedback matched",
                     frame + 1
                 );
                 break;
             }
+            if let Some((target_us, _, _)) = target
+                && !requested_redraw
+                && u64::try_from(gtk::glib::monotonic_time())? >= target_us
+                && let Some((window, queue, client)) = redraw.as_mut()
+            {
+                // Mutter 51.1 applies expired constraints before a stage update.
+                // A separate surface supplies damage without touching this commit.
+                window.commit_size(client, queue, 100, 80, None)?;
+                requested_redraw = true;
+            }
             if Instant::now() >= deadline {
-                return Err("missing presentation feedback".into());
+                return Err(
+                    format!("missing presentation feedback for frame {}", frame + 1).into(),
+                );
             }
             thread::sleep(Duration::from_millis(10));
         }
     }
+    if let Some((redraw, mut redraw_queue, mut redraw_client)) = redraw {
+        redraw.destroy();
+        redraw_queue.roundtrip(&mut redraw_client)?;
+    }
+    timer.destroy();
     fifo.destroy();
     window.destroy();
     queue.roundtrip(&mut client)?;
