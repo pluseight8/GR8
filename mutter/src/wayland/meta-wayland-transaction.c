@@ -45,8 +45,6 @@ struct _MetaWaylandTransaction
 
   /* Sources for buffers which are not ready yet */
   GHashTable *buf_sources;
-
-  int64_t target_presentation_time_us;
 };
 
 struct _MetaWaylandTransactionEntry
@@ -61,12 +59,6 @@ struct _MetaWaylandTransactionEntry
   int x;
   int y;
 };
-
-int64_t
-meta_wayland_transaction_get_target_presentation_time_us (const MetaWaylandTransaction *transaction)
-{
-  return transaction->target_presentation_time_us;
-}
 
 static MetaWaylandTransactionEntry *
 meta_wayland_transaction_get_entry (MetaWaylandTransaction *transaction,
@@ -250,7 +242,8 @@ has_dependencies (MetaWaylandTransaction *transaction)
   MetaWaylandSurface *surface;
   MetaWaylandTransactionEntry *entry;
 
-  if (transaction->target_presentation_time_us)
+  if (meta_wayland_compositor_has_timed_transaction (transaction->compositor,
+                                                     transaction))
     return TRUE;
 
   if (transaction->buf_sources &&
@@ -308,18 +301,10 @@ meta_wayland_transaction_maybe_apply (MetaWaylandTransaction *transaction)
     }
 }
 
-gboolean
-meta_wayland_transaction_unblock_timed (MetaWaylandTransaction *transaction,
-                                        int64_t                 target_time_us)
+void
+meta_wayland_transaction_unblock_timed (MetaWaylandTransaction *transaction)
 {
-  if (target_time_us < transaction->target_presentation_time_us)
-    return FALSE;
-
-  transaction->target_presentation_time_us = 0;
-
   meta_wayland_transaction_maybe_apply (transaction);
-
-  return TRUE;
 }
 
 void
@@ -458,6 +443,7 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
   int i;
   gint64 max_time_us = 0;
   MetaWaylandSurface *max_time_surface = NULL;
+  ClutterFrameClock *frame_clock = NULL;
 
   g_hash_table_iter_init (&iter, transaction->entries);
   while (g_hash_table_iter_next (&iter,
@@ -507,7 +493,6 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
   if (max_time_us > g_get_monotonic_time ())
     {
       MetaSurfaceActor *actor;
-      ClutterFrameClock *frame_clock = NULL;
 
       /* When the surface has no role assigned yet, it doesn't have an actor.
        * Ideally we would still manage to schedule the commits, but for now we
@@ -517,14 +502,6 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
       actor = meta_wayland_surface_get_actor (max_time_surface);
       if (actor)
         frame_clock = clutter_actor_pick_frame_clock (CLUTTER_ACTOR (actor), NULL);
-
-      if (frame_clock)
-        {
-          maybe_apply = FALSE;
-          transaction->target_presentation_time_us = max_time_us;
-          meta_wayland_compositor_add_timed_transaction (transaction->compositor, transaction);
-          clutter_frame_clock_add_future_time (frame_clock, max_time_us);
-        }
     }
   transaction->committed_sequence = ++committed_sequence;
   transaction->node.data = transaction;
@@ -551,7 +528,13 @@ meta_wayland_transaction_commit (MetaWaylandTransaction *transaction)
       surface->transaction.last_committed = transaction;
     }
 
-  if (maybe_apply)
+  if (frame_clock)
+    {
+      meta_wayland_compositor_add_timed_transaction (transaction->compositor,
+                                                     transaction, max_time_us);
+      clutter_frame_clock_add_future_time (frame_clock, max_time_us);
+    }
+  else if (maybe_apply)
     meta_wayland_transaction_maybe_apply (transaction);
 }
 
@@ -732,6 +715,8 @@ meta_wayland_transaction_free (MetaWaylandTransaction *transaction)
       GQueue *committed_queue =
         meta_wayland_compositor_get_committed_transactions (transaction->compositor);
 
+      meta_wayland_compositor_remove_timed_transaction (transaction->compositor,
+                                                        transaction);
       g_queue_unlink (committed_queue, &transaction->node);
     }
 

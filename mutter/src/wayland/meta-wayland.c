@@ -94,6 +94,7 @@ static char *_display_name_override;
 
 typedef struct _Gr8FrameSources Gr8FrameSources;
 typedef struct _Gr8ReadySurfaces Gr8ReadySurfaces;
+typedef struct _Gr8TimedTransactions Gr8TimedTransactions;
 
 typedef struct _MetaWaylandCompositorPrivate
 {
@@ -103,6 +104,7 @@ typedef struct _MetaWaylandCompositorPrivate
   Gr8FrameSources *frame_callback_sources;
   Gr8ReadySurfaces *frame_callback_surfaces;
   Gr8ReadySurfaces *barrier_surfaces;
+  Gr8TimedTransactions *timed_transactions;
 } MetaWaylandCompositorPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaWaylandCompositor, meta_wayland_compositor,
@@ -397,24 +399,31 @@ frame_callback_source_new (MetaWaylandCompositor *compositor,
   return &frame_callback_source->source;
 }
 
+#pragma GCC visibility push(hidden)
+Gr8TimedTransactions * gr8_timed_transactions_new (void);
+void gr8_timed_transactions_free (Gr8TimedTransactions *queue);
+void gr8_timed_transactions_add (Gr8TimedTransactions   *queue,
+                                 MetaWaylandTransaction *transaction,
+                                 int64_t                 deadline);
+void gr8_timed_transactions_remove (Gr8TimedTransactions   *queue,
+                                    MetaWaylandTransaction *transaction);
+gboolean gr8_timed_transactions_contains (Gr8TimedTransactions   *queue,
+                                          MetaWaylandTransaction *transaction);
+gboolean gr8_timed_transactions_release (Gr8TimedTransactions *queue,
+                                         int64_t               deadline,
+                                         void (* release) (MetaWaylandTransaction *));
+#pragma GCC visibility pop
+
 static gboolean
-clear_time_constraints_for_stage_view_transactions (MetaWaylandCompositor *compositor,
-                                                    ClutterStageView      *stage_view,
-                                                    int64_t                target_time_us)
+clear_time_constraints_for_transactions (MetaWaylandCompositor *compositor,
+                                          int64_t                target_time_us)
 {
-  MetaWaylandTransaction *transaction;
-  gboolean cleared = FALSE;
+  g_autoptr (MetaWaylandCompositor) held_compositor = g_object_ref (compositor);
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (held_compositor);
 
-  while ((transaction = g_queue_peek_head (compositor->timed_transactions)))
-    {
-      if (!meta_wayland_transaction_unblock_timed (transaction, target_time_us))
-        break;
-
-      g_queue_pop_head (compositor->timed_transactions);
-      cleared = TRUE;
-    }
-
-  return cleared;
+  return gr8_timed_transactions_release (priv->timed_transactions, target_time_us,
+                                         meta_wayland_transaction_unblock_timed);
 }
 
 static gboolean
@@ -456,9 +465,8 @@ on_before_update (ClutterStage          *stage,
                                                      &expected_presentation_time_us))
     expected_presentation_time_us = g_get_monotonic_time ();
 
-  if (clear_time_constraints_for_stage_view_transactions (compositor,
-                                                          stage_view,
-                                                          expected_presentation_time_us))
+  if (clear_time_constraints_for_transactions (compositor,
+                                               expected_presentation_time_us))
     frame->is_target_presentation_time = TRUE;
 }
 
@@ -638,32 +646,37 @@ meta_wayland_compositor_remove_presentation_feedback_surface (MetaWaylandComposi
     gr8_presentation_queue_remove_surface (compositor->presentation_time.queue, surface);
 }
 
-static int
-compare_transaction_times (const MetaWaylandTransaction *a,
-                           const MetaWaylandTransaction *b,
-                           void                         *data)
+void
+meta_wayland_compositor_add_timed_transaction (MetaWaylandCompositor  *compositor,
+                                               MetaWaylandTransaction *transaction,
+                                               int64_t                 target_time_us)
 {
-  int64_t target_time_us_a = meta_wayland_transaction_get_target_presentation_time_us (a);
-  int64_t target_time_us_b = meta_wayland_transaction_get_target_presentation_time_us (b);
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (compositor);
 
-  if (target_time_us_a > target_time_us_b)
-    return 1;
-
-  if (target_time_us_a < target_time_us_b)
-    return -1;
-
-  return 0;
+  gr8_timed_transactions_add (priv->timed_transactions, transaction, target_time_us);
 }
 
 void
-meta_wayland_compositor_add_timed_transaction (MetaWaylandCompositor  *compositor,
+meta_wayland_compositor_remove_timed_transaction (MetaWaylandCompositor  *compositor,
+                                                  MetaWaylandTransaction *transaction)
+{
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (compositor);
+
+  if (priv->timed_transactions)
+    gr8_timed_transactions_remove (priv->timed_transactions, transaction);
+}
+
+gboolean
+meta_wayland_compositor_has_timed_transaction (MetaWaylandCompositor  *compositor,
                                                MetaWaylandTransaction *transaction)
 {
-  if (g_queue_find (compositor->timed_transactions, transaction))
-    return;
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (compositor);
 
-  g_queue_insert_sorted (compositor->timed_transactions, transaction,
-                         (GCompareDataFunc)compare_transaction_times, NULL);
+  return priv->timed_transactions &&
+         gr8_timed_transactions_contains (priv->timed_transactions, transaction);
 }
 
 void
@@ -823,10 +836,12 @@ meta_wayland_compositor_finalize (GObject *object)
   g_clear_pointer (&compositor->scheduled_surface_associations,
                    gr8_xwayland_associations_free);
 
+  g_signal_handlers_disconnect_by_func (stage, on_before_update, compositor);
   g_signal_handlers_disconnect_by_func (stage, on_after_update, compositor);
   g_signal_handlers_disconnect_by_func (stage, on_presented, compositor);
 
   meta_wayland_transaction_finalize (compositor);
+  g_clear_pointer (&priv->timed_transactions, gr8_timed_transactions_free);
 
   g_clear_object (&compositor->dma_buf_manager);
 
@@ -841,8 +856,6 @@ meta_wayland_compositor_finalize (GObject *object)
   g_clear_pointer (&compositor->display_name, g_free);
   g_clear_pointer (&compositor->wayland_display, wl_display_destroy);
   g_clear_pointer (&compositor->source, g_source_destroy);
-
-  g_queue_free (compositor->timed_transactions);
 
   G_OBJECT_CLASS (meta_wayland_compositor_parent_class)->finalize (object);
 }
@@ -869,7 +882,7 @@ meta_wayland_compositor_init (MetaWaylandCompositor *compositor)
   priv->frame_callback_sources = gr8_frame_sources_new ();
   priv->frame_callback_surfaces = gr8_ready_surfaces_new ();
   priv->barrier_surfaces = gr8_ready_surfaces_new ();
-  compositor->timed_transactions = g_queue_new ();
+  priv->timed_transactions = gr8_timed_transactions_new ();
 }
 
 static void
