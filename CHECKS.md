@@ -814,6 +814,14 @@ send to retire the current or next resource and check listener cleanup.
 The paired `wayland-xdg-shell`, `wayland-subsurface` and `wayland-cursor`
 suites exercise the role paths in the running compositor.
 
+The [compositor registry probe](checks/wayland-frame-callback-surfaces-parity.rs)
+compares 512 seeded sequences using the exact archived entry points and
+current adapters. It checks actor availability, primary-view and flush
+selection, duplicate suppression, newest-first order and timestamp
+truncation. Three GR8-only cases cover re-registration, retirement of an
+upcoming surface and nested dispatch. The same paired native suites and
+`wayland-stable-rounding` exercise delivery to real clients.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the
