@@ -41,6 +41,8 @@ mod timed_transactions;
 mod surface_transactions;
 #[path = "../wayland/transaction-buffer-sources.rs"]
 mod transaction_buffer_sources;
+#[path = "../wayland/committed-transactions.rs"]
+pub(crate) mod committed_transactions;
 #[path = "../wayland/xdg-foreign-exports.rs"]
 mod xdg_foreign_exports;
 #[path = "../wayland/xdg-foreign-imports.rs"]

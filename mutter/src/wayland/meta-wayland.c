@@ -105,6 +105,7 @@ typedef struct _MetaWaylandCompositorPrivate
   Gr8ReadySurfaces *frame_callback_surfaces;
   Gr8ReadySurfaces *barrier_surfaces;
   Gr8TimedTransactions *timed_transactions;
+  Gr8CommittedTransactions *committed_transactions;
 } MetaWaylandCompositorPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaWaylandCompositor, meta_wayland_compositor,
@@ -423,6 +424,11 @@ gboolean gr8_timed_transactions_release (Gr8TimedTransactions *queue,
                                          void (* release) (MetaWaylandTransaction *));
 #pragma GCC visibility pop
 
+#pragma GCC visibility push(hidden)
+Gr8CommittedTransactions * gr8_committed_transactions_new (void);
+void gr8_committed_transactions_free (Gr8CommittedTransactions *owner);
+#pragma GCC visibility pop
+
 G_STATIC_ASSERT (G_PRIORITY_DEFAULT_IDLE == 200);
 
 static GSourceFuncs timed_transactions_source_funcs = {
@@ -716,10 +722,13 @@ meta_wayland_compositor_remove_barrier_surface (MetaWaylandCompositor *composito
     gr8_ready_surfaces_remove (priv->barrier_surfaces, surface);
 }
 
-GQueue *
+Gr8CommittedTransactions *
 meta_wayland_compositor_get_committed_transactions (MetaWaylandCompositor *compositor)
 {
-  return &compositor->committed_transactions;
+  MetaWaylandCompositorPrivate *priv =
+    meta_wayland_compositor_get_instance_private (compositor);
+
+  return priv->committed_transactions;
 }
 
 static gboolean
@@ -858,6 +867,7 @@ meta_wayland_compositor_finalize (GObject *object)
   g_signal_handlers_disconnect_by_func (stage, on_presented, compositor);
 
   meta_wayland_transaction_finalize (compositor);
+  g_clear_pointer (&priv->committed_transactions, gr8_committed_transactions_free);
   g_clear_pointer (&priv->timed_transactions, gr8_timed_transactions_free);
 
   g_clear_object (&compositor->dma_buf_manager);
@@ -900,6 +910,7 @@ meta_wayland_compositor_init (MetaWaylandCompositor *compositor)
   priv->frame_callback_surfaces = gr8_ready_surfaces_new ();
   priv->barrier_surfaces = gr8_ready_surfaces_new ();
   priv->timed_transactions = gr8_timed_transactions_new ();
+  priv->committed_transactions = gr8_committed_transactions_new ();
 }
 
 static void
@@ -1063,7 +1074,6 @@ meta_wayland_compositor_new (MetaContext *context)
   meta_wayland_text_input_init (compositor);
   meta_wayland_init_presentation_time (compositor);
   meta_wayland_activation_init (compositor);
-  meta_wayland_transaction_init (compositor);
   meta_wayland_idle_inhibit_init (compositor);
   meta_wayland_drm_syncobj_init (compositor);
   meta_wayland_init_xdg_wm_dialog (compositor);
