@@ -34,16 +34,12 @@ typedef struct _MetaWaylandPresentationFeedback
   MetaWaylandSurface *surface;
 } MetaWaylandPresentationFeedback;
 
+typedef struct _Gr8PresentationQueue Gr8PresentationQueue;
+
 typedef struct _MetaWaylandPresentationTime
 {
   GList *feedback_surfaces;
-
-  /*
-   * A mapping from (ClutterStageView *) to a
-   * (MetaWaylandPresentationFeedback *) wl_list of presentation-time feedbacks
-   * that are scheduled to be presented.
-   */
-  GHashTable *feedbacks;
+  Gr8PresentationQueue *queue;
 } MetaWaylandPresentationTime;
 
 void meta_wayland_presentation_time_finalize (MetaWaylandCompositor *compositor);

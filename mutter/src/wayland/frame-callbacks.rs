@@ -3,17 +3,14 @@
 
 use core::ffi::{c_int, c_void};
 use core::ptr::{addr_of_mut, from_mut, null_mut};
+#[path = "intrusive-list.rs"]
+mod intrusive_list;
+use intrusive_list::{Link, detach, initialize, splice_after};
 
 type Resource = *mut c_void;
 type Send = unsafe extern "C" fn(Resource, u32);
 type Watch = unsafe extern "C" fn(Resource, *mut Listener);
 type Destroy = unsafe extern "C" fn(Resource);
-
-#[repr(C)]
-struct Link {
-    prev: *mut Link,
-    next: *mut Link,
-}
 
 // The C build checks the layout of this prefix. The remaining fields in
 // MetaWaylandFrameCallback belong to the native resource adapter.
@@ -33,27 +30,6 @@ struct Listener {
 struct ResourceWatch {
     listener: Listener,
     resource: Resource,
-}
-
-// SAFETY: The caller owns a stable, writable list link.
-unsafe fn initialize(link: *mut Link) {
-    // SAFETY: A self-linked node is either an empty list or a detached node.
-    unsafe {
-        link.write(Link {
-            prev: link,
-            next: link,
-        });
-    }
-}
-
-// SAFETY: The link is in a live Wayland list on the compositor thread.
-unsafe fn detach(link: *mut Link) {
-    // SAFETY: Both neighbours belong to this list and remain live.
-    unsafe {
-        (*(*link).prev).next = (*link).next;
-        (*(*link).next).prev = (*link).prev;
-        initialize(link);
-    }
 }
 
 /// # Safety
@@ -76,8 +52,7 @@ unsafe extern "C" fn gr8_wayland_frame_callbacks_take(
     // SAFETY: Splice the complete list, keeping each callback's resource-owned
     // node available to its original destructor, and leave the source empty.
     unsafe {
-        let first = (*pending).next;
-        if first == pending {
+        if (*pending).next == pending {
             return 0;
         }
         let was_empty = (*callbacks).next == callbacks;
@@ -86,13 +61,7 @@ unsafe extern "C" fn gr8_wayland_frame_callbacks_take(
         } else {
             (*callbacks).prev
         };
-        let successor = (*after).next;
-        let last = (*pending).prev;
-        (*after).next = first;
-        (*first).prev = after;
-        (*last).next = successor;
-        (*successor).prev = last;
-        initialize(pending);
+        splice_after(after, pending);
         1 + c_int::from(was_empty)
     }
 }

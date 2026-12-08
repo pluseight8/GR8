@@ -2,10 +2,10 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `808f61394042b2360a3b8b35f1b66c21cbe350c3`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48023171858)
-  passed both jobs for xdg-foreign import ownership, including the
-  archived operations and paired native tests.
+- Latest hosted-green revision: `59338af0a1b738d0f8daf5b717a6e3e36c7138a0`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48029590377)
+  passed both jobs for Wayland buffer mapping, presentation, frame
+  callbacks and output retirement.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -551,15 +551,18 @@
   when an in-process callback applies a newer topology during assembly.
 - Rust owns pending buffer scale and transform, their applied snapshot,
   and committed scale for Wayland surfaces and subsurfaces.
-- Next action: migrate adjacent Wayland output observations while keeping
-  protocol and renderer interfaces stable.
+- Rust owns presentation feedback scheduled by stage view and frame.
+  The queue detaches due records before native effects and cancels
+  stale delivery after a monitor reset.
+- Next action: migrate the pre-paint presentation surface collection
+  and its teardown observation.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.84% |
+| Mutter core and backends | 7.94% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
