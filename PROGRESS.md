@@ -568,6 +568,8 @@
 - Rust owns timed transaction membership, ordering and deadlines. A
   default-idle fallback source releases due entries when stage updates
   stop, including commits without a frame clock.
+- Rust owns per-transaction Wayland buffer source membership, attachment
+  and cancellation. The native adapters provide fence readiness.
 - The next slice is committed Wayland transaction membership and the
   transaction handoff between a surface and its dependents.
 
@@ -576,7 +578,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.26% |
+| Mutter core and backends | 8.31% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -726,6 +726,15 @@ and disables the source while the queue is empty. The before-update path
 can still release timed transactions. Teardown detaches the source before
 finalizing the committed transactions.
 
+Rust owns each Wayland transaction's pending buffer sources. It admits a
+single source per buffer, retains the native GSource reference, and attaches
+it to the thread-default context. Dispatch removes the exact source before
+native transaction reconsideration. Teardown detaches the registry before
+cancelling sources and releasing transaction entries. Native adapters
+still create DMA-buffer and syncobj fences and report readiness. Their
+transaction paths match maintained `gnome-51` at `a9b9d117e9`. GR8 rejects
+stale dispatch and retains failed attachments as blockers until teardown.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1383,7 +1392,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 19803 | 220010 | 8.26% |
+| Mutter core and backends | 19932 | 219999 | 8.31% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

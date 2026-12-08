@@ -37,6 +37,8 @@ mod pending_configurations;
 mod presentation_queue;
 #[path = "../wayland/timed-transactions.rs"]
 mod timed_transactions;
+#[path = "../wayland/transaction-buffer-sources.rs"]
+mod transaction_buffer_sources;
 #[path = "../wayland/xdg-foreign-exports.rs"]
 mod xdg_foreign_exports;
 #[path = "../wayland/xdg-foreign-imports.rs"]
