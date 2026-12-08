@@ -48,6 +48,17 @@ unsafe extern "C" {
     fn XMapWindow(display: Connection, window: Window) -> c_int;
     fn XDestroyWindow(display: Connection, window: Window) -> c_int;
     fn XSetWMHints(display: Connection, window: Window, hints: *mut WmHints) -> c_int;
+    fn XInternAtom(display: Connection, name: *const c_char, only_if_exists: c_int) -> c_ulong;
+    fn XChangeProperty(
+        display: Connection,
+        window: Window,
+        property: c_ulong,
+        property_type: c_ulong,
+        format: c_int,
+        mode: c_int,
+        data: *const u8,
+        count: c_int,
+    ) -> c_int;
     fn XSync(display: Connection, discard: c_int) -> c_int;
 }
 
@@ -62,18 +73,51 @@ unsafe fn join(display: Connection, window: Window, leader: Window) {
     unsafe { XSetWMHints(display, window, &mut hints) };
 }
 
+unsafe fn set_session_id(display: Connection, window: Window, id: &CStr) {
+    // SAFETY: Xlib copies the supplied STRING bytes during the request.
+    unsafe {
+        XChangeProperty(
+            display,
+            window,
+            XInternAtom(display, c"SM_CLIENT_ID".as_ptr(), 0),
+            XInternAtom(display, c"STRING".as_ptr(), 0),
+            8,
+            0,
+            id.as_ptr().cast(),
+            id.to_bytes().len() as c_int,
+        );
+    }
+}
+
 unsafe fn create(
     display: Connection,
     root: Window,
     leader: Window,
     title: &CStr,
     x: c_int,
+    session: (Window, Option<&CStr>),
 ) -> Window {
     // SAFETY: All XIDs belong to this isolated client connection.
     unsafe {
         let window = XCreateSimpleWindow(display, root, x, 40, 240, 180, 0, 0, 0);
         XStoreName(display, window, title.as_ptr());
         join(display, window, leader);
+        let (client_leader, session_id) = session;
+        if client_leader != 0 {
+            XChangeProperty(
+                display,
+                window,
+                XInternAtom(display, c"WM_CLIENT_LEADER".as_ptr(), 0),
+                XInternAtom(display, c"WINDOW".as_ptr(), 0),
+                32,
+                0,
+                (&raw const client_leader).cast(),
+                1,
+            );
+        }
+        if let Some(id) = session_id {
+            set_session_id(display, window, id);
+        }
         XMapWindow(display, window);
         XSync(display, 0);
         window
@@ -120,9 +164,24 @@ fn main() {
         let root = XDefaultRootWindow(display);
         let first = XCreateSimpleWindow(display, root, 0, 0, 1, 1, 0, 0, 0);
         let second = XCreateSimpleWindow(display, root, 0, 0, 1, 1, 0, 0, 0);
-        let a = create(display, root, first, c"GR8 Group A", 0);
-        let b = create(display, root, first, c"GR8 Group B", 260);
-        let c = create(display, root, second, c"GR8 Group C", 520);
+        set_session_id(display, first, c"gr8-sm-direct");
+        let a = create(
+            display,
+            root,
+            first,
+            c"GR8 Group A",
+            0,
+            (first, Some(c"gr8-sm-ignored")),
+        );
+        let b = create(display, root, first, c"GR8 Group B", 260, (0, None));
+        let c = create(
+            display,
+            root,
+            second,
+            c"GR8 Group C",
+            520,
+            (0, Some(c"gr8-sm-self")),
+        );
         wait("gr8-x11-groups-initial");
 
         join(display, b, second);
@@ -133,7 +192,15 @@ fn main() {
         XSync(display, 0);
         wait("gr8-x11-groups-leader-retired");
 
-        let d = create(display, root, first, c"GR8 Group D", 0);
+        let d = create(
+            display,
+            root,
+            first,
+            c"GR8 Group D",
+            0,
+            (second, Some(c"gr8-sm-ignored")),
+        );
+        println!("session leader without ID {second:#x}");
         wait("gr8-x11-groups-leader-reused");
 
         for window in [b, c, d] {

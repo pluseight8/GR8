@@ -120,6 +120,7 @@ jobs:
             checks/xdg-surface-geometry-parity.rs checks/xdg-toplevel-size-hints-parity.rs \
             checks/x11-sync-alarms-parity.rs checks/xwayland-alarm-signals.rs checks/xwayland-sync-alarm-client.rs \
             checks/x11-server-focus-parity.rs checks/xwayland-server-focus.rs \
+            checks/x11-session-hints-parity.rs \
             checks/x11-workspace-requests-parity.rs \
             checks/x11-group-owner-parity.rs checks/x11-group-registry-parity.rs checks/x11-group-signals.rs checks/xwayland-group-client.rs \
             checks/x11-sync-request-parity.rs checks/x11-sync-resize-signals.rs checks/x11-managed-xids-parity.rs
@@ -253,7 +254,7 @@ jobs:
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
             window-queue window-requested-geometry window-restore-ownership window-sandboxed-id window-startup window-struts window-suspend-state window-transient \
             workspace-layout workspace-lifecycle xdg-surface-geometry xdg-toplevel-size-hints \
-            x11-client-machine x11-group-owner x11-group-registry x11-managed-xids x11-server-focus x11-sync-alarms x11-sync-request \
+            x11-client-machine x11-group-owner x11-group-registry x11-managed-xids x11-server-focus x11-session-hints x11-sync-alarms x11-sync-request \
             x11-window-property x11-workspace-requests; do
             rustc --edition 2024 -D warnings "checks/$probe-parity.rs" -o "build/probe-$probe"
             "build/probe-$probe"
@@ -570,7 +571,7 @@ jobs:
           if [[ "$2" == x11-suspend ]]; then observer="$workspace/build/window-suspend-signals.so"; fi
           if [[ "$2" == x11-groups ]]; then
             observer="$workspace/build/x11-group-signals.so"
-            export GR8_X11_GROUP_TEST=1
+            export GR8_X11_GROUP_TEST=1 MUTTER_DEBUG=x11
           fi
           if [[ "$2" == x11-frame-feedback ]]; then
             observer="$workspace/build/x11-sync-resize-signals.so"
@@ -650,6 +651,12 @@ jobs:
             wait "$compositor"
             grep -E '^X11 (group|last member|former group)' "$log-observer.log" > "$log-groups.log"
             test "$(wc -l < "$log-groups.log")" -eq 5
+            missing_leader=$(sed -nE 's/^session leader without ID (0x[[:xdigit:]]+)$/\1/p' "$log-wire.log")
+            test -n "$missing_leader"
+            grep -Eq "client leader: 0x[1-9a-f][[:xdigit:]]* SM_CLIENT_ID: 'gr8-sm-direct'$" "$log-observer.log"
+            grep -Fq "client leader: 0x0 SM_CLIENT_ID: 'gr8-sm-self'" "$log-observer.log"
+            grep -Fq "client leader: $missing_leader SM_CLIENT_ID: 'none'" "$log-observer.log"
+            ! grep -Fq "SM_CLIENT_ID: 'gr8-sm-ignored'" "$log-observer.log"
           elif [[ "$2" == x11-suspend ]]; then
             GR8_XWAYLAND_STATE_TEST=suspend "$client" > "$log-wire.log" 2>&1
             kill -0 "$compositor"

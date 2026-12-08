@@ -725,6 +725,14 @@ public Mutter API while a real client changes `WM_HINTS`, closes the last
 member and reuses the leader. The first-show fixture checks the resulting
 group `_NET_STARTUP_ID` fallback on XWayland and absence on Wayland.
 
+## X11 session hints
+
+The exact-source probe compares 512 ordered X11 session-property traces
+with Mutter 51.1. It covers direct and transient-ancestor leaders, missing
+or empty IDs, Latin-1 bytes and both workaround preference values. The
+paired XWayland group session also checks the actual leader ID, the legacy
+client-supplied ID and a leader without an ID through Mutter's X11 logs.
+
 ## Window suspension
 
 The suspension probe compares 512 sequences of 32 operations with the

@@ -504,14 +504,16 @@
 - Rust owns per-window X11 client-machine metadata and remote title
   selection. The archive and paired first-show checks observe the
   inherited metadata and remote title rules.
-- Next action: move the X11 session client ID and leader lookup into Rust.
+- Rust owns X11 session client IDs and the client leader selection order.
+  Native XCB still validates the properties and supplies the transient walk.
+- Next action: move the Wayland activation dispatch and its references into Rust.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.69% |
+| Mutter core and backends | 6.73% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

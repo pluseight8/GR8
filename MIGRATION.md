@@ -1026,6 +1026,14 @@ adapter retains translation, X11 text decoding and visible-title property
 updates. Wayland keeps reporting a local window. The policy is unchanged
 between Mutter 51.1 and the maintained `gnome-51` tip `a9b9d117e9`.
 
+Rust owns the XWayland window's ICCCM client leader and session client ID.
+It checks the window's `WM_CLIENT_LEADER` first, then asks the native
+transient walk for its first leader. A leader without `SM_CLIENT_ID` still
+suppresses the workaround that reads an ID from the window itself. Native
+XCB readers retain the property types and Latin-1 bytes, and later property
+changes retain the original diagnostics. The maintained `gnome-51` source
+matches Mutter 51.1 for these paths.
+
 ## Display state map
 
 | State | Current ownership and boundary |
@@ -1152,7 +1160,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15769 | 219863 | 6.69% |
+| Mutter core and backends | 15867 | 219872 | 6.73% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

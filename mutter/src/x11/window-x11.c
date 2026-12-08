@@ -93,12 +93,16 @@ meta_window_x11_impl_process_property_notify (MetaWindow     *window,
 static void
 meta_window_x11_compute_group (MetaWindow *window);
 
+G_GNUC_INTERNAL void gr8_x11_session_hints_init (Gr8X11SessionHints *state);
+G_GNUC_INTERNAL void gr8_x11_session_hints_finalize (Gr8X11SessionHints *state);
+
 static void
 meta_window_x11_init (MetaWindowX11 *window_x11)
 {
   MetaWindowX11Private *priv = meta_window_x11_get_instance_private (window_x11);
 
   gr8_x11_client_machine_init (&priv->client_machine);
+  gr8_x11_session_hints_init (&priv->session_hints);
 }
 
 MetaWindowX11Private *
@@ -219,102 +223,107 @@ send_icccm_message (MetaWindow *window,
   mtk_x11_error_trap_pop (x11_display->xdisplay);
 }
 
+typedef struct
+{
+  Window leader;
+  const char *id;
+} Gr8X11SessionSnapshot;
+
+typedef struct
+{
+  Window (* read_leader) (MetaWindow *window, Window xwindow);
+  Window (* ancestor_leader) (MetaWindow *window);
+  gboolean (* allow_fallback) (MetaWindow *window);
+  char * (* read_id) (MetaWindow *window, Window xwindow);
+  void (* log_fallback) (MetaWindow *window);
+} Gr8X11SessionServices;
+
+G_GNUC_INTERNAL Gr8X11SessionSnapshot gr8_x11_session_hints_update (const Gr8X11SessionHints    *state,
+                                                                   MetaWindow                 *window,
+                                                                   Window                      xwindow,
+                                                                   const Gr8X11SessionServices *services);
+
 static Window
-read_client_leader (MetaDisplay *display,
+read_client_leader (MetaWindow *window,
                     Window       xwindow)
 {
+  MetaX11Display *x11_display = window->display->x11_display;
   Window retval = None;
 
-  meta_prop_get_window (display->x11_display, xwindow,
-                        display->x11_display->atom_WM_CLIENT_LEADER,
+  meta_prop_get_window (x11_display, xwindow,
+                        x11_display->atom_WM_CLIENT_LEADER,
                         &retval);
 
   return retval;
 }
 
-typedef struct
-{
-  Window leader;
-} ClientLeaderData;
-
 static gboolean
 find_client_leader_func (MetaWindow *ancestor,
                          void       *data)
 {
-  ClientLeaderData *d;
+  Window *leader = data;
 
-  d = data;
+  *leader = read_client_leader (ancestor, meta_window_x11_get_xwindow (ancestor));
+  return *leader == None;
+}
 
-  d->leader = read_client_leader (ancestor->display,
-                                  meta_window_x11_get_xwindow (ancestor));
+static Window
+read_ancestor_client_leader (MetaWindow *window)
+{
+  Window leader = None;
 
-  /* keep going if no client leader found */
-  return d->leader == None;
+  meta_window_foreach_ancestor (window, find_client_leader_func, &leader);
+  return leader;
+}
+
+static gboolean
+allow_client_id_fallback (MetaWindow *window)
+{
+  meta_topic (META_DEBUG_X11,
+              "Didn't find a client leader for %s", window->desc);
+
+  return !meta_prefs_get_disable_workarounds ();
+}
+
+static char *
+read_client_sm_id (MetaWindow *window,
+                   Window      xwindow)
+{
+  MetaX11Display *x11_display = window->display->x11_display;
+  char *id = NULL;
+
+  meta_prop_get_latin1_string (x11_display, xwindow,
+                               x11_display->atom_SM_CLIENT_ID, &id);
+  return id;
+}
+
+static void
+log_client_id_fallback (MetaWindow *window)
+{
+  meta_topic (META_DEBUG_X11,
+              "Window %s sets SM_CLIENT_ID on itself, "
+              "instead of on the WM_CLIENT_LEADER window "
+              "as specified in the ICCCM.",
+              window->desc);
 }
 
 static void
 update_sm_hints (MetaWindow *window)
 {
-  MetaWindowX11 *window_x11 = META_WINDOW_X11 (window);
-  MetaWindowX11Private *priv = meta_window_x11_get_private (window_x11);
-  Window leader;
-
-  priv->xclient_leader = None;
-  priv->sm_client_id = NULL;
-
-  /* If not on the current window, we can get the client
-   * leader from transient parents. If we find a client
-   * leader, we read the SM_CLIENT_ID from it.
-   */
-  leader = read_client_leader (window->display,
-                               priv->xwindow);
-  if (leader == None)
-    {
-      ClientLeaderData d;
-      d.leader = None;
-      meta_window_foreach_ancestor (window, find_client_leader_func,
-                                    &d);
-      leader = d.leader;
-    }
-
-  if (leader != None)
-    {
-      priv->xclient_leader = leader;
-
-      meta_prop_get_latin1_string (window->display->x11_display, leader,
-                                   window->display->x11_display->atom_SM_CLIENT_ID,
-                                   &priv->sm_client_id);
-    }
-  else
-    {
-      meta_topic (META_DEBUG_X11,
-                  "Didn't find a client leader for %s", window->desc);
-
-      if (!meta_prefs_get_disable_workarounds ())
-        {
-          /* Some broken apps (kdelibs fault?) set SM_CLIENT_ID on the app
-           * instead of the client leader
-           */
-          meta_prop_get_latin1_string (window->display->x11_display,
-                                       priv->xwindow,
-                                       window->display->x11_display->atom_SM_CLIENT_ID,
-                                       &priv->sm_client_id);
-
-          if (priv->sm_client_id)
-            {
-              meta_topic (META_DEBUG_X11,
-                          "Window %s sets SM_CLIENT_ID on itself, "
-                          "instead of on the WM_CLIENT_LEADER window "
-                          "as specified in the ICCCM.",
-                          window->desc);
-            }
-        }
-    }
+  static const Gr8X11SessionServices services = {
+    .read_leader = read_client_leader,
+    .ancestor_leader = read_ancestor_client_leader,
+    .allow_fallback = allow_client_id_fallback,
+    .read_id = read_client_sm_id,
+    .log_fallback = log_client_id_fallback,
+  };
+  MetaWindowX11Private *priv = meta_window_x11_get_private (META_WINDOW_X11 (window));
+  G_GNUC_UNUSED Gr8X11SessionSnapshot snapshot =
+    gr8_x11_session_hints_update (&priv->session_hints, window, priv->xwindow, &services);
 
   meta_topic (META_DEBUG_X11,
               "Window %s client leader: 0x%lx SM_CLIENT_ID: '%s'",
-              window->desc, priv->xclient_leader,
-              priv->sm_client_id ? priv->sm_client_id : "none");
+              window->desc, snapshot.leader, snapshot.id ? snapshot.id : "none");
 }
 
 static void
@@ -1965,7 +1974,6 @@ meta_window_x11_constructed (GObject *object)
   priv->frame = NULL;
   window->decorated = TRUE;
   window->hidden = FALSE;
-  priv->xclient_leader = None;
 
   meta_window_protocol_to_stage_size (window,
                                       attrs.border_width, 0,
@@ -2039,7 +2047,7 @@ meta_window_x11_finalize (GObject *object)
   g_clear_pointer (&priv->input_region, mtk_region_unref);
   g_clear_pointer (&priv->opaque_region, mtk_region_unref);
   gr8_x11_client_machine_finalize (&priv->client_machine);
-  g_clear_pointer (&priv->sm_client_id, g_free);
+  gr8_x11_session_hints_finalize (&priv->session_hints);
 
   G_OBJECT_CLASS (meta_window_x11_parent_class)->finalize (object);
 }

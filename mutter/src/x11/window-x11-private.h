@@ -67,6 +67,10 @@ Gr8X11TitleKind gr8_x11_client_machine_title_kind (const Gr8X11ClientMachine *st
                                                   const char               *title,
                                                   gsize                     limit);
 #pragma GCC visibility pop
+typedef struct
+{
+  guintptr storage[2];
+} Gr8X11SessionHints;
 
 struct _MetaWindowX11Private
 {
@@ -116,7 +120,7 @@ struct _MetaWindowX11Private
   Visual *xvisual;
 
   Window xwindow;
-  Window xclient_leader;
+  Gr8X11SessionHints session_hints;
   Window xgroup_leader;
 
   /* window that gets updated net_wm_user_time values */
@@ -133,7 +137,6 @@ struct _MetaWindowX11Private
   MetaSyncCounter sync_counter;
 
   Gr8X11ClientMachine client_machine;
-  char *sm_client_id;
 
   MetaWindowConfig *wm_state_config;
 };
