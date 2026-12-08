@@ -761,6 +761,10 @@ Detaching before parent merge preserves a replacement cached during native
 callbacks. The other scoped paths match 51.1 and maintained `gnome-51`
 at `a9b9d117e9`.
 
+The live synchronized subsurface comparison covers buffer retirement
+while merging cached commits, replacement presentation, callback order
+after the parent commit and the cached-state flush on desynchronization.
+
 Rust owns each Wayland transaction's pending buffer sources. It admits a
 single source per buffer, retains the native GSource reference, and attaches
 it to the thread-default context. Dispatch removes the exact source before

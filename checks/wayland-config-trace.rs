@@ -14,8 +14,8 @@ use std::{
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
     protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_registry, wl_seat,
+        wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
 use wayland_protocols::{
@@ -60,9 +60,16 @@ struct Presented {
     kind: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubsurfaceEvent {
+    Release(u8),
+    Frame(u8),
+}
+
 #[derive(Default)]
 struct Client {
     compositor: Option<wl_compositor::WlCompositor>,
+    subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     shm: Option<wl_shm::WlShm>,
     shell: Option<xdg_wm_base::XdgWmBase>,
     outputs: Vec<(String, wl_output::WlOutput)>,
@@ -81,6 +88,7 @@ struct Client {
     presented: [Option<Presented>; 4],
     synced_outputs: [u32; 4],
     discarded_pending_feedback: Vec<usize>,
+    subsurface_events: Vec<SubsurfaceEvent>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -100,6 +108,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
         {
             match interface.as_str() {
                 "wl_compositor" => client.compositor = Some(registry.bind(name, 1, queue, ())),
+                "wl_subcompositor" if client.observe_presentation => {
+                    client.subcompositor = Some(registry.bind(name, 1, queue, ()));
+                }
                 "wl_shm" => client.shm = Some(registry.bind(name, 1, queue, ())),
                 "wl_output" if version >= 4 => {
                     registry.bind::<wl_output::WlOutput, _, _>(name, 4, queue, ());
@@ -307,7 +318,39 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, usize> for Clien
     }
 }
 
+impl Dispatch<wl_buffer::WlBuffer, u8> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        &id: &u8,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, wl_buffer::Event::Release) {
+            client.subsurface_events.push(SubsurfaceEvent::Release(id));
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, u8> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        &id: &u8,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, wl_callback::Event::Done { .. }) {
+            client.subsurface_events.push(SubsurfaceEvent::Frame(id));
+        }
+    }
+}
+
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+delegate_noop!(Client: ignore wl_subcompositor::WlSubcompositor);
+delegate_noop!(Client: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
@@ -348,6 +391,45 @@ struct Window {
     xdg: xdg_surface::XdgSurface,
     toplevel: xdg_toplevel::XdgToplevel,
     buffers: Vec<wl_buffer::WlBuffer>,
+}
+
+fn create_shm_buffer<D: Send + Sync + 'static>(
+    client: &Client,
+    handle: &QueueHandle<Client>,
+    width: i32,
+    height: i32,
+    data: D,
+) -> TestResult<wl_buffer::WlBuffer>
+where
+    Client: Dispatch<wl_buffer::WlBuffer, D>,
+{
+    let size = width * height * 4;
+    let path = "/run/test/gr8-config-trace.buffer";
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    fs::remove_file(path)?;
+    file.set_len(size.try_into()?)?;
+    let pool =
+        client
+            .shm
+            .as_ref()
+            .ok_or("missing wl_shm")?
+            .create_pool(file.as_fd(), size, handle, ());
+    let buffer = pool.create_buffer(
+        0,
+        width,
+        height,
+        width * 4,
+        wl_shm::Format::Xrgb8888,
+        handle,
+        data,
+    );
+    pool.destroy();
+    Ok(buffer)
 }
 
 impl Window {
@@ -394,32 +476,7 @@ impl Window {
         height: i32,
         configure: Option<&Configure>,
     ) -> TestResult {
-        let size = width * height * 4;
-        let path = "/run/test/gr8-config-trace.buffer";
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
-        fs::remove_file(path)?;
-        file.set_len(size.try_into()?)?;
-        let handle = queue.handle();
-        let pool = client
-            .shm
-            .as_ref()
-            .unwrap()
-            .create_pool(file.as_fd(), size, &handle, ());
-        let buffer = pool.create_buffer(
-            0,
-            width,
-            height,
-            width * 4,
-            wl_shm::Format::Xrgb8888,
-            &handle,
-            (),
-        );
-        pool.destroy();
+        let buffer = create_shm_buffer(client, &queue.handle(), width, height, ())?;
 
         if let Some(configure) = configure {
             let pending = client
@@ -936,8 +993,132 @@ fn run_presentation_probe() -> TestResult {
     Ok(())
 }
 
+fn wait_for_subsurface_commit(
+    queue: &mut EventQueue<Client>,
+    client: &mut Client,
+    expected: &[SubsurfaceEvent],
+    feedback_slot: usize,
+) -> TestResult {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        queue.roundtrip(client)?;
+        assert!(
+            expected.starts_with(&client.subsurface_events),
+            "unexpected release or frame order: {:?}",
+            client.subsurface_events,
+        );
+        if client.subsurface_events == expected && client.presented[feedback_slot].is_some() {
+            assert_eq!(client.synced_outputs[feedback_slot], 1);
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "incomplete subsurface commit: {:?}, presentation {}",
+                client.subsurface_events,
+                client.presented[feedback_slot].is_some(),
+            )
+            .into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn run_subsurface_cache_probe() -> TestResult {
+    use SubsurfaceEvent::{Frame, Release};
+
+    let connection = Connection::connect_to_env()?;
+    let mut queue = connection.new_event_queue();
+    let handle = queue.handle();
+    let mut client = Client {
+        observe_presentation: true,
+        ..Client::default()
+    };
+    connection.display().get_registry(&handle, ());
+    queue.roundtrip(&mut client)?;
+    let presentation = client
+        .presentation
+        .as_ref()
+        .ok_or("missing wp_presentation v2")?[1]
+        .clone();
+    let mut parent = create_window(&client, &handle, "GR8 Synchronized Subsurface")?;
+    parent.surface.commit();
+    let configure = wait_for_configure(&mut queue, &mut client, 0, "subsurface parent", |_| true)?;
+    parent.commit_size(&mut client, &mut queue, 320, 240, Some(&configure))?;
+
+    let child = client
+        .compositor
+        .as_ref()
+        .ok_or("missing wl_compositor")?
+        .create_surface(&handle, ());
+    let subsurface = client
+        .subcompositor
+        .as_ref()
+        .ok_or("missing wl_subcompositor")?
+        .get_subsurface(&child, &parent.surface, &handle, ());
+    subsurface.set_position(32, 32);
+
+    let cache_commit = |client: &Client, id: u8, size: i32, slot: usize| {
+        let buffer = create_shm_buffer(client, &handle, size, size, id)?;
+        let _frame = child.frame(&handle, id);
+        let _feedback = presentation.feedback(&child, &handle, slot);
+        child.attach(Some(&buffer), 0, 0);
+        child.damage(0, 0, size, size);
+        child.commit();
+        Ok::<_, Box<dyn std::error::Error>>(buffer)
+    };
+
+    let first = cache_commit(&client, 1, 32, 4)?;
+    queue.roundtrip(&mut client)?;
+    assert!(client.subsurface_events.is_empty());
+    assert!(client.discarded_pending_feedback.is_empty());
+
+    let second = cache_commit(&client, 2, 48, 0)?;
+    queue.roundtrip(&mut client)?;
+    assert_eq!(client.subsurface_events, [Release(1)]);
+    assert_eq!(client.discarded_pending_feedback, [4]);
+    assert!(client.presented[0].is_none());
+    println!("subsurface cached replacement released and discarded only the first commit");
+
+    parent.surface.commit();
+    let committed = [Release(1), Release(2), Frame(2), Frame(1)];
+    wait_for_subsurface_commit(&mut queue, &mut client, &committed, 0)?;
+    println!(
+        "subsurface parent commit presented the replacement and completed callbacks newest first"
+    );
+
+    let third = cache_commit(&client, 3, 64, 1)?;
+    queue.roundtrip(&mut client)?;
+    assert_eq!(client.subsurface_events, committed);
+    assert!(client.presented[1].is_none());
+    subsurface.set_desync();
+    let desynced = [
+        Release(1),
+        Release(2),
+        Frame(2),
+        Frame(1),
+        Release(3),
+        Frame(3),
+    ];
+    wait_for_subsurface_commit(&mut queue, &mut client, &desynced, 1)?;
+    println!("subsurface desync released and presented the remaining commit");
+
+    subsurface.destroy();
+    child.destroy();
+    for buffer in [first, second, third] {
+        buffer.destroy();
+    }
+    parent.destroy();
+    queue.roundtrip(&mut client)?;
+    assert_eq!(client.subsurface_events, desynced);
+    assert_eq!(client.discarded_pending_feedback, [4]);
+    Ok(())
+}
+
 fn run() -> TestResult {
     check_sandbox()?;
+    if env::var_os("GR8_SUBSURFACE_CACHE_TRACE").is_some() {
+        return run_subsurface_cache_probe();
+    }
     if env::var_os("GR8_PRESENTATION_TRACE").is_some() {
         return run_presentation_probe();
     }

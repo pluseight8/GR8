@@ -852,6 +852,16 @@ compares 512 seeded sequences of 96 operations using the archived Mutter
 successors and independent progress across surfaces. Directed cases cover
 commit during apply, exact withdrawal and stale head rejection.
 
+The [live subsurface probe](checks/wayland-config-trace.rs) commits two
+different SHM buffers to a synchronized child before committing its
+parent. Round trips verify that only the superseded buffer is released
+and only its presentation feedback is discarded while the child state
+is cached. The parent commit presents the latest child buffer and
+completes both frame callbacks newest first. A third child commit stays
+cached until the child switches to desynchronized mode. Both trees run
+the probe with XWayland enabled and disabled. The comparison uses event
+order and ordinal IDs without wall-clock or commit-timing requests.
+
 ## Committed Wayland transactions
 
 The [committed queue probe](checks/wayland-committed-transactions-parity.rs)
