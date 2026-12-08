@@ -658,6 +658,14 @@ sending and clears the binding before detaching its native user data, so
 nested publication cannot restore a stale scale or address a retired
 resource. The pinned source matches maintained `gnome-51` at `a9b9d117e9`.
 
+Rust owns the `wp_viewport` resource binding and its destroy handler,
+sharing the same owner with fractional-scale bindings. Rust validates
+source and destination requests, preserves the 24.8 conversion and error
+priority, then stages updates via the native pending-state adapter. The
+native surface commit still applies the stored geometry. Hence destroying
+the viewport clears the pending viewport for the next `wl_surface.commit`.
+The pinned handlers match maintained `gnome-51` at `a9b9d117e9`.
+
 ### Geometry operation identities
 
 | Counter | Advances when | Used to |
@@ -1213,7 +1221,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 16636 | 220027 | 7.03% |
+| Mutter core and backends | 16783 | 220039 | 7.09% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
