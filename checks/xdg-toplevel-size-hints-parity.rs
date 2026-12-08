@@ -108,8 +108,14 @@ fn build_fixture() -> CString {
         .split_once("/* Rust pending xdg_toplevel size hints boundary. */\n")
         .expect("pending boundary starts");
     let (pending_types, _) = pending_types
-        .split_once("\nstruct _MetaWaylandSurfaceState\n")
+        .split_once("\n#pragma GCC visibility pop")
         .expect("pending boundary ends");
+    let (_, geometry_types) = port_surface
+        .split_once("/* Rust pending XDG geometry boundary. */\n")
+        .expect("geometry boundary starts");
+    let (geometry_types, _) = geometry_types
+        .split_once("\n#pragma GCC visibility pop")
+        .expect("geometry boundary ends");
 
     let dir = Path::new("build/xdg-toplevel-size-hints-parity");
     fs::create_dir_all(dir).expect("fixture directory");
@@ -118,7 +124,8 @@ fn build_fixture() -> CString {
     fs::write(
         &fixture,
         format!(
-            "{HEADER}{pending_types}{STATE}{port_types}{MOCK}\nstatic gboolean\nis_new_size_hints_valid ({original_validation}\n\
+            "{HEADER}{pending_types}\n#pragma GCC visibility pop\n{geometry_types}\n#pragma GCC visibility pop\n\
+             {STATE}{port_types}{MOCK}\nstatic gboolean\nis_new_size_hints_valid ({original_validation}\n\
              static void reference_apply (MetaWaylandXdgToplevel *xdg_toplevel, MetaWindow *window, MetaWaylandSurfaceState *pending)\n\
              {{\n gboolean update_min_size = FALSE;\n gboolean update_max_size = FALSE;\n{original_apply}\n\
              static void\napply_toplevel_size_hints ({port_apply}\n\

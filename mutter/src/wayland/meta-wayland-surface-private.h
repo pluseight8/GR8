@@ -149,6 +149,47 @@ void gr8_pending_xdg_geometry_merge (const Gr8PendingXdgGeometry *from,
 gboolean gr8_pending_xdg_geometry_changed (const Gr8PendingXdgGeometry *state);
 #pragma GCC visibility pop
 
+/* Rust viewport geometry and its copied native view. */
+typedef struct
+{
+  uint32_t storage[8];
+} Gr8PendingViewport;
+
+typedef struct
+{
+  uint32_t storage[8];
+} Gr8AppliedViewport;
+
+typedef struct
+{
+  gboolean has_src_rect;
+  graphene_rect_t src_rect;
+  gboolean has_dst_size;
+  int dst_width;
+  int dst_height;
+} Gr8ViewportSnapshot;
+
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8ViewportSnapshot, src_rect) == sizeof (gint));
+G_STATIC_ASSERT (G_STRUCT_OFFSET (Gr8ViewportSnapshot, has_dst_size) == 5 * sizeof (gint));
+G_STATIC_ASSERT (sizeof (Gr8ViewportSnapshot) == 8 * sizeof (gint));
+
+#pragma GCC visibility push(hidden)
+void gr8_pending_viewport_init (Gr8PendingViewport *state);
+void gr8_pending_viewport_reset (Gr8PendingViewport *state);
+void gr8_pending_viewport_unset (Gr8PendingViewport *state);
+void gr8_pending_viewport_merge (const Gr8PendingViewport *from,
+                                 Gr8PendingViewport       *to);
+gboolean gr8_pending_viewport_has_updates (const Gr8PendingViewport *state);
+void gr8_applied_viewport_init (Gr8AppliedViewport *state);
+Gr8ViewportSnapshot gr8_applied_viewport_snapshot (const Gr8AppliedViewport *state);
+gboolean gr8_viewport_normalize_xwayland (Gr8PendingViewport       *pending,
+                                          const Gr8AppliedViewport *applied,
+                                          int                       scale);
+void gr8_viewport_apply (const Gr8PendingViewport *pending,
+                          Gr8AppliedViewport       *applied);
+Gr8ViewportSnapshot meta_wayland_surface_get_viewport (const MetaWaylandSurface *surface);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurfaceState
 {
   GObject parent;
@@ -186,11 +227,7 @@ struct _MetaWaylandSurfaceState
 
   gboolean has_new_buffer_transform;
   MtkMonitorTransform buffer_transform;
-  gboolean has_new_viewport_src_rect;
-  graphene_rect_t viewport_src_rect;
-  gboolean has_new_viewport_dst_size;
-  int viewport_dst_width;
-  int viewport_dst_height;
+  Gr8PendingViewport viewport;
 
   GSList *subsurface_placement_ops;
 
@@ -323,12 +360,7 @@ struct _MetaWaylandSurface
   /* wp_viewport */
   struct {
     gpointer binding[2];
-    gboolean has_src_rect;
-    graphene_rect_t src_rect;
-
-    gboolean has_dst_size;
-    int dst_width;
-    int dst_height;
+    Gr8AppliedViewport geometry;
   } viewport;
 
   /* wp_fractional_scale */

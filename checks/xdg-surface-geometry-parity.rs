@@ -82,7 +82,7 @@ fn build_fixture() -> CString {
     let pending_ffi = block(
         &pending_header,
         "/* Rust pending XDG geometry boundary. */\n",
-        "\nstruct _MetaWaylandSurfaceState",
+        "\n#pragma GCC visibility pop",
     );
     let ffi = block(
         &port,
@@ -127,7 +127,7 @@ fn build_fixture() -> CString {
     let library = directory.join("fixture.so");
     fs::write(&source, format!(
         "#include <glib.h>\n#include <stdarg.h>\n#include <stdint.h>\n\
-         typedef struct {{ int x, y, width, height; }} MtkRectangle;\n{pending_ffi}{ffi}{HEADER}\n\
+         typedef struct {{ int x, y, width, height; }} MtkRectangle;\n{pending_ffi}\n#pragma GCC visibility pop\n{ffi}{HEADER}\n\
          static gboolean mtk_rectangle_equal ({equal}\n}}\n\
          static gboolean mtk_rectangle_intersect ({intersect}\n}}\n\
          static void meta_wayland_shell_surface_determine_geometry ({determine}\n}}\n\

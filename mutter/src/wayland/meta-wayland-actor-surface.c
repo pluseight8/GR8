@@ -176,6 +176,7 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
   MetaWaylandBuffer *buffer;
   MtkRectangle surface_rect;
   MetaWaylandSurface *subsurface_surface;
+  Gr8ViewportSnapshot viewport;
 
   surface_actor = priv->actor;
   stex = meta_surface_actor_get_texture (surface_actor);
@@ -271,21 +272,23 @@ meta_wayland_actor_surface_real_sync_actor_state (MetaWaylandActorSurface *actor
 
   meta_shaped_texture_set_transform (stex, surface->buffer_transform);
 
-  if (surface->viewport.has_src_rect)
+  viewport = meta_wayland_surface_get_viewport (surface);
+  if (viewport.has_src_rect)
     {
       meta_shaped_texture_set_viewport_src_rect (stex,
-                                                 &surface->viewport.src_rect);
+                                                 &viewport.src_rect);
     }
   else
     {
       meta_shaped_texture_reset_viewport_src_rect (stex);
     }
 
-  if (surface->viewport.has_dst_size)
+  viewport = meta_wayland_surface_get_viewport (surface);
+  if (viewport.has_dst_size)
     {
       meta_shaped_texture_set_viewport_dst_size (stex,
-                                                 surface->viewport.dst_width,
-                                                 surface->viewport.dst_height);
+                                                 viewport.dst_width,
+                                                 viewport.dst_height);
     }
   else
     {

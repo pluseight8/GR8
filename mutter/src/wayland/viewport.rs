@@ -10,6 +10,7 @@ const _: () = {
 };
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 struct Source {
     x: f32,
     y: f32,
@@ -17,19 +18,34 @@ struct Source {
     height: f32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Snapshot {
+    has_src_rect: c_int,
+    src_rect: Source,
+    has_dst_size: c_int,
+    dst_width: c_int,
+    dst_height: c_int,
+}
+
+#[repr(transparent)]
+struct Pending(Snapshot);
+
+#[repr(transparent)]
+struct Applied(Snapshot);
+
+const _: () = {
+    assert!(size_of::<Snapshot>() == size_of::<[u32; 8]>());
+    assert!(align_of::<Snapshot>() == align_of::<[u32; 8]>());
+};
+
+type GetPending = unsafe extern "C" fn(*mut c_void) -> *mut Pending;
+
 #[repr(i32)]
 enum Request {
     Applied,
     NoSurface,
     BadValue,
-}
-
-fn applied(result: c_int) -> Request {
-    if result == 0 {
-        Request::NoSurface
-    } else {
-        Request::Applied
-    }
 }
 
 /// SAFETY: GObject initialization provides uniquely writable aligned storage.
@@ -76,8 +92,8 @@ unsafe extern "C" fn gr8_viewport_retire(state: *const SurfaceResource) -> Resou
     unsafe { &*state }.retire()
 }
 
-/// SAFETY: If non-null, the surface is live on the compositor thread. The
-/// setter borrows the stack rectangle during its synchronous pending-state write.
+/// SAFETY: A non-null surface and its pending state are live on the compositor
+/// thread. The native getter returns the current uniquely writable slot or null.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_viewport_set_source(
     surface: *mut c_void,
@@ -85,7 +101,7 @@ unsafe extern "C" fn gr8_viewport_set_source(
     y: i32,
     width: i32,
     height: i32,
-    set_pending: unsafe extern "C" fn(*mut c_void, *const Source) -> c_int,
+    get_pending: GetPending,
 ) -> Request {
     if surface.is_null() {
         return Request::NoSurface;
@@ -96,24 +112,28 @@ unsafe extern "C" fn gr8_viewport_set_source(
     if !valid && !unset {
         return Request::BadValue;
     }
-    let source = Source {
+    // SAFETY: Validation precedes the native read. No foreign effect runs after it.
+    let Some(pending) = (unsafe { get_pending(surface).as_mut() }) else {
+        return Request::NoSurface;
+    };
+    pending.0.src_rect = Source {
         x,
         y,
         width,
         height,
     };
-    // SAFETY: The setter borrows a live surface and this rectangle until it returns.
-    applied(unsafe { set_pending(surface, &source) })
+    pending.0.has_src_rect = 1;
+    Request::Applied
 }
 
-/// SAFETY: If non-null, the surface is live on the compositor thread. The
-/// setter synchronously updates its native pending surface state, if present.
+/// SAFETY: A non-null surface and its pending state are live on the compositor
+/// thread. The native getter returns the current uniquely writable slot or null.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_viewport_set_destination(
     surface: *mut c_void,
     width: c_int,
     height: c_int,
-    set_pending: unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int,
+    get_pending: GetPending,
 ) -> Request {
     if surface.is_null() {
         return Request::NoSurface;
@@ -121,6 +141,133 @@ unsafe extern "C" fn gr8_viewport_set_destination(
     if !((width > 0 && height > 0) || (width == -1 && height == -1)) {
         return Request::BadValue;
     }
-    // SAFETY: The setter borrows the current surface only for this call.
-    applied(unsafe { set_pending(surface, width, height) })
+    // SAFETY: Validation precedes the native read. No foreign effect runs after it.
+    let Some(pending) = (unsafe { get_pending(surface).as_mut() }) else {
+        return Request::NoSurface;
+    };
+    pending.0.dst_width = width;
+    pending.0.dst_height = height;
+    pending.0.has_dst_size = 1;
+    Request::Applied
+}
+
+/// SAFETY: GObject initialization provides uniquely writable aligned storage.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_viewport_init(state: *mut Pending) {
+    // SAFETY: This constructor initializes the slot before its first reset.
+    unsafe { state.write(Pending(Snapshot::default())) };
+}
+
+/// SAFETY: The compositor thread owns initialized pending state.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_viewport_reset(state: *mut Pending) {
+    // SAFETY: The initialized storage is writable. Preserve the raw payloads.
+    let pending = unsafe { &mut (*state).0 };
+    pending.has_src_rect = 0;
+    pending.has_dst_size = 0;
+}
+
+/// SAFETY: The resource destructor supplies its live writable pending state.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_viewport_unset(state: *mut Pending) {
+    // SAFETY: The initialized slot stays live during this callback-free write.
+    let pending = unsafe { &mut (*state).0 };
+    pending.src_rect.width = -1.0;
+    pending.dst_width = -1;
+    pending.has_src_rect = 1;
+    pending.has_dst_size = 1;
+}
+
+/// SAFETY: The compositor provides readable source and writable target slots.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_viewport_merge(from: *const Pending, to: *mut Pending) {
+    // SAFETY: Copy the source before opening the writable target slot.
+    let from = unsafe { (*from).0 };
+    // SAFETY: The copy creates no live borrow into the source slot.
+    let to = unsafe { &mut (*to).0 };
+    if from.has_src_rect != 0 {
+        to.src_rect = from.src_rect;
+        to.has_src_rect = 1;
+    }
+    if from.has_dst_size != 0 {
+        to.dst_width = from.dst_width;
+        to.dst_height = from.dst_height;
+        to.has_dst_size = 1;
+    }
+}
+
+/// SAFETY: The compositor supplies live pending state for this query.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_pending_viewport_has_updates(state: *const Pending) -> c_int {
+    // SAFETY: Only copy the two update flags from the initialized slot.
+    let pending = unsafe { &(*state).0 };
+    c_int::from(pending.has_src_rect != 0 || pending.has_dst_size != 0)
+}
+
+/// SAFETY: GObject initialization provides uniquely writable aligned storage.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_applied_viewport_init(state: *mut Applied) {
+    // SAFETY: The surface does not expose its applied slot before initialization.
+    unsafe { state.write(Applied(Snapshot::default())) };
+}
+
+/// SAFETY: The compositor passes live applied state on the owning thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_applied_viewport_snapshot(state: *const Applied) -> Snapshot {
+    // SAFETY: Return a copy with no references to surface storage.
+    unsafe { (*state).0 }
+}
+
+/// SAFETY: The compositor owns both initialized states and supplies a
+/// positive integer effective XWayland buffer scale.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_viewport_normalize_xwayland(
+    state: *mut Pending,
+    applied: *const Applied,
+    scale: c_int,
+) -> c_int {
+    // SAFETY: Neither state crosses a foreign effect while normalizing.
+    let pending = unsafe { &mut (*state).0 };
+    // SAFETY: The applied state is separate from pending state.
+    let applied = unsafe { &(*applied).0 };
+    let (Some(dst_width), Some(dst_height)) = (
+        pending.dst_width.checked_div(scale),
+        pending.dst_height.checked_div(scale),
+    ) else {
+        return 0;
+    };
+    // Mutter compares pre-normalization width presence, including stale payload.
+    let has_dst_size = pending.dst_width > 0;
+    let src_scale = scale as f32;
+    pending.src_rect.x /= src_scale;
+    pending.src_rect.y /= src_scale;
+    pending.src_rect.width /= src_scale;
+    pending.src_rect.height /= src_scale;
+    pending.dst_width = dst_width;
+    pending.dst_height = dst_height;
+    c_int::from(
+        has_dst_size != (applied.has_dst_size != 0)
+            || (has_dst_size
+                && (pending.dst_width != applied.dst_width
+                    || pending.dst_height != applied.dst_height)),
+    )
+}
+
+/// SAFETY: The native commit supplies initialized pending and applied states
+/// at the publication phase, after any old-coordinate native reads.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_viewport_apply(pending: *const Pending, applied: *mut Applied) {
+    // SAFETY: Copy pending facts without retaining a native-state borrow.
+    let pending = unsafe { (*pending).0 };
+    // SAFETY: Publish only selected fields while the surface slot is writable.
+    let applied = unsafe { &mut (*applied).0 };
+    if pending.has_src_rect != 0 {
+        applied.src_rect = pending.src_rect;
+        applied.has_src_rect = c_int::from(pending.src_rect.width > 0.0);
+    }
+    if pending.has_dst_size != 0 {
+        applied.dst_width = pending.dst_width;
+        applied.dst_height = pending.dst_height;
+        applied.has_dst_size = c_int::from(pending.dst_width > 0);
+    }
 }
