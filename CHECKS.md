@@ -877,6 +877,18 @@ binding before surface destruction effects. Native CI runs the paired
 `wayland-fractional-scale` and `wayland-stable-rounding` fixtures and
 the existing mixed-scale output and XWayland geometry suites.
 
+## Wayland output publication snapshots
+
+The [source probe](checks/wayland-output-snapshot-parity.rs) compares
+256 ordered publication sequences with archived Mutter 51.1. It checks
+current and preferred modes, refresh rates, logical geometry, transforms,
+scale changes, both protocol families and their ordered done events.
+It includes fractional scale changes with the same rounded scale,
+XWayland-only scale changes and output retirement. A GR8-only case
+checks the complete replacement snapshot from a mode finalization
+callback. Hosted CI also runs the existing paired Wayland fractional
+scale, XWayland, mixed-scale resize and workspace hotplug fixtures.
+
 ## Wayland viewport requests
 
 The [source probe](checks/viewport-parity.rs) compares 2,136 `set_source`
