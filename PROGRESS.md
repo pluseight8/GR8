@@ -569,20 +569,21 @@
   default-idle fallback source releases due entries when stage updates
   stop, including commits without a frame clock.
 - Rust owns each surface's committed transaction chain. Native code
-  still applies the state and orders the successor dispatch.
+  still applies the surface state.
 - Rust owns per-transaction Wayland buffer source membership, attachment
   and cancellation. The native adapters provide fence readiness.
 - Rust owns compositor-wide committed Wayland transaction membership
   and FIFO shutdown. Shutdown detaches each entry before native retirement.
-- The next slice is the transaction handoff between a surface and its
-  dependents.
+- Rust dispatches transaction successors in commit order and checks
+  exact registrations around native readiness and application effects.
+- The next slice is pending surface state and its commit-time merge.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.38% |
+| Mutter core and backends | 8.43% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
