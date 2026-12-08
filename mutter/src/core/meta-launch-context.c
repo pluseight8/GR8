@@ -30,12 +30,44 @@
 
 typedef struct _MetaLaunchContext MetaLaunchContext;
 
+typedef struct
+{
+  int (*workspace_index) (MetaWorkspace *workspace);
+  char * (*try_x11) (MetaDisplay *display, GAppInfo *info,
+                     uint32_t timestamp, int workspace_idx);
+  char * (*new_id) (void);
+  const char * (*application_id) (GAppInfo *info);
+  MetaStartupNotification * (*notification) (MetaDisplay *display);
+  MetaStartupSequence * (*create_sequence) (MetaDisplay *display, GAppInfo *info,
+                                            const char *id, const char *application_id,
+                                            uint32_t timestamp, int workspace_idx);
+  void (*add_sequence) (MetaStartupNotification *notification, MetaStartupSequence *sequence);
+  MetaStartupSequence * (*lookup_sequence) (MetaStartupNotification *notification, const char *id);
+  void (*complete_sequence) (MetaStartupSequence *sequence);
+  void (*remove_sequence) (MetaStartupNotification *notification, MetaStartupSequence *sequence);
+} Gr8LaunchServices;
+
+G_GNUC_INTERNAL void gr8_launch_context_init (gpointer state);
+G_GNUC_INTERNAL void gr8_launch_context_finalize (gpointer state);
+G_GNUC_INTERNAL MetaWorkspace * gr8_launch_context_get_workspace (gconstpointer state);
+G_GNUC_INTERNAL void gr8_launch_context_set_workspace (gpointer state,
+                                                      MetaWorkspace *workspace);
+G_GNUC_INTERNAL uint32_t gr8_launch_context_get_timestamp (gconstpointer state);
+G_GNUC_INTERNAL void gr8_launch_context_set_timestamp (gpointer state,
+                                                      uint32_t timestamp);
+G_GNUC_INTERNAL char * gr8_launch_context_startup_id (gconstpointer state,
+                                                     MetaDisplay *display,
+                                                     GAppInfo *info,
+                                                     const Gr8LaunchServices *services);
+G_GNUC_INTERNAL void gr8_launch_context_failed (MetaDisplay *display,
+                                               const char *id,
+                                               const Gr8LaunchServices *services);
+
 struct _MetaLaunchContext
 {
   GAppLaunchContext parent_instance;
   MetaDisplay *display;
-  MetaWorkspace *workspace;
-  uint32_t timestamp;
+  gpointer launch_state[2];
 };
 
 G_DEFINE_TYPE (MetaLaunchContext, meta_launch_context,
@@ -91,10 +123,10 @@ meta_launch_context_get_property (GObject    *object,
       g_value_set_object (value, context->display);
       break;
     case PROP_WORKSPACE:
-      g_value_set_object (value, context->workspace);
+      g_value_set_object (value, gr8_launch_context_get_workspace (context->launch_state));
       break;
     case PROP_TIMESTAMP:
-      g_value_set_uint (value, context->timestamp);
+      g_value_set_uint (value, gr8_launch_context_get_timestamp (context->launch_state));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -125,67 +157,73 @@ meta_launch_context_constructed (GObject *object)
     }
 }
 
-static gchar *
-meta_launch_context_get_startup_notify_id (GAppLaunchContext *launch_context,
-                                           GAppInfo          *info,
-                                           GList             *files)
+static const char *
+get_launch_application_id (GAppInfo *info)
 {
-  MetaLaunchContext *context = META_LAUNCH_CONTEXT (launch_context);
-  MetaDisplay *display = context->display;
-  int workspace_idx = -1;
-  char *startup_id = NULL;
+  if (G_IS_DESKTOP_APP_INFO (info))
+    return g_desktop_app_info_get_filename (G_DESKTOP_APP_INFO (info));
 
-  if (context->workspace)
-    workspace_idx = meta_workspace_index (context->workspace);
+  return NULL;
+}
 
 #ifdef HAVE_XWAYLAND
-  if (display->x11_display)
-    {
-      /* If there is a X11 display, we prefer going entirely through
-       * libsn, as SnMonitor expects to keep a view of the full lifetime
-       * of the startup sequence. We can't avoid it when launching and
-       * expect that a "remove" message from a X11 client will be handled.
-       */
-      startup_id =
-        meta_x11_startup_notification_launch (display->x11_display,
-                                              info,
-                                              context->timestamp,
-                                              workspace_idx);
-    }
+static char *
+try_x11_launch (MetaDisplay *display,
+                GAppInfo    *info,
+                uint32_t     timestamp,
+                int          workspace_idx)
+{
+  if (!display->x11_display)
+    return NULL;
+
+  /* The legacy monitor must see the sequence's full lifetime. */
+  return meta_x11_startup_notification_launch (display->x11_display, info,
+                                              timestamp, workspace_idx);
+}
 #endif
 
-  if (!startup_id)
-    {
-      const char *application_id = NULL;
-      MetaStartupNotification *sn;
-      MetaStartupSequence *seq;
+static MetaStartupSequence *
+create_launch_sequence (MetaDisplay *display,
+                        GAppInfo    *info,
+                        const char  *id,
+                        const char  *application_id,
+                        uint32_t     timestamp,
+                        int          workspace_idx)
+{
+  return g_object_new (META_TYPE_STARTUP_SEQUENCE,
+                       "display", display,
+                       "id", id,
+                       "application-id", application_id,
+                       "name", info ? g_app_info_get_name (info) : NULL,
+                       "workspace", workspace_idx,
+                       "timestamp", (uint64_t) timestamp,
+                       NULL);
+}
 
-      startup_id = g_uuid_string_random ();
+static const Gr8LaunchServices launch_services = {
+  .workspace_index = meta_workspace_index,
+#ifdef HAVE_XWAYLAND
+  .try_x11 = try_x11_launch,
+#endif
+  .new_id = g_uuid_string_random,
+  .application_id = get_launch_application_id,
+  .notification = meta_display_get_startup_notification,
+  .create_sequence = create_launch_sequence,
+  .add_sequence = meta_startup_notification_add_sequence,
+  .lookup_sequence = meta_startup_notification_lookup_sequence,
+  .complete_sequence = meta_startup_sequence_complete,
+  .remove_sequence = meta_startup_notification_remove_sequence,
+};
 
-      /* Fallback through inserting our own startup sequence, this
-       * will be enough for wayland clients.
-       */
-      if (G_IS_DESKTOP_APP_INFO (info))
-        {
-          application_id =
-            g_desktop_app_info_get_filename (G_DESKTOP_APP_INFO (info));
-        }
+static gchar *
+meta_launch_context_get_startup_notify_id (GAppLaunchContext *launch_context,
+                                          GAppInfo          *info,
+                                          GList             *files)
+{
+  MetaLaunchContext *context = META_LAUNCH_CONTEXT (launch_context);
 
-      sn = meta_display_get_startup_notification (display);
-      seq = g_object_new (META_TYPE_STARTUP_SEQUENCE,
-                          "display", context->display,
-                          "id", startup_id,
-                          "application-id", application_id,
-                          "name", info ? g_app_info_get_name (info) : NULL,
-                          "workspace", workspace_idx,
-                          "timestamp", (uint64_t) context->timestamp,
-                          NULL);
-
-      meta_startup_notification_add_sequence (sn, seq);
-      g_object_unref (seq);
-    }
-
-  return startup_id;
+  return gr8_launch_context_startup_id (context->launch_state, context->display,
+                                       info, &launch_services);
 }
 
 static void
@@ -193,17 +231,17 @@ meta_launch_context_launch_failed (GAppLaunchContext *launch_context,
                                    const gchar       *startup_notify_id)
 {
   MetaLaunchContext *context = META_LAUNCH_CONTEXT (launch_context);
-  MetaStartupNotification *sn;
-  MetaStartupSequence *seq;
 
-  sn = meta_display_get_startup_notification (context->display);
-  seq = meta_startup_notification_lookup_sequence (sn, startup_notify_id);
+  gr8_launch_context_failed (context->display, startup_notify_id, &launch_services);
+}
 
-  if (seq)
-    {
-      meta_startup_sequence_complete (seq);
-      meta_startup_notification_remove_sequence (sn, seq);
-    }
+static void
+meta_launch_context_finalize (GObject *object)
+{
+  MetaLaunchContext *context = META_LAUNCH_CONTEXT (object);
+
+  gr8_launch_context_finalize (context->launch_state);
+  G_OBJECT_CLASS (meta_launch_context_parent_class)->finalize (object);
 }
 
 static void
@@ -213,6 +251,7 @@ meta_launch_context_class_init (MetaLaunchContextClass *klass)
   GAppLaunchContextClass *ctx_class = G_APP_LAUNCH_CONTEXT_CLASS (klass);
 
   object_class->constructed = meta_launch_context_constructed;
+  object_class->finalize = meta_launch_context_finalize;
   object_class->set_property = meta_launch_context_set_property;
   object_class->get_property = meta_launch_context_get_property;
 
@@ -238,6 +277,7 @@ meta_launch_context_class_init (MetaLaunchContextClass *klass)
 static void
 meta_launch_context_init (MetaLaunchContext *context)
 {
+  gr8_launch_context_init (context->launch_state);
 }
 
 void
@@ -247,7 +287,7 @@ meta_launch_context_set_workspace (MetaLaunchContext *context,
   g_return_if_fail (META_IS_LAUNCH_CONTEXT (context));
   g_return_if_fail (META_IS_WORKSPACE (workspace));
 
-  g_set_object (&context->workspace, workspace);
+  gr8_launch_context_set_workspace (context->launch_state, workspace);
 }
 
 void
@@ -256,5 +296,5 @@ meta_launch_context_set_timestamp (MetaLaunchContext *context,
 {
   g_return_if_fail (META_IS_LAUNCH_CONTEXT (context));
 
-  context->timestamp = timestamp;
+  gr8_launch_context_set_timestamp (context->launch_state, timestamp);
 }

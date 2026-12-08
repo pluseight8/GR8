@@ -2,11 +2,10 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `7e49693b0d`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47946118158)
-  passed both jobs for sandboxed application IDs. The
-  [startup registry run](https://github.com/pluseight8/GR8/actions/runs/47945505508)
-  also passed both jobs for its preceding revision.
+- Latest hosted-green revision: `d1c0f2681555ed79ee924d3d3779945ef5894dff`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47949135217)
+  passed both jobs for X11 group ownership. The initial main run hit a
+  timeout downloading LLVM from the pinned Arch snapshot.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -498,6 +497,8 @@
   derived and reentrant completion.
 - Rust owns X11 group references, membership and startup/client machine
   metadata. Native XWayland supplies group selection and property reads.
+- Rust owns launch context workspace and timestamp and dispatches startup
+  registration or failure through native GIO and protocol services.
 - Next action: move the remaining X11 client-machine and session-client
   metadata into Rust.
 
@@ -506,7 +507,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.57% |
+| Mutter core and backends | 6.64% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

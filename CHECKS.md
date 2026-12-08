@@ -1023,6 +1023,17 @@ nullable and raw strings, and one completion across a recursive handler
 and a derived class. The derived type exercises the GObject virtual
 method with the optional native startup-notification library disabled.
 
+## Launch context
+
+The [source probe](checks/launch-context-parity.rs) compares 768 launch and
+failure traces using the exact archived vfuncs and the production Rust
+dispatch. It covers legacy X11 results, fallback registration, timestamp
+boundaries, missing IDs and live timestamp changes during a legacy launch.
+A Rust-only check removes the sequence during completion and observes
+finalization of the retained workspace. The paired first-show sessions
+exercise the actual GIO and Mutter APIs and assert the order of the added,
+completed and removed events with the original workspace and timestamp.
+
 ## Sandboxed application ID
 
 The [source probe](checks/window-sandboxed-id-parity.rs) compares 15 cases

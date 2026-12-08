@@ -34,7 +34,7 @@ jobs:
                 src/core/boxes-private.h src/core/boxes.c src/core/constraints.c src/core/constraints.h \
                 src/core/delete.c src/core/display-private.h src/core/display.c \
                 src/core/events.c src/core/keybindings.c \
-                src/core/meta-window-config-private.h src/core/meta-window-config.c \
+                src/core/meta-launch-context.c src/core/meta-window-config-private.h src/core/meta-window-config.c \
                 src/core/meta-workspace-manager-private.h src/core/meta-workspace-manager.c \
                 src/core/place.c src/core/stack.c src/core/startup-notification.c \
                 src/core/window-private.h src/core/window.c src/core/workspace-manager-state.h \
@@ -81,6 +81,7 @@ jobs:
             checks/drag-tile-preview-parity.rs \
             checks/focus-activation-parity.rs checks/focus-appearance-parity.rs checks/focus-reentry-parity.rs \
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
+            checks/launch-context-parity.rs \
             checks/modal-focus-parity.rs \
             checks/config-ownership-parity.rs checks/tile-partner-signals.rs \
             checks/work-area-cache-parity.rs checks/workspace-work-area.rs \
@@ -243,7 +244,7 @@ jobs:
           rustc --edition 2024 -D warnings checks/xwayland-geometry.rs -o build/probe-xwayland-geometry
           for probe in click-focus constraint constraint-geometry display-event-state display-ping display-repaint-laters \
             display-wayland-window display-window-queue display-window-stamp drag-tile-preview \
-            focus-activation focus-appearance focus-selection \
+            focus-activation focus-appearance focus-selection launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition startup-sequence sticky-focus \
             wayland-configure-queue wayland-configure-snapshots wayland-suspend-observation \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
@@ -726,6 +727,7 @@ jobs:
             test "$(grep -Fxc 'window metadata published with client title and class' "$log-observer.log")" -eq 1
             test "$(grep -Fxc 'window sandbox identity absent for ordinary client' "$log-observer.log")" -eq 1
             test "$(grep -Fxc 'window startup ID matches backend' "$log-observer.log")" -eq 1
+            test "$(grep -Fxc 'launch context added, completed and removed the sequence in order' "$log-observer.log")" -eq 1
           fi
           SESSION
               done

@@ -600,6 +600,17 @@ properties and signal emissions stay in place. Completion publishes the
 flag before emission so recursive completion preserves the original state
 and event order.
 
+Rust owns the launch context workspace reference and timestamp. It drives
+legacy X11 startup notification selection and the fallback sequence for
+Wayland. The GIO virtual methods, display environment, application info
+and native sequence construction retain their existing adapters. Failure
+retains the selected notification and sequence across synchronous completion.
+Finalization releases the workspace reference left retained by Mutter 51.1.
+
+`meta-launch-context.c` matches the maintained `gnome-51` tip `a9b9d117e9`
+for the inherited launch code. Hosted CI models the optional libsn result
+in the archive probe and exercises the fallback in both native backends.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1133,7 +1144,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 15460 | 219795 | 6.57% |
+| Mutter core and backends | 15642 | 219833 | 6.64% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

@@ -18,6 +18,8 @@ mod focus_application;
 mod focus_selection;
 #[path = "frame-conversion.rs"]
 mod frame_conversion;
+#[path = "launch-context.rs"]
+mod launch_context;
 #[path = "../../mtk/mtk/geometry.rs"]
 mod geometry;
 #[path = "monitor-selection.rs"]

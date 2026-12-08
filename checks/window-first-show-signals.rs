@@ -46,6 +46,9 @@ macro_rules! symbol {
     }};
 }
 
+#[path = "launch-context-live.rs"]
+mod launch_context_live;
+
 thread_local! {
     static TARGET: Cell<Object> = const { Cell::new(ptr::null_mut()) };
     static MAPPING_INHIBITED: Cell<bool> = const { Cell::new(false) };
@@ -246,6 +249,7 @@ pub unsafe extern "C" fn meta_context_start(context: Object, error: *mut Object)
             ] {
                 g_signal_connect_data(display, name.as_ptr(), handler, ptr::null_mut(), None, 0);
             }
+            launch_context_live::check(display);
             g_timeout_add(20, finish, display);
         }
         started
