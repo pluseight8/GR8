@@ -45,7 +45,7 @@ jobs:
                 src/tests/wayland-xdg-shell-tests.c \
                 src/wayland/meta-cursor-wayland.c src/wayland/meta-wayland-activation.c \
                 src/wayland/meta-wayland-actor-surface.c src/wayland/meta-wayland-cursor-surface.c \
-                src/wayland/meta-wayland-fractional-scale.c \
+                src/wayland/meta-wayland-fractional-scale.c src/wayland/meta-wayland-frame-callbacks-private.h \
                 src/wayland/meta-wayland-gtk-shell.c \
                 src/wayland/meta-wayland-idle-inhibit.c src/wayland/meta-wayland-legacy-xdg-foreign.c \
                 src/wayland/meta-wayland-outputs.c \
@@ -109,6 +109,7 @@ jobs:
             checks/gtk-shell-resources-parity.rs mutter/src/wayland/gtk-shell-resources.rs \
             checks/wayland-configure-queue-parity.rs checks/wayland-configure-snapshots-parity.rs \
             checks/wayland-suspend-observation-parity.rs \
+            checks/wayland-frame-callbacks-parity.rs mutter/src/wayland/frame-callbacks.rs \
             checks/wayland-idle-inhibition-parity.rs mutter/src/wayland/idle-inhibition.rs \
             checks/wayland-xdg-foreign-parity.rs mutter/src/wayland/xdg-foreign-exports.rs \
             mutter/src/wayland/xdg-foreign-imports.rs \
@@ -272,7 +273,7 @@ jobs:
             focus-activation focus-appearance focus-selection fractional-scale gtk-shell-resources gtk-shell-startup launch-context \
             modal-focus monitor-selection pending-configure-ack placement pointer-rest popup-reposition startup-sequence sticky-focus viewport \
             wayland-activation-dispatch wayland-activation-queue wayland-activation-registry wayland-configure-queue wayland-configure-snapshots \
-            wayland-idle-inhibition wayland-output-snapshot wayland-suspend-observation wayland-xdg-foreign \
+            wayland-frame-callbacks wayland-idle-inhibition wayland-output-snapshot wayland-suspend-observation wayland-xdg-foreign \
             window-state window-dispatch window-feature-policy window-frame-extents window-frame-transitions window-geometry window-geometry-scale \
             window-auto-maximize window-close-dialog window-external-constraints window-first-show window-gtk-identity window-icon-geometry \
             window-identity window-identity-metadata window-initial-workspace window-mapped-inhibition window-metadata-annotations window-presentation \
