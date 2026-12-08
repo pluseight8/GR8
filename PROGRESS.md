@@ -556,15 +556,18 @@
   stale delivery after a monitor reset.
 - Rust owns the compositor frame-callback surface registry and dispatch
   order. Native stage-view sources keep their frame deadline scheduling.
-- Next action: migrate the pre-paint presentation surface collection
-  and its teardown observation.
+- Rust owns presentation surfaces awaiting paint. The frame callback and
+  presentation collections share ordered registration and stale-member
+  handling.
+- The next slice is the compositor's frame callback deadline sources
+  and their stage-view lifetime.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.98% |
+| Mutter core and backends | 8.01% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

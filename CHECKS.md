@@ -958,6 +958,12 @@ checks that feedback already detached for dispatch is discarded after the
 reset. Native CI also runs live version 1 and 2 feedback with and without
 XWayland, plus the paired virtual hotplug and mixed-scale cases.
 
+Another 256 schedules compare waiting-surface registration and after-paint
+collection with the exact archived handlers. A directed case checks
+newest-first readiness, duplicate registration, empty feedback, missing
+actors, a different primary view and disposal. Rust-only cases cover
+registration replacement and a monitor reset during readiness.
+
 ## Wayland buffer scale and transform
 
 The [source probe](checks/buffer-mapping-parity.rs) compares 1,024

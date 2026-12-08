@@ -38,9 +38,15 @@ typedef struct _Gr8PresentationQueue Gr8PresentationQueue;
 
 typedef struct _MetaWaylandPresentationTime
 {
-  GList *feedback_surfaces;
   Gr8PresentationQueue *queue;
 } MetaWaylandPresentationTime;
+
+G_GNUC_INTERNAL
+void gr8_presentation_queue_add_surface (Gr8PresentationQueue *queue,
+                                         MetaWaylandSurface   *surface);
+G_GNUC_INTERNAL
+void gr8_presentation_queue_remove_surface (Gr8PresentationQueue *queue,
+                                            MetaWaylandSurface   *surface);
 
 void meta_wayland_presentation_time_finalize (MetaWaylandCompositor *compositor);
 

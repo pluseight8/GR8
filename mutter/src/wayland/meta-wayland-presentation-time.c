@@ -42,6 +42,10 @@ void gr8_presentation_queue_take (Gr8PresentationQueue *queue,
                                   ClutterStageView     *view,
                                   int64_t               counter,
                                   struct wl_list       *pending);
+void gr8_presentation_queue_after_paint (Gr8PresentationQueue *queue,
+                                         ClutterStageView     *view,
+                                         int64_t               counter,
+                                         struct wl_list * (* pending_for_view) (MetaWaylandSurface *, ClutterStageView *));
 void gr8_presentation_queue_present (Gr8PresentationQueue *queue,
                                      ClutterStageView     *view,
                                      int64_t               counter,
@@ -131,41 +135,30 @@ wp_presentation_bind (struct wl_client *client,
   wp_presentation_send_clock_id (resource, CLOCK_MONOTONIC);
 }
 
+static struct wl_list *
+get_presentation_feedback_for_view (MetaWaylandSurface *surface,
+                                     ClutterStageView   *stage_view)
+{
+  MetaSurfaceActor *actor = meta_wayland_surface_get_actor (surface);
+
+  if (!actor || !meta_surface_actor_wayland_is_view_primary (actor, stage_view))
+    return NULL;
+
+  return &surface->presentation_time.feedback_list;
+}
+
 static void
 on_after_paint (ClutterStage          *stage,
                 ClutterStageView      *stage_view,
                 ClutterFrame          *frame,
                 MetaWaylandCompositor *compositor)
 {
-  Gr8PresentationQueue *queue = compositor->presentation_time.queue;
-  GList *l;
+  g_autoptr (MetaWaylandCompositor) held_compositor = g_object_ref (compositor);
+  g_autoptr (ClutterStageView) held_view = g_object_ref (stage_view);
 
-  gr8_presentation_queue_take (queue, stage_view, frame->frame_count, NULL);
-
-  l = compositor->presentation_time.feedback_surfaces;
-  while (l)
-    {
-      GList *l_cur = l;
-      MetaWaylandSurface *surface = l->data;
-      MetaSurfaceActor *actor;
-
-      l = l->next;
-
-      actor = meta_wayland_surface_get_actor (surface);
-      if (!actor)
-        continue;
-
-      if (!meta_surface_actor_wayland_is_view_primary (actor,
-                                                       stage_view))
-        continue;
-
-      gr8_presentation_queue_take (queue, stage_view, frame->frame_count,
-                                   &surface->presentation_time.feedback_list);
-
-      compositor->presentation_time.feedback_surfaces =
-        g_list_delete_link (compositor->presentation_time.feedback_surfaces,
-                            l_cur);
-    }
+  gr8_presentation_queue_after_paint (held_compositor->presentation_time.queue,
+                                      held_view, frame->frame_count,
+                                      get_presentation_feedback_for_view);
 }
 
 static void
