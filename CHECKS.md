@@ -887,11 +887,12 @@ redraw and compares the resulting presentation events.
 
 The [schedule probe](checks/wayland-pending-schedule-parity.rs) compares
 512 deterministic traces against the archived Mutter 51.1 FIFO and
-commit-timer request handlers. It also executes the inherited reset,
-merge and synchronized wait clearing on paired state owners. Directed
-cases cover duplicate and invalid timestamps, destroyed surfaces,
-zero, and timestamp wrapping. The live timed transaction probe above
-checks the resulting presentation order on both builds.
+commit-timer request handlers. Its reset and merge reference includes
+maintained commit `55b4d95a85`, which intentionally differs from 51.1.
+Directed cases cover duplicate and invalid timestamps, destroyed surfaces,
+zero, timestamp wrapping, reset followed by a new timestamp and merges
+between timed and untimed states. The live timed transaction probe above
+checks the common presentation order on both builds.
 
 ## Wayland transaction buffer source readiness
 

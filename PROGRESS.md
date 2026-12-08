@@ -577,7 +577,7 @@
 - Rust dispatches transaction successors in commit order and checks
   exact registrations around native readiness and application effects.
 - Rust owns pending Wayland FIFO and commit timestamps, including
-  request validation, merging and reset under the pinned semantics.
+  request validation and the maintained timestamp reset and merge fix.
 - The next slice is the remaining pending surface payload and its
   commit-time merge.
 

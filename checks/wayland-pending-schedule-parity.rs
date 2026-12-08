@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Compare pending FIFO and commit timestamps with the archived Mutter handlers.
+//! Compare the archived Mutter handlers with the maintained timestamp fix.
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::{fs, path::Path, process::Command};
@@ -47,8 +47,8 @@ fn compile_fixture() -> CString {
         "\n  if (from->has_new_premult)",
     );
     let mut code = format!(
-        "{HEADER}\nstatic void ref_reset (MetaWaylandSurfaceState *state) {{\n  state->fifo_wait = FALSE;{reset}\n}}\n\
-         static void ref_merge (MetaWaylandSurfaceState *from, MetaWaylandSurfaceState *to) {{\n  if (from->fifo_wait){merge}\n}}\n"
+        "{HEADER}\nstatic void ref_reset (MetaWaylandSurfaceState *state) {{\n  state->has_target_time = FALSE;\n  state->fifo_wait = FALSE;{reset}\n}}\n\
+         static void ref_merge (MetaWaylandSurfaceState *from, MetaWaylandSurfaceState *to) {{\n{UPSTREAM_TARGET_MERGE}\n  if (from->fifo_wait){merge}\n}}\n"
     );
     for (prefix, reference) in [("ref_", true), ("port_", false)] {
         for (file, names) in [
@@ -156,7 +156,24 @@ fn main() {
             "wrapped timestamp"
         );
         assert_eq!(run(4, 0, 0, 0, 0), 0, "merge explicit timestamps");
+        assert_eq!(
+            run(4, 1, 0, 0, 0),
+            0,
+            "earlier wrapped timestamp preserves zero"
+        );
         assert_eq!(run(3, 0, 0, 0, 0), 0, "reset of a timed owner");
+        assert_eq!(run(6, 0, 0, 1, 0), 0, "accept a new timestamp after reset");
+        assert_eq!(
+            run(4, 0, 0, 0, 0),
+            0,
+            "merge a later timestamp into a timed owner"
+        );
+        assert_eq!(run(3, 0, 0, 0, 0), 0);
+        assert_eq!(
+            run(4, 1, 0, 0, 0),
+            0,
+            "merge a timestamp into an untimed owner"
+        );
 
         for seed in 0..512_u32 {
             assert_eq!(run(0, 0, 0, 0, 0), 0);
@@ -179,8 +196,21 @@ fn main() {
         }
         assert_eq!(dlclose(handle), 0);
     }
-    println!("Pending FIFO and commit timing match the archived 51.1 handlers over 512 traces");
+    println!(
+        "Pending FIFO and commit timing match Mutter 51.1 with the maintained fix over 512 traces"
+    );
 }
+
+// GNOME Mutter gnome-51 commit 55b4d95a85237ad93a9aad881cba5abb2fee6bdf.
+const UPSTREAM_TARGET_MERGE: &str = r#"
+  if (from->has_target_time &&
+      (!to->has_target_time ||
+       from->target_time_us > to->target_time_us))
+    {
+      to->target_time_us = from->target_time_us;
+      to->has_target_time = TRUE;
+    }
+"#;
 
 // Extracted inherited C is executed against the real Rust object.
 const HEADER: &str = r#"

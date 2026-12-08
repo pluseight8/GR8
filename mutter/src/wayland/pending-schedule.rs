@@ -33,13 +33,17 @@ unsafe extern "C" fn gr8_pending_schedule_init(schedule: *mut PendingSchedule) {
 /// The compositor lends this initialized state exclusively.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_pending_schedule_reset(schedule: &mut PendingSchedule) {
-    schedule.flags &= !FIFO;
+    schedule.flags = 0;
 }
 
 /// # Safety
 /// The caller lends distinct initialized owners.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_pending_schedule_merge(from: &PendingSchedule, to: &mut PendingSchedule) {
+    if from.flags & TARGET != 0 && (to.flags & TARGET == 0 || from.timestamp_us > to.timestamp_us) {
+        to.timestamp_us = from.timestamp_us;
+        to.flags |= TARGET;
+    }
     to.flags |= from.flags & FIFO;
 }
 
