@@ -699,6 +699,14 @@ publication supersedes it or the output retires. The native adapters
 retain the output index and wire details. The inherited paths match the
 maintained `gnome-51` tip `a9b9d117e9`.
 
+Rust owns the per-surface presentation sequence and encodes presented
+frame metadata. It preserves per-output frame deduplication, hardware
+sequence wrap and the version 1 variable refresh rate rule. Native code
+still identifies the output and client bindings, publishes events,
+reports the one-time diagnostic and manages the feedback queue. The
+ported functions match `gnome-51` at `a9b9d117e9`. That branch has
+separate changes to feedback queue handling for dropped frames.
+
 Rust owns the `wp_viewport` resource binding and its destroy handler,
 using the same type as fractional-scale bindings. It also owns pending and
 applied viewport geometry. Requests keep the 24.8 conversion and native
@@ -1280,7 +1288,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 18050 | 219972 | 7.58% |
+| Mutter core and backends | 18176 | 219929 | 7.63% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

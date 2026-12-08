@@ -89,6 +89,8 @@ mod suspend_observation;
 mod surface_resource;
 #[path = "../wayland/viewport.rs"]
 mod viewport;
+#[path = "../wayland/presentation-sequence.rs"]
+mod presentation_sequence;
 #[cfg(gr8_xwayland)]
 #[path = "../wayland/xwayland-coordinates.rs"]
 mod xwayland_coordinates;

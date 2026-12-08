@@ -233,64 +233,35 @@ meta_wayland_presentation_feedback_discard (MetaWaylandPresentationFeedback *fee
   wl_resource_destroy (feedback->resource);
 }
 
-static void
-maybe_update_presentation_sequence (MetaWaylandSurface *surface,
-                                    ClutterFrameInfo   *frame_info,
-                                    MetaWaylandOutput  *output)
+typedef struct
 {
-  unsigned int sequence_delta;
+  const MetaWaylandOutput *output;
+  int64_t view_frame_counter;
+  int64_t time_us;
+  uint32_t drm_sequence;
+  uint32_t flags;
+  float refresh_rate;
+  int protocol_version;
+  gboolean variable_refresh_rate;
+} Gr8PresentationFrame;
 
-  if (surface->presentation_time.last_output == output &&
-      surface->presentation_time.last_view_frame_counter ==
-      frame_info->view_frame_counter)
-    return;
+typedef struct
+{
+  uint32_t seconds_hi, seconds_lo, nanoseconds;
+  uint32_t refresh_ns, sequence_hi, sequence_lo, flags;
+  gboolean invalid_vsync_sequence;
+} Gr8PresentedFrame;
 
-  surface->presentation_time.last_view_frame_counter =
-    frame_info->view_frame_counter;
+G_STATIC_ASSERT (CLUTTER_FRAME_INFO_FLAG_HW_CLOCK == (1 << 0));
+G_STATIC_ASSERT (CLUTTER_FRAME_INFO_FLAG_ZERO_COPY == (1 << 1));
+G_STATIC_ASSERT (CLUTTER_FRAME_INFO_FLAG_VSYNC == (1 << 2));
+G_STATIC_ASSERT (WP_PRESENTATION_FEEDBACK_KIND_VSYNC == (1 << 0));
+G_STATIC_ASSERT (WP_PRESENTATION_FEEDBACK_KIND_HW_CLOCK == (1 << 1));
+G_STATIC_ASSERT (WP_PRESENTATION_FEEDBACK_KIND_HW_COMPLETION == (1 << 2));
+G_STATIC_ASSERT (WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY == (1 << 3));
 
-  if (!(frame_info->flags & CLUTTER_FRAME_INFO_FLAG_VSYNC))
-    goto invalid_sequence;
-
-  /* Getting sequence = 0 after sequence = UINT_MAX is likely valid (32-bit
-   * overflow, on a 144 Hz display that's ~173 days of operation). Getting it
-   * otherwise is usually a driver bug.
-   */
-  if (frame_info->sequence == 0 &&
-      !(surface->presentation_time.is_last_output_sequence_valid &&
-        surface->presentation_time.last_output_sequence == UINT_MAX))
-    {
-      g_warning_once ("Invalid sequence for VSYNC frame info");
-      goto invalid_sequence;
-    }
-
-  if (surface->presentation_time.is_last_output_sequence_valid &&
-      surface->presentation_time.last_output == output)
-    {
-      sequence_delta =
-        frame_info->sequence - surface->presentation_time.last_output_sequence;
-    }
-  else
-    {
-      /* Sequence generally has different base between different outputs, but we
-       * want to keep it monotonic and without sudden jumps when the surface is
-       * moved between outputs. This matches the Xorg behavior with regards to
-       * the GLX_OML_sync_control implementation.
-       */
-      sequence_delta = 1;
-    }
-
-  surface->presentation_time.sequence += sequence_delta;
-  surface->presentation_time.last_output = output;
-  surface->presentation_time.last_output_sequence = frame_info->sequence;
-  surface->presentation_time.is_last_output_sequence_valid = TRUE;
-
-  return;
-
-invalid_sequence:
-  surface->presentation_time.sequence += 1;
-  surface->presentation_time.last_output = output;
-  surface->presentation_time.is_last_output_sequence_valid = FALSE;
-}
+G_GNUC_INTERNAL Gr8PresentedFrame gr8_presentation_frame (gpointer                    state,
+                                                           const Gr8PresentationFrame *frame);
 
 void
 meta_wayland_presentation_feedback_present (MetaWaylandPresentationFeedback *feedback,
@@ -298,15 +269,10 @@ meta_wayland_presentation_feedback_present (MetaWaylandPresentationFeedback *fee
                                             MetaWaylandOutput               *output)
 {
   MetaWaylandSurface *surface = feedback->surface;
-  int64_t time_us = frame_info->presentation_time;
-  uint64_t time_s;
-  uint32_t tv_sec_hi, tv_sec_lo, tv_nsec;
-  uint32_t refresh_interval_ns;
-  uint32_t seq_hi, seq_lo;
-  uint32_t flags;
   const GList *l;
   MetaMonitorMode *mode;
-  gboolean is_vrr;
+  Gr8PresentationFrame frame;
+  Gr8PresentedFrame presented;
 
   if (output == NULL)
     {
@@ -315,38 +281,21 @@ meta_wayland_presentation_feedback_present (MetaWaylandPresentationFeedback *fee
       return;
     }
 
-  time_s = us2s (time_us);
-
-  tv_sec_hi = time_s >> 32;
-  tv_sec_lo = time_s;
-  tv_nsec = (uint32_t) us2ns (time_us - s2us (time_s));
-
   mode = meta_wayland_output_get_monitor_mode (output);
-
-  is_vrr = meta_monitor_mode_get_refresh_rate_mode (mode) ==
-           META_CRTC_REFRESH_RATE_MODE_VARIABLE;
-
-  /* The refresh rate interval is required to be 0 for vrr in version 1.*/
-  if (is_vrr && wl_resource_get_version (feedback->resource) == 1)
-    refresh_interval_ns = 0;
-  else
-    refresh_interval_ns = (uint32_t) (0.5 + s2ns (1) / frame_info->refresh_rate);
-
-  maybe_update_presentation_sequence (surface, frame_info, output);
-
-  seq_hi = surface->presentation_time.sequence >> 32;
-  seq_lo = surface->presentation_time.sequence;
-
-  flags = WP_PRESENTATION_FEEDBACK_KIND_HW_COMPLETION;
-
-  if (frame_info->flags & CLUTTER_FRAME_INFO_FLAG_HW_CLOCK)
-    flags |= WP_PRESENTATION_FEEDBACK_KIND_HW_CLOCK;
-
-  if (frame_info->flags & CLUTTER_FRAME_INFO_FLAG_ZERO_COPY)
-    flags |= WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY;
-
-  if (frame_info->flags & CLUTTER_FRAME_INFO_FLAG_VSYNC)
-    flags |= WP_PRESENTATION_FEEDBACK_KIND_VSYNC;
+  frame = (Gr8PresentationFrame) {
+    .output = output,
+    .view_frame_counter = frame_info->view_frame_counter,
+    .time_us = frame_info->presentation_time,
+    .drm_sequence = frame_info->sequence,
+    .flags = frame_info->flags,
+    .refresh_rate = frame_info->refresh_rate,
+    .protocol_version = wl_resource_get_version (feedback->resource),
+    .variable_refresh_rate = meta_monitor_mode_get_refresh_rate_mode (mode) ==
+                             META_CRTC_REFRESH_RATE_MODE_VARIABLE,
+  };
+  presented = gr8_presentation_frame (surface->presentation_time.sequence, &frame);
+  if (presented.invalid_vsync_sequence)
+    g_warning_once ("Invalid sequence for VSYNC frame info");
 
   for (l = meta_wayland_output_get_resources (output); l; l = l->next)
     {
@@ -360,13 +309,13 @@ meta_wayland_presentation_feedback_present (MetaWaylandPresentationFeedback *fee
     }
 
   wp_presentation_feedback_send_presented (feedback->resource,
-                                           tv_sec_hi,
-                                           tv_sec_lo,
-                                           tv_nsec,
-                                           refresh_interval_ns,
-                                           seq_hi,
-                                           seq_lo,
-                                           flags);
+                                           presented.seconds_hi,
+                                           presented.seconds_lo,
+                                           presented.nanoseconds,
+                                           presented.refresh_ns,
+                                           presented.sequence_hi,
+                                           presented.sequence_lo,
+                                           presented.flags);
 
   wl_resource_destroy (feedback->resource);
 }

@@ -1994,6 +1994,7 @@ meta_wayland_surface_get_absolute_coordinates (MetaWaylandSurface  *surface,
 
 G_GNUC_INTERNAL void gr8_fractional_scale_init (gpointer state);
 G_GNUC_INTERNAL void gr8_viewport_init (gpointer state);
+G_GNUC_INTERNAL void gr8_presentation_sequence_init (gpointer state);
 
 static void
 meta_wayland_surface_init (MetaWaylandSurface *surface)
@@ -2010,6 +2011,7 @@ meta_wayland_surface_init (MetaWaylandSurface *surface)
   surface->committed_state.subsurface_branch_node = g_node_new (surface);
   surface->committed_state.subsurface_leaf_node =
     g_node_prepend_data (surface->committed_state.subsurface_branch_node, surface);
+  gr8_presentation_sequence_init (surface->presentation_time.sequence);
 }
 
 static void

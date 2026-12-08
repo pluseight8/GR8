@@ -18,7 +18,10 @@ use wayland_client::{
         wl_shm_pool, wl_surface,
     },
 };
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::{
+    wp::presentation_time::client::{wp_presentation, wp_presentation_feedback},
+    xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -46,6 +49,15 @@ struct Configure {
     ordinal: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Presented {
+    seconds: u64,
+    nanoseconds: u32,
+    sequence: u64,
+    refresh: u32,
+    kind: u32,
+}
+
 #[derive(Default)]
 struct Client {
     compositor: Option<wl_compositor::WlCompositor>,
@@ -60,6 +72,10 @@ struct Client {
     focus_label: Option<&'static str>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     keyboard_focused: bool,
+    observe_presentation: bool,
+    presentation: Option<[wp_presentation::WpPresentation; 2]>,
+    presented: [Option<Presented>; 4],
+    synced_outputs: [u32; 4],
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -88,6 +104,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 }
                 "xdg_wm_base" => {
                     client.shell = Some(registry.bind(name, version.min(6), queue, ()))
+                }
+                "wp_presentation" if client.observe_presentation && version >= 2 => {
+                    client.presentation = Some([
+                        registry.bind(name, 1, queue, ()),
+                        registry.bind(name, 2, queue, ()),
+                    ]);
                 }
                 _ => {}
             }
@@ -230,11 +252,51 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
     }
 }
 
+impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, usize> for Client {
+    fn event(
+        client: &mut Self,
+        _: &wp_presentation_feedback::WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        &slot: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        assert!(client.presented[slot].is_none());
+        match event {
+            wp_presentation_feedback::Event::SyncOutput { .. } => client.synced_outputs[slot] += 1,
+            wp_presentation_feedback::Event::Presented {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+                refresh,
+                seq_hi,
+                seq_lo,
+                flags,
+            } => {
+                let kind = match flags {
+                    wayland_client::WEnum::Value(flags) => flags.bits(),
+                    wayland_client::WEnum::Unknown(flags) => flags,
+                };
+                client.presented[slot] = Some(Presented {
+                    seconds: u64::from(tv_sec_hi) << 32 | u64::from(tv_sec_lo),
+                    nanoseconds: tv_nsec,
+                    sequence: u64::from(seq_hi) << 32 | u64::from(seq_lo),
+                    refresh,
+                    kind,
+                });
+            }
+            wp_presentation_feedback::Event::Discarded => panic!("visible frame was discarded"),
+            _ => {}
+        }
+    }
+}
+
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
+delegate_noop!(Client: ignore wp_presentation::WpPresentation);
 
 fn wait_for_configure(
     queue: &mut EventQueue<Client>,
@@ -727,8 +789,68 @@ fn run_ping_probe() -> TestResult {
     Ok(())
 }
 
+fn run_presentation_probe() -> TestResult {
+    let connection = Connection::connect_to_env()?;
+    let mut queue = connection.new_event_queue();
+    let handle = queue.handle();
+    let mut client = Client {
+        observe_presentation: true,
+        ..Client::default()
+    };
+    connection.display().get_registry(&handle, ());
+    queue.roundtrip(&mut client)?;
+    queue.roundtrip(&mut client)?;
+    let presentation = client
+        .presentation
+        .clone()
+        .ok_or("missing wp_presentation v2")?;
+    let mut window = create_window(&client, &handle, "GR8 Presentation Probe")?;
+    window.surface.commit();
+    let configure = wait_for_configure(&mut queue, &mut client, 0, "initial", |_| true)?;
+
+    for (frame, initial) in [Some(&configure), None].into_iter().enumerate() {
+        let slot = 2 * frame;
+        let _v1 = presentation[0].feedback(&window.surface, &handle, slot);
+        let _v2 = presentation[1].feedback(&window.surface, &handle, slot + 1);
+        window.submit_size(&mut client, &queue, 320, 240, initial)?;
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            queue.roundtrip(&mut client)?;
+            if let (Some(v1), Some(v2)) = (client.presented[slot], client.presented[slot + 1]) {
+                assert_eq!(v1, v2);
+                assert_eq!(&client.synced_outputs[slot..slot + 2], &[1, 1]);
+                assert!(v1.nanoseconds < 1_000_000_000 && (v1.seconds != 0 || v1.nanoseconds != 0));
+                assert!(v1.refresh > 0);
+                assert_ne!(
+                    v1.kind & wp_presentation_feedback::Kind::HwCompletion.bits(),
+                    0
+                );
+                if frame > 0 {
+                    assert!(v1.sequence >= client.presented[0].unwrap().sequence);
+                }
+                println!(
+                    "presentation frame {} versions 1/2 sync-output and feedback matched",
+                    frame + 1
+                );
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("missing presentation feedback".into());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    window.destroy();
+    queue.roundtrip(&mut client)?;
+    Ok(())
+}
+
 fn run() -> TestResult {
     check_sandbox()?;
+    if env::var_os("GR8_PRESENTATION_TRACE").is_some() {
+        return run_presentation_probe();
+    }
     if env::var_os("GR8_DISPLAY_PING_TEST").is_some() {
         return run_ping_probe();
     }

@@ -904,6 +904,17 @@ snapshot during a mode finalization callback. Hosted CI runs the existing
 paired fractional-scale, XWayland, mixed-scale resize and workspace
 hotplug fixtures.
 
+## Wayland presentation frame sequence
+
+The [source probe](checks/presentation-feedback-parity.rs) compares
+1,024 seeded sequences of 32 frames through both native adapters. It
+covers same-frame deduplication, hardware sequence wrap, output changes,
+absent outputs, client-specific output events, clock conversion and both
+protocol versions. It compares eligibility for the one-time warning.
+The paired Wayland wire probe checks two visible commits with simultaneous
+version 1 and 2 feedback resources, both with and without XWayland enabled.
+Virtual outputs do not exercise hardware variable refresh rate.
+
 ## Wayland viewport requests
 
 The [source probe](checks/viewport-parity.rs) compares 2,136 `set_source`
