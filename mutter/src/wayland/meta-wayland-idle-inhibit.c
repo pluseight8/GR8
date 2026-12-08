@@ -30,19 +30,16 @@
 
 #include "idle-inhibit-unstable-v1-server-protocol.h"
 
-typedef enum _IdleState
+typedef struct
 {
-  IDLE_STATE_INITIALIZING,
-  IDLE_STATE_UNINHIBITED,
-  IDLE_STATE_INHIBITING,
-  IDLE_STATE_INHIBITED,
-  IDLE_STATE_UNINHIBITING,
-} IdleState;
+  guintptr opaque[5];
+} Gr8IdleSession;
+
+typedef struct _MetaWaylandIdleInhibitor MetaWaylandIdleInhibitor;
 
 struct _MetaWaylandIdleInhibitor
 {
-  GDBusProxy *session_proxy;
-  struct wl_resource *resource;
+  Gr8IdleSession session;
 
   MetaSurfaceActor *actor;
   gulong is_obscured_changed_handler;
@@ -51,17 +48,36 @@ struct _MetaWaylandIdleInhibitor
   MetaWaylandSurface *surface;
   gulong surface_destroy_handler_id;
   gulong actor_changed_handler_id;
-
-  uint32_t cookie;
-  IdleState state;
 };
 
-typedef struct _MetaWaylandIdleInhibitor MetaWaylandIdleInhibitor;
+typedef struct
+{
+  gboolean (*visible) (MetaWaylandIdleInhibitor *inhibitor);
+  void (*call) (MetaWaylandIdleInhibitor *inhibitor,
+                 GDBusProxy              *proxy,
+                 gboolean                 inhibit,
+                 uint32_t                 cookie);
+  void (*unexpected_reply) (gboolean inhibited);
+  void (*retire) (MetaWaylandIdleInhibitor *inhibitor,
+                   GDBusProxy              *proxy);
+} Gr8IdleSessionServices;
 
-static void update_inhibition (MetaWaylandIdleInhibitor *inhibitor);
+G_GNUC_INTERNAL void
+gr8_idle_inhibition_init (Gr8IdleSession              *session,
+                           MetaWaylandIdleInhibitor    *inhibitor,
+                           gboolean                     resource_alive,
+                           const Gr8IdleSessionServices *services);
+G_GNUC_INTERNAL void gr8_idle_inhibition_update (Gr8IdleSession *session);
+G_GNUC_INTERNAL void gr8_idle_inhibition_proxy_ready (Gr8IdleSession *session,
+                                                      GDBusProxy     *proxy);
+G_GNUC_INTERNAL void gr8_idle_inhibition_completed (Gr8IdleSession *session,
+                                                    gboolean        inhibited,
+                                                    uint32_t        cookie);
+G_GNUC_INTERNAL void gr8_idle_inhibition_resource_destroyed (Gr8IdleSession *session);
 
 static void
-meta_wayland_inhibitor_free (MetaWaylandIdleInhibitor *inhibitor)
+meta_wayland_inhibitor_free (MetaWaylandIdleInhibitor *inhibitor,
+                             GDBusProxy              *proxy)
 {
   g_clear_signal_handler (&inhibitor->is_obscured_changed_handler,
                           inhibitor->actor);
@@ -72,6 +88,7 @@ meta_wayland_inhibitor_free (MetaWaylandIdleInhibitor *inhibitor)
   g_clear_signal_handler (&inhibitor->surface_destroy_handler_id,
                           inhibitor->surface);
 
+  g_clear_object (&proxy);
   g_free (inhibitor);
 }
 
@@ -83,6 +100,7 @@ inhibit_completed (GObject      *source,
   MetaWaylandIdleInhibitor *inhibitor = user_data;
   g_autoptr (GVariant) ret = NULL;
   g_autoptr (GError) error = NULL;
+  uint32_t cookie;
 
   ret = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), res, &error);
   if (!ret)
@@ -92,12 +110,8 @@ inhibit_completed (GObject      *source,
       return;
     }
 
-  g_warn_if_fail (inhibitor->state == IDLE_STATE_INHIBITING);
-
-  g_variant_get (ret, "(u)", &inhibitor->cookie);
-  inhibitor->state = IDLE_STATE_INHIBITED;
-
-  update_inhibition (inhibitor);
+  g_variant_get (ret, "(u)", &cookie);
+  gr8_idle_inhibition_completed (&inhibitor->session, TRUE, cookie);
 }
 
 static void
@@ -117,93 +131,54 @@ uninhibit_completed (GObject      *source,
       return;
     }
 
-  if (!inhibitor)
-    return;
+  if (inhibitor)
+    gr8_idle_inhibition_completed (&inhibitor->session, FALSE, 0);
+}
 
-  g_warn_if_fail (inhibitor->state == IDLE_STATE_UNINHIBITING);
-  inhibitor->state = IDLE_STATE_UNINHIBITED;
-
-  update_inhibition (inhibitor);
+static gboolean
+inhibitor_has_visible_surface (MetaWaylandIdleInhibitor *inhibitor)
+{
+  return inhibitor->surface && inhibitor->actor &&
+    !meta_surface_actor_is_effectively_obscured (inhibitor->actor);
 }
 
 static void
-update_inhibition (MetaWaylandIdleInhibitor *inhibitor)
+call_session_proxy (MetaWaylandIdleInhibitor *inhibitor,
+                     GDBusProxy              *proxy,
+                     gboolean                 inhibit,
+                     uint32_t                 cookie)
 {
-  gboolean should_inhibit;
-
-  if (!inhibitor->session_proxy)
-    return;
-
-  if (!inhibitor->surface ||
-      !inhibitor->resource ||
-      !inhibitor->actor)
-    {
-      should_inhibit = FALSE;
-    }
-  else
-    {
-      if (meta_surface_actor_is_effectively_obscured (inhibitor->actor))
-        should_inhibit = FALSE;
-      else
-        should_inhibit = TRUE;
-    }
-
-  switch (inhibitor->state)
-    {
-    case IDLE_STATE_INITIALIZING:
-    case IDLE_STATE_UNINHIBITED:
-      if (!inhibitor->resource)
-        {
-          meta_wayland_inhibitor_free (inhibitor);
-          return;
-        }
-
-      if (!should_inhibit)
-        return;
-
-      break;
-    case IDLE_STATE_INHIBITED:
-      if (should_inhibit)
-        return;
-      break;
-    case IDLE_STATE_INHIBITING:
-    case IDLE_STATE_UNINHIBITING:
-      /* Update inhibition after current asynchronous call completes. */
-      return;
-    }
-
-  if (should_inhibit)
-    {
-      g_dbus_proxy_call (G_DBUS_PROXY (inhibitor->session_proxy),
-                         "Inhibit",
-                         g_variant_new ("(ss)", "mutter", "idle-inhibit"),
-                         G_DBUS_CALL_FLAGS_NONE,
-                         -1,
-                         NULL,
-                         inhibit_completed,
-                         inhibitor);
-      inhibitor->state = IDLE_STATE_INHIBITING;
-    }
-  else
-    {
-      g_dbus_proxy_call (G_DBUS_PROXY (inhibitor->session_proxy),
-                         "UnInhibit",
-                         g_variant_new ("(u)", inhibitor->cookie),
-                         G_DBUS_CALL_FLAGS_NONE,
-                         -1,
-                         NULL,
-                         uninhibit_completed,
-                         inhibitor);
-      inhibitor->state = IDLE_STATE_UNINHIBITING;
-    }
+  g_dbus_proxy_call (proxy,
+                     inhibit ? "Inhibit" : "UnInhibit",
+                     inhibit ? g_variant_new ("(ss)", "mutter", "idle-inhibit")
+                             : g_variant_new ("(u)", cookie),
+                     G_DBUS_CALL_FLAGS_NONE,
+                     -1,
+                     NULL,
+                     inhibit ? inhibit_completed : uninhibit_completed,
+                     inhibitor);
 }
+
+static void
+warn_unexpected_reply (gboolean inhibited)
+{
+  g_warning ("Unexpected %s reply for Wayland idle inhibition",
+             inhibited ? "Inhibit" : "UnInhibit");
+}
+
+static const Gr8IdleSessionServices idle_inhibition_services = {
+  .visible = inhibitor_has_visible_surface,
+  .call = call_session_proxy,
+  .unexpected_reply = warn_unexpected_reply,
+  .retire = meta_wayland_inhibitor_free,
+};
 
 static void
 is_obscured_changed (MetaSurfaceActor         *actor,
                      GParamSpec               *pspec,
                      MetaWaylandIdleInhibitor *inhibitor)
 {
-  update_inhibition (inhibitor);
+  gr8_idle_inhibition_update (&inhibitor->session);
 }
 
 static void
@@ -226,10 +201,7 @@ inhibitor_proxy_completed (GObject      *source,
       return;
     }
 
-  inhibitor->session_proxy = proxy;
-  inhibitor->state = IDLE_STATE_UNINHIBITED;
-
-  update_inhibition (inhibitor);
+  gr8_idle_inhibition_proxy_ready (&inhibitor->session, proxy);
 }
 
 static void
@@ -244,20 +216,7 @@ idle_inhibitor_destructor (struct wl_resource *resource)
 {
   MetaWaylandIdleInhibitor *inhibitor = wl_resource_get_user_data (resource);
 
-  switch (inhibitor->state)
-    {
-    case IDLE_STATE_UNINHIBITED:
-      meta_wayland_inhibitor_free (inhibitor);
-      return;
-    case IDLE_STATE_INITIALIZING:
-    case IDLE_STATE_INHIBITED:
-    case IDLE_STATE_INHIBITING:
-    case IDLE_STATE_UNINHIBITING:
-      inhibitor->resource = NULL;
-      break;
-    }
-
-  update_inhibition (inhibitor);
+  gr8_idle_inhibition_resource_destroyed (&inhibitor->session);
 }
 
 static void
@@ -336,7 +295,8 @@ idle_inhibit_manager_create_inhibitor (struct wl_client   *client,
 
   inhibitor = g_new0 (MetaWaylandIdleInhibitor, 1);
   inhibitor->surface = surface;
-  inhibitor->resource = inhibitor_resource;
+  gr8_idle_inhibition_init (&inhibitor->session, inhibitor,
+                            inhibitor_resource != NULL, &idle_inhibition_services);
 
   attach_actor (inhibitor);
 

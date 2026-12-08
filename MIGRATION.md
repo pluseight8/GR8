@@ -645,6 +645,16 @@ a new binding reuses its resource address. Shell finalization removes the
 preference listener after native client teardown. Both inherited
 capability paths match the maintained `gnome-51` tip `a9b9d117e9`.
 
+Rust owns the Wayland idle-inhibitor phase, session proxy reference,
+resource liveness and D-Bus cookie. The owner selects Inhibit, UnInhibit
+and retirement in the inherited order. Native code tracks surface and
+actor observations and marshals GIO requests. Retirement disconnects the
+observers and now releases the proxy reference held by the inhibitor.
+A failed GIO reply leaves the inhibitor in its inherited phase, including
+when its Wayland resource has been destroyed. The idle inhibitor source
+is identical at the Mutter 51.1 pin and maintained `gnome-51` tip
+`a9b9d117e9`.
+
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
 the preview. The show adapter re-reads the live mode after monitor
@@ -1221,7 +1231,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 16783 | 220039 | 7.09% |
+| Mutter core and backends | 16955 | 220008 | 7.16% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
