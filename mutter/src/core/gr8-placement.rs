@@ -75,6 +75,8 @@ mod gtk_shell_startup;
 mod window_geometry_scale;
 #[path = "../wayland/output-snapshot.rs"]
 mod wayland_output_snapshot;
+#[path = "../wayland/output-bindings.rs"]
+mod wayland_output_bindings;
 #[path = "../wayland/fractional-scale.rs"]
 mod fractional_scale;
 #[path = "../wayland/pending-configure-ack.rs"]
