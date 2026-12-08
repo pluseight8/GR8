@@ -221,7 +221,9 @@ syncobj_surface_handle_set_acquire_point (struct wl_client   *client,
       return;
     }
 
-  meta_wayland_sync_point_set (&surface->pending_state->sync_points,
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
+
+  meta_wayland_sync_point_set (&pending->sync_points,
                                FALSE,
                                syncobj_timeline,
                                point_hi,
@@ -247,7 +249,9 @@ static void syncobj_surface_handle_set_release_point (struct wl_client   *client
       return;
     }
 
-  meta_wayland_sync_point_set (&surface->pending_state->sync_points,
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
+
+  meta_wayland_sync_point_set (&pending->sync_points,
                                TRUE,
                                syncobj_timeline,
                                point_hi,

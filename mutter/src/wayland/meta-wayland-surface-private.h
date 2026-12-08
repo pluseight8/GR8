@@ -521,6 +521,18 @@ gboolean gr8_subsurface_commit_flush (Gr8SubsurfaceCommit *state,
                                       void (*commit) (MetaWaylandTransaction *));
 #pragma GCC visibility pop
 
+typedef struct
+{
+  gpointer storage;
+} Gr8SurfacePending;
+
+#pragma GCC visibility push(hidden)
+void gr8_surface_pending_init (Gr8SurfacePending *owner,
+                                MetaWaylandSurfaceState *state);
+MetaWaylandSurfaceState *gr8_surface_pending_get (const Gr8SurfacePending *owner);
+void gr8_surface_pending_clear (Gr8SurfacePending *owner);
+#pragma GCC visibility pop
+
 struct _MetaWaylandSurface
 {
   GObject parent;
@@ -557,7 +569,7 @@ struct _MetaWaylandSurface
   } dnd;
 
   /* All the pending state that wl_surface.commit will apply. */
-  MetaWaylandSurfaceState *pending_state;
+  Gr8SurfacePending pending;
 
   struct MetaWaylandSurfaceSubState {
     MetaWaylandSurface *parent;

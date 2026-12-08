@@ -879,7 +879,7 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
 MetaWaylandSurfaceState *
 meta_wayland_surface_get_pending_state (MetaWaylandSurface *surface)
 {
-  return surface->pending_state;
+  return gr8_surface_pending_get (&surface->pending);
 }
 
 MetaWaylandTransaction *
@@ -893,7 +893,7 @@ meta_wayland_surface_ensure_transaction (MetaWaylandSurface *surface)
 static void
 meta_wayland_surface_commit (MetaWaylandSurface *surface)
 {
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
   MetaWaylandBuffer *buffer = gr8_pending_attachment_buffer (&pending->attachment);
   MetaWaylandTransaction *transaction;
   MetaWaylandSurface *subsurface_surface;
@@ -1043,7 +1043,7 @@ wl_surface_attach (struct wl_client   *client,
   MetaWaylandSurface *surface =
     wl_resource_get_user_data (surface_resource);
   MetaWaylandCompositor *compositor = surface->compositor;
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
   MetaWaylandBuffer *buffer;
   gboolean has_legacy_offset;
 
@@ -1077,7 +1077,7 @@ wl_surface_damage (struct wl_client   *client,
                    int32_t             height)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
 
   gr8_pending_surface_regions_damage (&pending->regions, FALSE,
                                       x, y, width, height);
@@ -1100,7 +1100,7 @@ wl_surface_frame (struct wl_client   *client,
 {
   MetaWaylandFrameCallback *callback;
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
 
   callback = g_new0 (MetaWaylandFrameCallback, 1);
   callback->surface = surface;
@@ -1133,7 +1133,7 @@ wl_surface_set_opaque_region (struct wl_client   *client,
                               struct wl_resource *region_resource)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
 
   meta_wayland_surface_state_set_region_resource (pending,
                                                   GR8_SURFACE_REGION_OPAQUE,
@@ -1146,7 +1146,7 @@ wl_surface_set_input_region (struct wl_client   *client,
                              struct wl_resource *region_resource)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
 
   meta_wayland_surface_state_set_region_resource (pending,
                                                   GR8_SURFACE_REGION_INPUT,
@@ -1196,7 +1196,7 @@ wl_surface_set_buffer_transform (struct wl_client   *client,
                                  int32_t             transform)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
   MtkMonitorTransform buffer_transform;
 
   buffer_transform = transform_from_wl_output_transform (transform);
@@ -1219,7 +1219,7 @@ wl_surface_set_buffer_scale (struct wl_client *client,
                              int scale)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (resource);
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
 
   if (scale <= 0)
     {
@@ -1242,7 +1242,7 @@ wl_surface_damage_buffer (struct wl_client   *client,
                           int32_t             height)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
 
   gr8_pending_surface_regions_damage (&pending->regions, TRUE,
                                       x, y, width, height);
@@ -1255,7 +1255,7 @@ wl_surface_offset (struct wl_client   *client,
                    int32_t             dy)
 {
   MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
-  MetaWaylandSurfaceState *pending = surface->pending_state;
+  MetaWaylandSurfaceState *pending = meta_wayland_surface_get_pending_state (surface);
 
   gr8_pending_attachment_set_offset (&pending->attachment, dx, dy);
 }
@@ -1557,7 +1557,7 @@ wl_surface_destructor (struct wl_resource *resource)
 
   g_signal_emit (surface, surface_signals[SURFACE_DESTROY], 0);
 
-  g_clear_object (&surface->pending_state);
+  gr8_surface_pending_clear (&surface->pending);
   cached_commit = gr8_subsurface_commit_take (&surface->sub.commit);
   if (cached_commit)
     meta_wayland_transaction_free (cached_commit);
@@ -1820,7 +1820,7 @@ meta_wayland_surface_init (MetaWaylandSurface *surface)
   gr8_viewport_init (surface->viewport.binding);
   gr8_applied_viewport_init (&surface->viewport.geometry);
   gr8_subsurface_commit_init (&surface->sub.commit);
-  surface->pending_state = meta_wayland_surface_state_new ();
+  gr8_surface_pending_init (&surface->pending, meta_wayland_surface_state_new ());
 
   surface->applied_state.subsurface_branch_node = g_node_new (surface);
   surface->applied_state.subsurface_leaf_node =

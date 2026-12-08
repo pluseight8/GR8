@@ -81,7 +81,7 @@ void gr8_transaction_entry_merge (MetaWaylandTransactionEntry *from,
                                    MetaWaylandTransactionEntry *to,
                                    void (* merge) (MetaWaylandSurfaceState *, MetaWaylandSurfaceState *));
 void gr8_transaction_entry_merge_pending (MetaWaylandTransactionEntry *entry,
-                                           MetaWaylandSurfaceState **pending,
+                                           Gr8SurfacePending *pending,
                                            MetaWaylandSurfaceState * (* create) (void),
                                            void (* merge) (MetaWaylandSurfaceState *, MetaWaylandSurfaceState *),
                                            void (* reset) (MetaWaylandSurfaceState *));
@@ -623,7 +623,7 @@ meta_wayland_transaction_merge_pending_state (MetaWaylandTransaction *transactio
   MetaWaylandTransactionEntry *entry;
 
   entry = meta_wayland_transaction_ensure_entry (transaction, surface);
-  gr8_transaction_entry_merge_pending (entry, &surface->pending_state,
+  gr8_transaction_entry_merge_pending (entry, &surface->pending,
                                          meta_wayland_surface_state_new,
                                          meta_wayland_surface_state_merge_into,
                                          meta_wayland_surface_state_reset);
