@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Compare the archived actor and cursor frame-callback queues with GR8.
+//! Compare archived surface and role frame-callback queues with GR8.
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::{fs, path::Path, process::Command};
@@ -118,19 +118,45 @@ fn operations(actor: &str, cursor: &str, port: bool) -> String {
     .join("\n")
 }
 
+fn surface_operations(surface: &str, port: bool) -> String {
+    [
+        ("pending_init", "Pending *state", "meta_wayland_surface_state_set_default", "  wl_list_init (&state->frame_callback_list);", "  gr8_wayland_frame_callbacks_init (&state->frame_callback_list);", "\n\n"),
+        ("pending_dispose", "Pending *state", "meta_wayland_surface_state_clear", "  wl_list_for_each_safe (cb, next, &state->frame_callback_list", "  gr8_wayland_frame_callbacks_drain (&state->frame_callback_list", "\n\n"),
+        ("pending_merge", "Pending *from, Pending *to", "meta_wayland_surface_state_merge_into", "  wl_list_insert_list (&to->frame_callback_list", "  gr8_wayland_frame_callbacks_take (&to->frame_callback_list", "\n\n"),
+        ("assert_pending_empty", "Pending *state", "meta_wayland_surface_apply_state", "      g_assert (wl_list_empty (&state->frame_callback_list", "      g_assert (gr8_wayland_frame_callbacks_is_empty (&state->frame_callback_list", "\n    }"),
+        ("unassigned_apply", "Surface *surface, Pending *state", "meta_wayland_surface_apply_state", "      wl_list_insert_list (surface->unassigned.pending_frame_callback_list.prev", "      gr8_wayland_frame_callbacks_take (&surface->unassigned.pending_frame_callback_list", "\n\n"),
+        ("unassigned_dispose", "Surface *surface", "meta_wayland_surface_dispose", "  wl_list_for_each_safe (cb, next,\n                         &surface->unassigned.pending_frame_callback_list", "  gr8_wayland_frame_callbacks_drain (&surface->unassigned.pending_frame_callback_list", "\n\n"),
+        ("unassigned_init", "Surface *surface", "meta_wayland_surface_create", "  wl_list_init (&surface->unassigned.pending_frame_callback_list);", "  gr8_wayland_frame_callbacks_init (&surface->unassigned.pending_frame_callback_list);", "\n\n"),
+        ("request_callback", "Pending *pending, MetaWaylandFrameCallback *callback", "wl_surface_frame", "  wl_list_insert (pending->frame_callback_list.prev", "  gr8_wayland_frame_callbacks_push (&pending->frame_callback_list", ""),
+        ("callback_unlink", "MetaWaylandFrameCallback *callback", "destroy_frame_callback", "  wl_list_remove (&callback->link);", "  gr8_wayland_frame_callbacks_remove (&callback->link);", "\n  g_free"),
+    ]
+    .map(|(name, args, function, original, current, end)| {
+        let body = block(surface, function, if port { current } else { original }, end);
+        let locals = if !port && name.ends_with("dispose") {
+            "  MetaWaylandFrameCallback *cb, *next;\n"
+        } else {
+            ""
+        };
+        format!("static void {name}({args}) {{\n{locals}{body}\n}}\n")
+    })
+    .join("\n")
+}
+
 fn main() {
     let files = [
         "meta-wayland-actor-surface.c",
         "meta-wayland-cursor-surface.c",
+        "meta-wayland-surface.c",
     ];
-    let [archived_actor, archived_cursor] = files.map(archive);
-    let [current_actor, current_cursor] = files.map(|file| {
-        fs::read_to_string(format!("mutter/src/wayland/{file}")).expect("read current role adapter")
+    let archived = files.map(archive);
+    let current = files.map(|file| {
+        fs::read_to_string(format!("mutter/src/wayland/{file}")).expect("read current adapter")
     });
-    let libraries = [
-        build_fixture(&operations(&archived_actor, &archived_cursor, false), false),
-        build_fixture(&operations(&current_actor, &current_cursor, true), true),
-    ];
+    let fixture = |[actor, cursor, surface]: [String; 3], port| {
+        let code = operations(&actor, &cursor, port) + &surface_operations(&surface, port);
+        build_fixture(&code, port)
+    };
+    let libraries = [fixture(archived, false), fixture(current, true)];
     // SAFETY: Both libraries expose replay with this ABI. Each trace array
     // is writable throughout the call and no symbol outlives its library.
     unsafe {
@@ -158,6 +184,7 @@ fn main() {
             compare(&steps);
         }
         compare(&[0, 0, 3, 0, 3, 1, 2, 4, 8, 8, 11, 8, 11, 9, 0, 3, 6]);
+        compare(&[0, 0, 12, 0, 12, 0, 1, 13, 1, 2, 4, 0, 14, 0, 1, 16]);
         for mode in 1..=2 {
             let mut events = [0; EVENTS];
             replay[1](mode, [].as_ptr(), 0, events.as_mut_ptr());
@@ -167,7 +194,7 @@ fn main() {
         }
     }
     println!(
-        "513 archived frame callback traces and two modeled resource-retirement cases matched"
+        "514 archived frame callback traces and two modeled resource-retirement cases matched"
     );
 }
 
@@ -187,10 +214,10 @@ typedef struct {
     struct wl_resource *resource;
 } MetaWaylandFrameCallback;
 typedef struct { union { Queue frame_callback_list; Queue frame_callbacks; }; } Ready;
-typedef struct { struct wl_list frame_callback_list; } Pending;
+typedef struct { Queue frame_callback_list; } Pending;
 typedef struct {
     void *compositor;
-    struct { struct wl_list pending_frame_callback_list; } unassigned;
+    struct { Queue pending_frame_callback_list; } unassigned;
 } Surface;
 typedef struct {
     struct wl_signal destroy_signal;
@@ -219,6 +246,8 @@ static void meta_wayland_compositor_add_frame_callback_surface(void *compositor,
 }
 static void meta_wayland_cursor_schedule_update(void *role) { record(CURSOR, 0, 0); }
 
+static void callback_unlink(MetaWaylandFrameCallback *callback);
+
 static void destroy(struct wl_resource *raw)
 {
     Resource *resource = (Resource *) raw;
@@ -227,7 +256,7 @@ static void destroy(struct wl_resource *raw)
     record(DESTROY, resource->id, 0);
     wl_signal_emit_mutable(&resource->destroy_signal, resource);
     g_assert_true(wl_list_empty(&resource->destroy_signal.listener_list));
-    wl_list_remove(&resource->callback.link);
+    callback_unlink(&resource->callback);
 }
 
 static void done(struct wl_resource *raw, uint32_t time)
@@ -257,13 +286,13 @@ static void watch_destroy(struct wl_resource *raw, struct wl_listener *listener)
 "#;
 
 const DRIVER: &str = r#"
-static void add(Resource *resource, uint32_t id, struct wl_list *queue)
+static void add(Resource *resource, uint32_t id, Pending *pending)
 {
     resource->live = TRUE;
     resource->id = id;
     resource->callback.resource = (struct wl_resource *) resource;
     wl_signal_init(&resource->destroy_signal);
-    wl_list_insert(queue->prev, &resource->callback.link);
+    request_callback(pending, &resource->callback);
 }
 
 size_t replay(int mode, const uint8_t *steps, size_t count, uint64_t events[256])
@@ -272,7 +301,7 @@ size_t replay(int mode, const uint8_t *steps, size_t count, uint64_t events[256]
     fixture.count = 0;
     fixture.mode = mode;
     Ready actor, cursor;
-    Pending pending;
+    Pending pending, cached;
     Surface surface;
     Resource resources[64] = { 0 };
     uint32_t used = 0;
@@ -284,11 +313,12 @@ size_t replay(int mode, const uint8_t *steps, size_t count, uint64_t events[256]
     wl_list_init(&cursor.frame_callbacks);
 #endif
     surface.compositor = &surface;
-    wl_list_init(&pending.frame_callback_list);
-    wl_list_init(&surface.unassigned.pending_frame_callback_list);
+    pending_init(&pending);
+    pending_init(&cached);
+    unassigned_init(&surface);
     if (mode != 0) {
-        add(&resources[0], 1, &pending.frame_callback_list);
-        add(&resources[1], 2, &pending.frame_callback_list);
+        add(&resources[0], 1, &pending);
+        add(&resources[1], 2, &pending);
         fixture.other = &resources[1];
         actor_queue(&actor, &surface, &pending, 0);
         actor_emit(&actor, &surface, &pending, UINT32_MAX);
@@ -300,34 +330,47 @@ size_t replay(int mode, const uint8_t *steps, size_t count, uint64_t events[256]
     for (size_t i = 0; i < count; i++) {
         uint8_t step = steps[i];
         uint32_t stamp = step & 16 ? UINT32_MAX : i;
-        switch (step % 12) {
+        switch (step % 17) {
             case 0: case 8:
-                add(&resources[used], used + 1, &pending.frame_callback_list);
+                add(&resources[used], used + 1, &pending);
                 used++;
                 break;
             case 1:
-                add(&resources[used], used + 1, &surface.unassigned.pending_frame_callback_list);
-                used++;
+                unassigned_apply(&surface, &pending);
+                assert_pending_empty(&pending);
                 break;
             case 2: actor_assign(&actor, &surface, &pending, stamp); break;
-            case 3: actor_queue(&actor, &surface, &pending, stamp); break;
+            case 3:
+                actor_queue(&actor, &surface, &pending, stamp);
+                assert_pending_empty(&pending);
+                break;
             case 4: actor_emit(&actor, &surface, &pending, stamp); break;
             case 5: actor_dispose(&actor, &surface, &pending, stamp); break;
             case 6: cursor_assign(&cursor, &surface, &pending, stamp); break;
-            case 7: cursor_queue(&cursor, &surface, &pending, stamp); break;
+            case 7:
+                cursor_queue(&cursor, &surface, &pending, stamp);
+                assert_pending_empty(&pending);
+                break;
             case 9: cursor_emit(&cursor, &surface, &pending, stamp); break;
             case 10: cursor_dispose(&cursor, &surface, &pending, stamp); break;
             case 11:
                 if (used && resources[(step >> 4) % used].live)
                     destroy((struct wl_resource *) &resources[(step >> 4) % used]);
                 break;
+            case 12: pending_merge(&pending, &cached); break;
+            case 13: pending_merge(&cached, &pending); break;
+            case 14: pending_dispose(&pending); break;
+            case 15: unassigned_apply(&surface, &cached); break;
+            case 16: unassigned_dispose(&surface); break;
         }
     }
     actor_dispose(&actor, &surface, &pending, 0);
     cursor_dispose(&cursor, &surface, &pending, 0);
+    pending_dispose(&pending);
+    pending_dispose(&cached);
+    unassigned_dispose(&surface);
     for (uint32_t i = 0; i < used; i++)
-        if (resources[i].live)
-            destroy((struct wl_resource *) &resources[i]);
+        g_assert_false(resources[i].live);
     return fixture.count;
 }
 "#;

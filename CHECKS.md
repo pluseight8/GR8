@@ -813,11 +813,12 @@ view replacement and shutdown. GR8-only cases cover nested rearm and view
 retirement during dispatch. The fixture stubs timerfd creation.
 
 The [archived-source probe](checks/wayland-frame-callbacks-parity.rs) compares
-512 seeded traces and one directed sequence using the pinned and current
-actor and cursor adapters. It exercises assigned and pending transfers,
-queue order, redraw scheduling, native callback cancellation, timestamp
-width and disposal. Two additional GR8-only transport cases use a mocked
-send to retire the current or next resource and check listener cleanup.
+512 seeded traces and two directed sequences using the pinned and current
+surface, actor and cursor adapters. It exercises callback request order,
+cached merge order, roleless application and teardown, role transfers,
+redraw scheduling, native callback cancellation and timestamp width.
+Two additional GR8-only transport cases use a mocked send to retire the
+current or next resource and check listener cleanup.
 The paired `wayland-xdg-shell`, `wayland-subsurface` and `wayland-cursor`
 suites exercise the role paths in the running compositor.
 

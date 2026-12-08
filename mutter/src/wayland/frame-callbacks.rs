@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Port of the Mutter 51.1 actor and cursor role frame callback queues.
+// Port of the Mutter 51.1 pending, unassigned, actor and cursor frame callback queues.
 
 use core::ffi::{c_int, c_void};
 use core::ptr::{addr_of_mut, from_mut, null_mut};
@@ -33,16 +33,49 @@ struct ResourceWatch {
 }
 
 /// # Safety
-/// GObject initializes this stable private storage once before queuing work.
+/// The owner provides stable writable storage with no queued nodes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_wayland_frame_callbacks_init(callbacks: *mut Link) {
-    // SAFETY: The role owns its new opaque list head.
+    // SAFETY: The owner has an empty list after initialization.
     unsafe { initialize(callbacks) };
 }
 
 /// # Safety
+/// The queue is initialized and stable on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_wayland_frame_callbacks_is_empty(callbacks: *const Link) -> c_int {
+    // SAFETY: A self-linked head has no pending nodes.
+    c_int::from(unsafe { (*callbacks).next.cast_const() } == callbacks)
+}
+
+/// # Safety
+/// The queue is initialized and stable on the compositor thread. The fresh
+/// node belongs to a Wayland resource and has never been queued.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_wayland_frame_callbacks_push(callbacks: *mut Link, link: *mut Link) {
+    // SAFETY: Append the fresh node before the live queue head.
+    unsafe {
+        let before = (*callbacks).prev;
+        link.write(Link {
+            prev: before,
+            next: callbacks,
+        });
+        (*before).next = link;
+        (*callbacks).prev = link;
+    }
+}
+
+/// # Safety
+/// The resource destructor owns the node, which is linked in a live queue
+/// or self-linked by a drain on the compositor thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gr8_wayland_frame_callbacks_remove(link: *mut Link) {
+    // SAFETY: Detaching also accepts a self-linked node.
+    unsafe { detach(link) };
+}
+
+/// # Safety
 /// Both heads are distinct, initialized and stable on the compositor thread.
-/// The native pending list transfers its callback nodes to this role.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gr8_wayland_frame_callbacks_take(
     callbacks: *mut Link,
@@ -77,7 +110,7 @@ unsafe extern "C" fn on_resource_destroyed(listener: *mut Listener, _resource: R
 }
 
 /// # Safety
-/// The role's queue storage remains live throughout this operation. Each
+/// The owner's queue storage remains live throughout this operation. Each
 /// native callback node owns a live Wayland resource. The native watch
 /// attaches a listener and the transport may destroy resources synchronously.
 #[unsafe(no_mangle)]
