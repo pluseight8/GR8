@@ -878,6 +878,14 @@ order, blocked transactions, nested same-surface and independent dispatch,
 shutdown reentry, and stale tickets when a transaction address is reused
 during readiness or application.
 
+The [application order probe](checks/wayland-transaction-apply-order-parity.rs)
+compares 1024 generated transactions with Mutter 51.1. It checks placement
+before sorting, state application, reverse child synchronization, and
+successor publication on the same initial hash table key order. The
+fixtures include absent payloads, reparenting, tied siblings and a
+directed nested subsurface chain. The paired native subsurface suite
+continues to exercise the real protocol and actor effects.
+
 ## Timed Wayland transactions
 
 The [timed transaction probe](checks/wayland-timed-transactions-parity.rs)
