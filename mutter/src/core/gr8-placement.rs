@@ -73,6 +73,8 @@ mod wayland_idle_inhibition;
 mod gtk_shell_startup;
 #[path = "../wayland/window-geometry-scale.rs"]
 mod window_geometry_scale;
+#[path = "../wayland/output-snapshot.rs"]
+mod wayland_output_snapshot;
 #[path = "../wayland/fractional-scale.rs"]
 mod fractional_scale;
 #[path = "../wayland/pending-configure-ack.rs"]
