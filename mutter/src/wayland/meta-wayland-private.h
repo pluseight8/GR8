@@ -98,7 +98,6 @@ struct _MetaWaylandCompositor
   struct wl_listener client_created_listener;
 
   struct _Gr8OutputIndex *output_index;
-  GList *frame_callback_surfaces;
 
 #ifdef HAVE_XWAYLAND
   MetaXWaylandManager xwayland_manager;
