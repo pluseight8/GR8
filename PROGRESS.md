@@ -536,15 +536,18 @@
   Native protocol adapters still notify importers and manage child surfaces.
 - Rust owns pending and applied viewport geometry. The actor, cursor,
   scanout and XWayland bridge read copies during their native effects.
-- Next action: move Wayland output registry and resource membership into
-  Rust and verify updates, hotplug and output protocol ordering.
+- Rust owns both Wayland output binding lists and sequences paired
+  protocol publication. The archived and native fixtures await hosted
+  verification.
+- Next action: move the Wayland output index and its hotplug retirement
+  into Rust.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.41% |
+| Mutter core and backends | 7.50% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

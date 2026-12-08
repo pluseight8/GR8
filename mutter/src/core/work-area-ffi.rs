@@ -23,6 +23,8 @@ mod activation_queue;
 mod activation_registry;
 #[path = "../wayland/gtk-shell-resources.rs"]
 mod gtk_shell_resources;
+#[path = "../wayland/output-bindings.rs"]
+mod wayland_output_bindings;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
 #[path = "../wayland/xdg-foreign-exports.rs"]

@@ -91,6 +91,7 @@ jobs:
             checks/focus-selection-parity.rs checks/focus-signals.rs checks/migration-inventory.rs \
             checks/fractional-scale-parity.rs mutter/src/wayland/fractional-scale.rs \
             checks/wayland-output-snapshot-parity.rs mutter/src/wayland/output-snapshot.rs \
+            mutter/src/wayland/output-bindings.rs \
             checks/viewport-parity.rs mutter/src/wayland/surface-resource.rs mutter/src/wayland/viewport.rs \
             checks/launch-context-parity.rs \
             checks/modal-focus-parity.rs \
