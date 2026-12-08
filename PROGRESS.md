@@ -539,6 +539,8 @@
 - Rust owns both Wayland output binding lists and sequences paired
   protocol publication. The archived and native fixtures await hosted
   verification.
+- Rust owns xdg-foreign import membership and child observations for v1
+  and v2. Native code still performs role checks and transient effects.
 - Next action: move the Wayland output index and its hotplug retirement
   into Rust.
 
@@ -547,7 +549,7 @@
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.50% |
+| Mutter core and backends | 7.58% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

@@ -31,8 +31,14 @@ fn build_fixture(body: &str, helper: &str, port: bool) -> CString {
     let tree = if port { "current" } else { "original" };
     let source = directory.join(format!("{tree}.c"));
     let library = directory.join(format!("{tree}.so"));
-    fs::write(&source, format!("{HEADER}\n{helper}\n{body}\n{DRIVER}"))
-        .expect("write comparison fixture");
+    fs::write(
+        &source,
+        format!(
+            "#define PORT {}\n{HEADER}\n{helper}\n{body}\n{DRIVER}",
+            u8::from(port)
+        ),
+    )
+    .expect("write comparison fixture");
     let glib = Command::new("pkg-config")
         .args(["--cflags", "--libs", "gobject-2.0"])
         .output()
@@ -115,11 +121,15 @@ fn main() {
         for mode in 1..=3 {
             compare(mode, 19);
         }
+        for mode in 4..=5 {
+            let mut events = [0; EVENTS];
+            replay[1](mode, 19, events.as_mut_ptr());
+        }
         for handle in handles {
             assert_eq!(dlclose(handle), 0);
         }
     }
-    println!("131 archived xdg-foreign export lifecycle traces matched");
+    println!("131 archived xdg-foreign lifecycle traces and two Rust retirement cases passed");
 }
 
 const HEADER: &str = r#"
@@ -166,12 +176,31 @@ enum {
 static struct {
     uint32_t *events;
     size_t count;
-    int mode, draws, globals;
+    int mode, draws, globals, surface_pins;
     uint32_t seed;
     GRand *random;
+    struct wl_resource *retire_during_clear;
     gulong observer_count;
     struct { MetaWaylandSurface *surface; GCallback callback; void *data; } observers[16];
 } fixture;
+
+#if PORT
+static MetaWaylandSurface *pin_surface(MetaWaylandSurface *surface)
+{
+    g_assert_nonnull(surface);
+    fixture.surface_pins++;
+    return surface;
+}
+
+static void unpin_surface(MetaWaylandSurface *surface)
+{
+    g_assert_cmpint(fixture.surface_pins, >, 0);
+    fixture.surface_pins--;
+}
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(MetaWaylandSurface, unpin_surface)
+#undef g_object_ref
+#define g_object_ref pin_surface
+#endif
 
 static void record(uint32_t event, uint32_t value)
 {
@@ -220,6 +249,9 @@ gboolean __wrap_g_hash_table_insert(GHashTable *table, gpointer key, gpointer va
 gboolean __real_g_hash_table_remove(GHashTable *, gconstpointer);
 gboolean __wrap_g_hash_table_remove(GHashTable *table, gconstpointer key)
 {
+#if PORT
+    g_assert_cmpint(fixture.surface_pins, >, 0);
+#endif
     record(UNREGISTER, ((const unsigned char *) key)[0]);
     return __real_g_hash_table_remove(table, key);
 }
@@ -257,9 +289,15 @@ static MetaWindow *meta_wayland_surface_get_window(MetaWaylandSurface *surface)
     return surface->window;
 }
 
+static void wl_resource_destroy(struct wl_resource *resource);
+
 static void meta_window_set_transient_for(MetaWindow *window, MetaWindow *parent)
 {
     record(TRANSIENT, window->id * 256 + (parent ? parent->id : 0));
+    if (!parent && fixture.retire_during_clear) {
+        struct wl_resource *resource = g_steal_pointer(&fixture.retire_during_clear);
+        wl_resource_destroy(resource);
+    }
 }
 
 static void *wl_global_create(void *display, const int *interface, int version,
@@ -344,6 +382,22 @@ static MetaWaylandXdgImported *try_import(MetaWaylandXdgForeign *foreign,
     return imported;
 }
 
+static void emit_unmapped(MetaWaylandSurface *surface, gulong id)
+{
+    g_assert_true(fixture.observers[id].surface == surface);
+    record(UNMAPPED, surface->window->id);
+    ((void (*)(MetaWaylandSurface *, void *)) fixture.observers[id].callback)
+        (surface, fixture.observers[id].data);
+}
+
+static void assert_cleared_once(struct wl_resource *resource)
+{
+    size_t clears = 0;
+    for (size_t i = 0; i < fixture.count; i++)
+        clears += fixture.events[i] == ((SET_DATA << 16) | (resource->id * 256u));
+    g_assert_cmpuint(clears, ==, 1);
+}
+
 size_t replay(int mode, uint32_t seed, uint32_t events[192])
 {
     memset(&fixture, 0, sizeof fixture);
@@ -352,7 +406,7 @@ size_t replay(int mode, uint32_t seed, uint32_t events[192])
     fixture.events = events;
     MetaWaylandCompositor compositor = { .wayland_display = &compositor };
     gboolean installed = meta_wayland_xdg_foreign_init(&compositor);
-    g_assert_cmpint(installed, ==, mode < 2);
+    g_assert_cmpint(installed, ==, mode != 2 && mode != 3);
     if (!installed) {
         meta_wayland_xdg_foreign_finalize(&compositor);
         g_assert_null(compositor.foreign);
@@ -360,12 +414,14 @@ size_t replay(int mode, uint32_t seed, uint32_t events[192])
         return fixture.count;
     }
 
-    MetaWindow parent = { 1 }, other = { 2 }, child = { 3 };
+    MetaWindow parent = { 1 }, other = { 2 }, child = { 3 }, replacement = { 4 };
     MetaWaylandSurface parents[] = { { &parent, &parent }, { &other, &other } };
     MetaWaylandSurface child_surface = { &child, &child };
+    MetaWaylandSurface replacement_surface = { &replacement, &replacement };
     struct wl_resource exports[] = { { .id = 1 }, { .id = 2 }, { .id = 3 } };
-    struct wl_resource imports[] = { { .id = 4 }, { .id = 5 }, { .id = 6 }, { .id = 7 } };
+    struct wl_resource imports[] = { { .id = 4 }, { .id = 5 }, { .id = 6 }, { .id = 7 }, { .id = 8 } };
     struct wl_resource child_resource = { .data = &child_surface };
+    struct wl_resource replacement_resource = { .data = &replacement_surface };
     MetaWaylandXdgForeign *foreign = compositor.foreign;
     char handles[3][33];
     for (int i = 0; i < 2; i++)
@@ -377,13 +433,31 @@ size_t replay(int mode, uint32_t seed, uint32_t events[192])
                                                 zxdg_imported_v2_send_destroyed);
     g_assert_nonnull(first);
     g_assert_nonnull(second);
+    meta_wayland_xdg_imported_set_parent_of(first, &child_resource);
+    meta_wayland_xdg_imported_set_parent_of(first, NULL);
+    meta_wayland_xdg_imported_set_parent_of(first, &replacement_resource);
+    emit_unmapped(&replacement_surface, fixture.observer_count);
     meta_wayland_xdg_imported_set_parent_of(second, &child_resource);
+    meta_wayland_xdg_imported_set_parent_of(second, &replacement_resource);
+    MetaWaylandXdgImported *closed = try_import(foreign, &imports[4], handles[1],
+                                                zxdg_imported_v2_send_destroyed);
+    g_assert_nonnull(closed);
+    meta_wayland_xdg_imported_set_parent_of(closed, &child_resource);
+    wl_resource_destroy(&imports[4]);
+    g_assert_null(imports[4].data);
     parents[1].role = NULL;
     g_assert_null(try_import(foreign, &imports[2], handles[1], zxdg_imported_v2_send_destroyed));
     parents[1].role = &other;
-    record(UNMAPPED, parent.id);
-    ((void (*)(MetaWaylandSurface *, void *)) fixture.observers[1].callback)
-        (&parents[0], fixture.observers[1].data);
+    if (mode == 4)
+        fixture.retire_during_clear = &imports[1];
+    else if (mode == 5)
+        fixture.retire_during_clear = &exports[0];
+    emit_unmapped(&parents[0], 1);
+    g_assert_null(fixture.retire_during_clear);
+    if (mode >= 4) {
+        assert_cleared_once(&exports[0]);
+        assert_cleared_once(&imports[1]);
+    }
     g_assert_null(exports[0].data);
     g_assert_null(imports[0].data);
     g_assert_null(imports[1].data);
@@ -396,6 +470,7 @@ size_t replay(int mode, uint32_t seed, uint32_t events[192])
     wl_resource_destroy(&exports[0]);
     wl_resource_destroy(&exports[1]);
     wl_resource_destroy(&exports[2]);
+    g_assert_cmpint(fixture.surface_pins, ==, 0);
     meta_wayland_xdg_foreign_finalize(&compositor);
     g_assert_null(compositor.foreign);
     g_assert_null(fixture.random);

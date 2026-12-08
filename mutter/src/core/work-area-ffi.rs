@@ -27,6 +27,8 @@ mod gtk_shell_resources;
 mod pending_configurations;
 #[path = "../wayland/xdg-foreign-exports.rs"]
 mod xdg_foreign_exports;
+#[path = "../wayland/xdg-foreign-imports.rs"]
+mod xdg_foreign_imports;
 #[path = "../x11/group-registry.rs"]
 mod group_registry;
 #[path = "../x11/managed-xids.rs"]
