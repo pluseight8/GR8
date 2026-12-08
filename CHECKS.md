@@ -877,6 +877,9 @@ sequences with the archived table functions. It verifies GLib key
 order and normalized merge and retirement events. A directed case
 checks that the destination keeps the inherited strong surface
 reference until teardown, where the surface retires before its entry.
+The same probe covers Rust allocation, explicit committed retirement,
+retirement following successful apply and the compositor shutdown drain.
+A nested retirement during surface unlink preserves the outer teardown.
 
 ## Wayland transaction commit preparation
 

@@ -195,7 +195,7 @@ pub(super) unsafe extern "C" fn gr8_transaction_buffer_sources_pending(
 /// The caller clears the slot and transfers the sole owner before freeing the
 /// transaction that its native source callbacks borrow.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn gr8_transaction_buffer_sources_free(sources: *mut BufferSources) {
+pub(super) unsafe extern "C" fn gr8_transaction_buffer_sources_free(sources: *mut BufferSources) {
     // SAFETY: The original Box has been detached from the native slot.
     let sources = unsafe { Box::from_raw(sources) };
     for source in sources.pending.into_values() {

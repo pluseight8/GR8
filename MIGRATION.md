@@ -785,9 +785,14 @@ key, reuses existing entries and detaches the source batch in GLib bucket
 order before merging. Distinct entries transfer intact. On a collision the
 destination absorbs the entry payload, then Rust retires the source key
 and entry in the inherited order. The table still uses GLib so equal
-application sort keys preserve the inherited input order. Native
-transaction consumers borrow a read-only iterator for remaining
-protocol and buffer readiness phases.
+application sort keys preserve the inherited input order.
+
+Rust allocates the transaction and retires it once. Committed retirement
+withdraws registry membership, surface links and timing before detaching
+buffer sources and releasing entry state. Pending retirement needs only
+its owned sources and entries. The outer retirement retains the allocation
+through native effects and suppresses a nested request to retire it.
+The native layout mirror lasts while protocol adapters access its fields.
 
 Rust prepares and publishes Wayland transactions. It inspects the initial
 surface snapshot in GLib order, expands placement dependencies after
@@ -1553,7 +1558,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 22180 | 220017 | 9.16% |
+| Mutter core and backends | 22260 | 220008 | 9.19% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |

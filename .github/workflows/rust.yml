@@ -141,6 +141,7 @@ jobs:
             mutter/src/wayland/transaction-readiness.rs \
             checks/wayland-transaction-entry-parity.rs mutter/src/wayland/transaction-entry.rs \
             checks/wayland-transaction-entries-parity.rs mutter/src/wayland/transaction-entries.rs \
+            mutter/src/wayland/transaction-lifetime.rs \
             checks/wayland-idle-inhibition-parity.rs mutter/src/wayland/idle-inhibition.rs \
             checks/wayland-xdg-foreign-parity.rs mutter/src/wayland/xdg-foreign-exports.rs \
             mutter/src/wayland/xdg-foreign-imports.rs \

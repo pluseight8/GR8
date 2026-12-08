@@ -621,14 +621,17 @@
   and publication of the committed links.
 - Rust decides transaction readiness, including timed membership, fence
   sources, surface-chain predecessors and actor-gated FIFO barriers.
-- The next slice is transaction allocation and teardown across pending and committed owners.
+- Rust allocates and retires Wayland transactions. Pending cleanup and
+  committed withdrawal preserve the effects and reference-release order.
+- The next slice is the remaining native surface lifecycle, beginning
+  with ownership of the Wayland resource and destruction ordering.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 9.16% |
+| Mutter core and backends | 9.19% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
