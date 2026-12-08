@@ -31,18 +31,50 @@
 
 typedef struct _MetaXdgActivationToken MetaXdgActivationToken;
 typedef struct _Gr8WaylandActivationQueue Gr8WaylandActivationQueue;
+typedef struct _Gr8WaylandActivationTokens Gr8WaylandActivationTokens;
+typedef struct _Gr8WaylandActivationTokenRef Gr8WaylandActivationTokenRef;
+
+G_GNUC_INTERNAL Gr8WaylandActivationTokens * gr8_wayland_activation_tokens_new (void);
+G_GNUC_INTERNAL void gr8_wayland_activation_tokens_free (Gr8WaylandActivationTokens *registry);
+G_GNUC_INTERNAL MetaXdgActivationToken *
+gr8_wayland_activation_tokens_lookup (Gr8WaylandActivationTokens *registry,
+                                      const char                 *key);
+G_GNUC_INTERNAL Gr8WaylandActivationTokenRef *
+gr8_wayland_activation_token_new (Gr8WaylandActivationTokens *registry,
+                                   MetaXdgActivationToken     *token,
+                                   void (* retire) (MetaXdgActivationToken *),
+                                   void (* destroy) (MetaXdgActivationToken *));
+G_GNUC_INTERNAL Gr8WaylandActivationTokenRef *
+gr8_wayland_activation_token_ref (Gr8WaylandActivationTokenRef *token);
+G_GNUC_INTERNAL void gr8_wayland_activation_token_unref (Gr8WaylandActivationTokenRef *token);
+G_GNUC_INTERNAL void
+gr8_wayland_activation_token_register (Gr8WaylandActivationTokenRef *token,
+                                        const char                   *key);
+G_GNUC_INTERNAL void
+gr8_wayland_activation_token_complete (Gr8WaylandActivationTokenRef *token,
+                                        const char                   *key,
+                                        MetaStartupSequence          *sequence,
+                                        void (* remove) (MetaStartupSequence *));
+G_GNUC_INTERNAL void
+gr8_wayland_activation_token_expire (Gr8WaylandActivationTokenRef *token,
+                                      const char                   *key);
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (Gr8WaylandActivationTokenRef,
+                              gr8_wayland_activation_token_unref)
 
 struct _MetaWaylandActivation
 {
   MetaWaylandCompositor *compositor;
   struct wl_list resource_list;
   struct wl_list token_list;
-  GHashTable *tokens;
+  Gr8WaylandActivationTokens *tokens;
   Gr8WaylandActivationQueue *pending_activations;
 };
 
 struct _MetaXdgActivationToken
 {
+  Gr8WaylandActivationTokenRef *reference;
+  struct wl_resource *resource;
   MetaWaylandSurface *surface;
   MetaWaylandSeat *seat;
   MetaWaylandActivation *activation;
@@ -108,27 +140,28 @@ token_set_surface (struct wl_client   *client,
 }
 
 static void
+remove_startup_sequence (MetaStartupSequence *sequence)
+{
+  MetaDisplay *display = meta_startup_sequence_get_display (sequence);
+
+  if (display->startup_notification)
+    meta_startup_notification_remove_sequence (display->startup_notification,
+                                               sequence);
+}
+
+static void
 sequence_complete_cb (MetaStartupSequence    *sequence,
                       MetaXdgActivationToken *token)
 {
-  MetaWaylandActivation *activation = token->activation;
-  MetaDisplay *display = meta_startup_sequence_get_display (sequence);
-
-  if (!g_hash_table_contains (activation->tokens, token->token))
-    return;
-
-  meta_startup_notification_remove_sequence (display->startup_notification,
-                                             sequence);
-  g_hash_table_remove (activation->tokens, token->token);
+  gr8_wayland_activation_token_complete (token->reference, token->token,
+                                          sequence, remove_startup_sequence);
 }
 
 static void
 sequence_timeout_cb (MetaStartupSequence    *sequence,
                      MetaXdgActivationToken *token)
 {
-  MetaWaylandActivation *activation = token->activation;
-
-  g_hash_table_remove (activation->tokens, token->token);
+  gr8_wayland_activation_token_expire (token->reference, token->token);
 }
 
 static char *
@@ -145,7 +178,7 @@ create_startup_token (MetaWaylandActivation *activation,
       token = g_strdup_printf ("%s_TIME%d", uuid,
                                meta_display_get_current_time (display));
     }
-  while (g_hash_table_contains (activation->tokens, token));
+  while (gr8_wayland_activation_tokens_lookup (activation->tokens, token));
 
   return g_steal_pointer (&token);
 }
@@ -167,7 +200,13 @@ token_commit (struct wl_client   *client,
       return;
     }
 
+  g_autoptr (GObject) held_display = g_object_ref (G_OBJECT (display));
+  g_autoptr (Gr8WaylandActivationTokenRef) held_token =
+    gr8_wayland_activation_token_ref (token->reference);
+
   timestamp = meta_display_get_current_time_roundtrip (display);
+  if (!token->resource || !display->startup_notification)
+    return;
 
   token->committed = TRUE;
   token->token = create_startup_token (activation, display);
@@ -192,8 +231,9 @@ token_commit (struct wl_client   *client,
   meta_startup_notification_add_sequence (display->startup_notification,
                                           token->sequence);
 
-  xdg_activation_token_v1_send_done (resource, token->token);
-  g_hash_table_insert (activation->tokens, token->token, token);
+  if (token->resource)
+    xdg_activation_token_v1_send_done (token->resource, token->token);
+  gr8_wayland_activation_token_register (held_token, token->token);
 }
 
 static void
@@ -212,7 +252,7 @@ static const struct xdg_activation_token_v1_interface token_interface = {
 };
 
 static void
-meta_xdg_activation_token_free (MetaXdgActivationToken *token)
+retire_token_sequence (MetaXdgActivationToken *token)
 {
   if (token->sequence)
     {
@@ -222,6 +262,12 @@ meta_xdg_activation_token_free (MetaXdgActivationToken *token)
                               token->sequence);
       g_clear_object (&token->sequence);
     }
+}
+
+static void
+meta_xdg_activation_token_free (MetaXdgActivationToken *token)
+{
+  retire_token_sequence (token);
 
   if (token->surface)
     wl_list_remove (&token->surface_listener.link);
@@ -229,6 +275,16 @@ meta_xdg_activation_token_free (MetaXdgActivationToken *token)
   g_free (token->app_id);
   g_free (token->token);
   g_free (token);
+}
+
+static void
+unbind_token_resource (struct wl_resource *resource)
+{
+  MetaXdgActivationToken *token = wl_resource_get_user_data (resource);
+
+  unbind_resource (resource);
+  token->resource = NULL;
+  gr8_wayland_activation_token_unref (token->reference);
 }
 
 static void
@@ -251,15 +307,24 @@ meta_wayland_activation_token_create_new_resource (MetaWaylandActivation *activa
   MetaXdgActivationToken *token;
   struct wl_resource *token_resource;
 
-  token = g_new0 (MetaXdgActivationToken, 1);
-  token->activation = activation;
-
   token_resource =
     wl_resource_create (client, &xdg_activation_token_v1_interface,
                         wl_resource_get_version (activation_resource),
                         id);
+  if (!token_resource)
+    {
+      wl_client_post_no_memory (client);
+      return;
+    }
+
+  token = g_new0 (MetaXdgActivationToken, 1);
+  token->activation = activation;
+  token->resource = token_resource;
+  token->reference = gr8_wayland_activation_token_new (activation->tokens, token,
+                                                       retire_token_sequence,
+                                                       meta_xdg_activation_token_free);
   wl_resource_set_implementation (token_resource, &token_interface,
-                                  token, unbind_resource);
+                                  token, unbind_token_resource);
   wl_resource_set_user_data (token_resource, token);
   wl_list_insert (&activation->token_list,
                   wl_resource_get_link (token_resource));
@@ -349,7 +414,7 @@ static Gr8WaylandActivationToken
 lookup_protocol_token (MetaWaylandActivation *activation,
                        const char            *key)
 {
-  MetaXdgActivationToken *token = g_hash_table_lookup (activation->tokens, key);
+  MetaXdgActivationToken *token = gr8_wayland_activation_tokens_lookup (activation->tokens, key);
 
   return (Gr8WaylandActivationToken) {
     .token = token,
@@ -503,7 +568,8 @@ bind_activation (struct wl_client *client,
 void
 meta_wayland_activation_finalize (MetaWaylandCompositor *compositor)
 {
-  g_hash_table_destroy (compositor->activation->tokens);
+  g_clear_pointer (&compositor->activation->tokens,
+                   gr8_wayland_activation_tokens_free);
   g_clear_pointer (&compositor->activation->pending_activations,
                    gr8_wayland_activation_queue_free);
   g_clear_pointer (&compositor->activation, g_free);
@@ -519,10 +585,7 @@ meta_wayland_activation_init (MetaWaylandCompositor *compositor)
   wl_list_init (&activation->resource_list);
   wl_list_init (&activation->token_list);
 
-  activation->tokens =
-    g_hash_table_new_full (g_str_hash, g_str_equal,
-                           NULL,
-                           (GDestroyNotify) meta_xdg_activation_token_free);
+  activation->tokens = gr8_wayland_activation_tokens_new ();
 
   activation->pending_activations =
     gr8_wayland_activation_queue_new (activation, &queue_services);

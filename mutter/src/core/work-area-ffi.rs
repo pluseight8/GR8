@@ -19,6 +19,8 @@ mod display_window_stamps;
 mod geometry;
 #[path = "../wayland/activation-queue.rs"]
 mod activation_queue;
+#[path = "../wayland/activation-registry.rs"]
+mod activation_registry;
 #[path = "../wayland/pending-configurations.rs"]
 mod pending_configurations;
 #[path = "../x11/group-registry.rs"]

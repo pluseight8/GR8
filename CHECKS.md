@@ -403,6 +403,15 @@ The six Wayland activation cases cover mapping order, missing
 serials and button/key press and release serials. The mouse and
 restore fixtures assert both compositor focus and Wayland seat focus.
 
+The [token registry probe](checks/wayland-activation-registry-parity.rs)
+compares 512 archived callback traces, including completion before
+registration, token lookup, normal completion, expiry and shutdown. Four
+Rust-backed cases check independent resource retirement and sequence
+retirement, replacement during an observer callback and registry teardown
+during completion. The paired live replay and serial cases still exercise
+token creation, issuer destruction, activation and subsequent lookup on
+both Mutter builds.
+
 The required job also runs `sloppy-focus-pointer-rest`. The original
 pointer fixture sometimes drained the real pointer-rest timer while
 waiting for a redraw. The runner can now dispatch only the pointer
@@ -424,8 +433,8 @@ The focus activation probe compares the Rust policy to C extracted from
 each side of the wrap and half range, and widened X11 time inputs. The
 activation policy also checks the conditions for moving a transient,
 switching workspaces, raising the window and requesting attention.
-Wayland serial validation and resource lifetime and X11 protocol effects
-remain in their backend implementations. The
+The native backends validate Wayland serials, emit Wayland events and drive
+X11 protocol effects. The
 [Wayland dispatch probe](checks/wayland-activation-dispatch-parity.rs) compares
 2,304 Mutter 51.1 cases against the Rust object and native adapter.
 It checks mapping gates, token preference, fallback timestamps, two

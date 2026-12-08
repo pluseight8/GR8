@@ -2,10 +2,11 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `d1c0f2681555ed79ee924d3d3779945ef5894dff`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47949135217)
-  passed both jobs for X11 group ownership. The initial main run hit a
-  timeout downloading LLVM from the pinned Arch snapshot.
+- Latest hosted-green revision: `dbfd5f0fc5240eaa9d8d6789534a32c8d9a62ec4`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/47954560443)
+  passed both jobs for Wayland activation dispatch. The earlier X11 group
+  owner [main run](https://github.com/pluseight8/GR8/actions/runs/47951872926)
+  passed on attempt two after an LLVM download timeout.
 - Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
   Workspace Collection and Membership Ownership has landed. Its native
   shell and compositor handoffs continue through the lifecycle stage.
@@ -513,15 +514,18 @@
 - Rust dispatches GTK Wayland launch, startup completion and focus
   requests. The archive comparison and the paired launch/completion wire
   test cover the vendor path.
-- Next action: move the Wayland activation token registry into Rust while
-  keeping resource adapters native.
+- Rust owns the activation token registry and keeps independent references
+  for the issuing resource and registered token. Native code still owns
+  the resource callbacks, seat validation and sequence properties.
+- Next action: move the activation token commit state and native observer
+  lifetime into Rust with the existing Wayland resource adapters.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 6.87% |
+| Mutter core and backends | 6.94% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
