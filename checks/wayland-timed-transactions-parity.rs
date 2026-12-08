@@ -92,6 +92,9 @@ fn fixture() -> CString {
         capsule.push_str(function(&compositor, name));
     }
     capsule.push_str("\n#define gr8_transaction_buffer_sources_pending(sources) ((sources) && g_hash_table_size(sources) > 0)\n");
+    capsule.push_str(
+        "#define gr8_transaction_entries_iter(table, iter) g_hash_table_iter_init (iter, table)\n",
+    );
     capsule.push_str(function(&transaction, "has_dependencies"));
     capsule.push_str(DRIVER);
 

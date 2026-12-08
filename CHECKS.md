@@ -871,6 +871,13 @@ across cached commits, whole-state transfer, latest subsurface position,
 and release of the buffer use before GObject state finalization. The
 native subsurface and popup suites exercise the corresponding roles.
 
+The [membership probe](checks/wayland-transaction-entries-parity.rs)
+compares 256 deterministic insertion, lookup, merge and teardown
+sequences with the archived table functions. It verifies GLib key
+order and normalized merge and retirement events. A directed case
+checks that the destination keeps the inherited strong surface
+reference until teardown, where the surface retires before its entry.
+
 ## Committed Wayland transactions
 
 The [committed queue probe](checks/wayland-committed-transactions-parity.rs)
