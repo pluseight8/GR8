@@ -805,6 +805,13 @@ imported child destruction.
 
 ## Wayland frame callbacks
 
+The [deadline probe](checks/wayland-frame-deadlines-parity.rs) compares
+128 seeded 80-step sequences and directed cases with the exact archived
+Mutter 51.1 source. Real GLib sources attach to a private thread-default
+context. The probe checks immediate delivery, future deadline coalescing,
+view replacement and shutdown. GR8-only cases cover nested rearm and view
+retirement during dispatch. The fixture stubs timerfd creation.
+
 The [archived-source probe](checks/wayland-frame-callbacks-parity.rs) compares
 512 seeded traces and one directed sequence using the pinned and current
 actor and cursor adapters. It exercises assigned and pending transfers,

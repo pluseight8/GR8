@@ -2,13 +2,12 @@
 
 ## Current checkpoint
 
-- Latest hosted-green revision: `59338af0a1b738d0f8daf5b717a6e3e36c7138a0`.
-  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48029590377)
-  passed both jobs for Wayland buffer mapping, presentation, frame
-  callbacks and output retirement.
-- Active stages: Window Geometry Ownership and Window Lifecycle Ownership.
-  Workspace Collection and Membership Ownership has landed. Its native
-  shell and compositor handoffs continue through the lifecycle stage.
+- Latest hosted-green revision: `d244f8451ac53635daaf9ce952e41c486a664c7e`.
+  [GitHub Actions](https://github.com/pluseight8/GR8/actions/runs/48035294442)
+  passed both jobs for presentation queues, frame callback surface
+  dispatch and nested output rebuilds.
+- Display State Ownership is the active stage. Window and workspace
+  lifecycle work continues at the display, compositor and shell boundaries.
 - Completed: workspace manager layout and three generations, work-area cache
   ownership and retirement, and direct Rust reads for tile and fullscreen
   dispatch. Both backends passed native comparisons with pinned Mutter 51.1.
@@ -555,19 +554,20 @@
   The queue detaches due records before native effects and cancels
   stale delivery after a monitor reset.
 - Rust owns the compositor frame-callback surface registry and dispatch
-  order. Native stage-view sources keep their frame deadline scheduling.
+  order.
 - Rust owns presentation surfaces awaiting paint. The frame callback and
   presentation collections share ordered registration and stale-member
   handling.
-- The next slice is the compositor's frame callback deadline sources
-  and their stage-view lifetime.
+- Rust owns the frame callback deadline sources, observer lifetimes and
+  reentrant rearm. The native source keeps the platform timerfd.
+- The next slice is Wayland frame barriers and timed transaction state.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 8.01% |
+| Mutter core and backends | 8.07% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |

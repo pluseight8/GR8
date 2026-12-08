@@ -684,9 +684,18 @@ Rust owns the compositor's frame-callback surface registry. It preserves
 newest-first delivery, duplicate suppression and the native actor and
 stage-view eligibility checks. A delivery detaches its exact registration
 before emitting, so nested removal or re-registration leaves later work
-in the registry. Surfaces unregister on disposal. Native stage-view
-sources, flush flags and frame deadlines retain their original timing.
-The migrated functions also match maintained `gnome-51` at `a9b9d117e9`.
+in the registry. Surfaces unregister on disposal. The migrated functions
+also match maintained `gnome-51` at `a9b9d117e9`.
+
+Rust owns the compositor's per-view frame callback sources, their
+destroy observers and deadline decisions. Non-native backends deliver
+immediately. The native backend preserves immediate delivery for elapsed
+or absent deadlines, and coalesces future deadlines on the existing
+source. Dispatch disarms before emitting, so a nested update can arm the
+next deadline. Retirement disconnects the view observer before releasing
+the source, including when a GLib dispatch still holds a reference.
+Native code keeps timerfd setup, frame metadata and callback transport.
+The original source policy matches maintained `gnome-51` at `a9b9d117e9`.
 
 Rust owns the interactive tile preview mode, its 200 ms source and its
 show/hide policy. Native code still selects edge candidates and draws
@@ -1345,7 +1354,7 @@ build/migration-inventory
 | Component | Rust | Other source | Rust share |
 | --- | ---: | ---: | ---: |
 | Mtk | 650 | 2889 | 18.37% |
-| Mutter core and backends | 19156 | 220012 | 8.01% |
+| Mutter core and backends | 19315 | 220002 | 8.07% |
 | Clutter | 0 | 89892 | 0.00% |
 | Cogl | 0 | 59876 | 0.00% |
 | Mutter utilities and devkit | 0 | 9561 | 0.00% |
