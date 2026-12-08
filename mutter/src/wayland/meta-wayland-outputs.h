@@ -36,6 +36,18 @@ MetaMonitor * meta_wayland_output_get_monitor (MetaWaylandOutput *wayland_output
 
 MetaMonitorMode * meta_wayland_output_get_monitor_mode (MetaWaylandOutput *wayland_output);
 
+/* Borrowed read-only view, valid until the next index update. */
+static inline GHashTable *
+meta_wayland_outputs_peek (MetaWaylandCompositor *compositor)
+{
+  const struct _Gr8OutputIndex *index = compositor->output_index;
+
+  return index ? index->active : NULL;
+}
+
+MetaWaylandOutput * meta_wayland_outputs_lookup (MetaWaylandCompositor *compositor,
+                                                const MetaMonitorSpec *spec);
+
 void meta_wayland_outputs_finalize (MetaWaylandCompositor *compositor);
 
 void meta_wayland_outputs_init (MetaWaylandCompositor *compositor);

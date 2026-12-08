@@ -236,7 +236,7 @@ has_xwayland_bound_outputs (MetaContext *context)
   GHashTableIter iter;
   gpointer value;
 
-  g_hash_table_iter_init (&iter, compositor->outputs);
+  g_hash_table_iter_init (&iter, meta_wayland_outputs_peek (compositor));
   while (g_hash_table_iter_next (&iter, NULL, &value))
     {
       MetaWaylandOutput *output = value;

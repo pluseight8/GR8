@@ -574,60 +574,62 @@ make_output_inert (gpointer key,
   make_output_resources_inert (wayland_output);
 }
 
-static void
-delayed_destroy_outputs (gpointer data)
+typedef struct _Gr8OutputIndex Gr8OutputIndex;
+
+typedef struct
 {
-  g_hash_table_destroy (data);
+  GHashFunc hash;
+  GEqualFunc equals;
+  GDestroyNotify free_spec;
+  MetaMonitorSpec * (* spec) (MetaMonitor *);
+  gboolean (* is_active) (MetaMonitor *);
+  MetaMonitorSpec * (* clone_spec) (const MetaMonitorSpec *);
+  MetaWaylandOutput * (* create) (MetaWaylandCompositor *, MetaMonitor *);
+  void (* update) (MetaWaylandOutput *, MetaMonitor *);
+  GHFunc make_inert;
+  GSource * (* timer) (guint);
+} Gr8OutputIndexServices;
+
+#pragma GCC visibility push(hidden)
+Gr8OutputIndex * gr8_wayland_output_index_new (void);
+void gr8_wayland_output_index_update (const Gr8OutputIndex         *index,
+                                      MetaWaylandCompositor        *compositor,
+                                      const GList                  *monitors,
+                                      const Gr8OutputIndexServices *services);
+void gr8_wayland_output_index_free (const Gr8OutputIndex *index);
+#pragma GCC visibility pop
+
+MetaWaylandOutput *
+meta_wayland_outputs_lookup (MetaWaylandCompositor *compositor,
+                             const MetaMonitorSpec *spec)
+{
+  GHashTable *outputs = meta_wayland_outputs_peek (compositor);
+
+  return outputs ? g_hash_table_lookup (outputs, spec) : NULL;
 }
 
 static void
 meta_wayland_compositor_update_outputs (MetaWaylandCompositor *compositor,
                                         MetaMonitorManager    *monitor_manager)
 {
-  g_autoptr (GHashTable) new_table = NULL;
-  g_autoptr (GHashTable) old_table = NULL;
-  GList *monitors, *l;
+  static const Gr8OutputIndexServices services = {
+    .hash = meta_monitor_spec_hash,
+    .equals = (GEqualFunc) meta_monitor_spec_equals,
+    .free_spec = (GDestroyNotify) meta_monitor_spec_free,
+    .spec = meta_monitor_get_spec,
+    .is_active = meta_monitor_is_active,
+    .clone_spec = meta_monitor_spec_clone,
+    .create = meta_wayland_output_new,
+    .update = wayland_output_update_for_output,
+    .make_inert = make_output_inert,
+    .timer = g_timeout_source_new_seconds,
+  };
+  const GList *monitors = meta_monitor_manager_get_monitors (monitor_manager);
 
-  monitors = meta_monitor_manager_get_monitors (monitor_manager);
-  new_table = g_hash_table_new_full (meta_monitor_spec_hash,
-                                     (GEqualFunc) meta_monitor_spec_equals,
-                                     (GDestroyNotify) meta_monitor_spec_free,
-                                     g_object_unref);
-  old_table = g_steal_pointer (&compositor->outputs);
-
-  for (l = monitors; l; l = l->next)
-    {
-      MetaMonitor *monitor = l->data;
-      MetaMonitorSpec *lookup_monitor_spec = meta_monitor_get_spec (monitor);
-      g_autoptr (MetaMonitorSpec) monitor_spec = NULL;
-      g_autoptr (MetaWaylandOutput) wayland_output = NULL;
-
-      if (!meta_monitor_is_active (monitor))
-        continue;
-
-      if (!old_table ||
-          !g_hash_table_steal_extended (old_table, lookup_monitor_spec,
-                                        (gpointer *) &monitor_spec,
-                                        (gpointer *) &wayland_output))
-        {
-          monitor_spec = meta_monitor_spec_clone (lookup_monitor_spec),
-          wayland_output = meta_wayland_output_new (compositor, monitor);
-        }
-
-      wayland_output_update_for_output (wayland_output, monitor);
-      g_hash_table_insert (new_table,
-                           g_steal_pointer (&monitor_spec),
-                           g_steal_pointer (&wayland_output));
-    }
-
-  compositor->outputs = g_steal_pointer (&new_table);
-
-  if (old_table)
-    {
-      g_hash_table_foreach (old_table, make_output_inert, NULL);
-      mtk_timeout_add_seconds_once (10, delayed_destroy_outputs,
-                                    g_steal_pointer (&old_table));
-    }
+  g_object_ref (compositor);
+  gr8_wayland_output_index_update (compositor->output_index, compositor,
+                                   monitors, &services);
+  g_object_unref (compositor);
 }
 
 static void
@@ -860,7 +862,7 @@ meta_wayland_outputs_finalize (MetaWaylandCompositor *compositor)
   g_signal_handlers_disconnect_by_func (monitor_manager, on_monitors_changing,
                                         compositor);
 
-  g_hash_table_destroy (compositor->outputs);
+  g_clear_pointer (&compositor->output_index, gr8_wayland_output_index_free);
 }
 
 void
@@ -871,6 +873,7 @@ meta_wayland_outputs_init (MetaWaylandCompositor *compositor)
   MetaMonitorManager *monitor_manager =
     meta_backend_get_monitor_manager (backend);
 
+  compositor->output_index = gr8_wayland_output_index_new ();
   g_signal_connect_after (monitor_manager, "monitors-changing",
                           G_CALLBACK (on_monitors_changing), compositor);
 

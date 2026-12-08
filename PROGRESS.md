@@ -545,15 +545,18 @@
   and paired wire fixtures cover versioned feedback and output events.
 - Rust owns ready Wayland frame callback queues on actor and cursor
   roles. Native pending lists hand off their existing intrusive nodes.
-- Next action: move the Wayland output index and its hotplug retirement
-  into Rust.
+- Rust owns the compositor's Wayland output index and timed hotplug
+  retirement. The archive comparison includes GLib source dispatch and
+  cancellation. It and the paired native fixtures await hosted verification.
+- Next action: migrate adjacent Wayland output observations while keeping
+  protocol and renderer interfaces stable.
 
 ## Rust inventory for this tree
 
 | Component | Rust share |
 | --- | ---: |
 | Mtk | 18.37% |
-| Mutter core and backends | 7.69% |
+| Mutter core and backends | 7.78% |
 | Clutter | 0.00% |
 | Cogl | 0.00% |
 | Mutter utilities and devkit | 0.00% |
